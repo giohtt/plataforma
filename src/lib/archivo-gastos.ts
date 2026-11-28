@@ -131,8 +131,9 @@ function notas(a: ArchivoGastos): [string, string][] {
   return [
     ["Reporte", "Gastos · Solo datos ficticios"],
     ["Sucursales (se carga a)", incluidas],
+    ...(a.excluidas.length ? [["No incluidas (sin permiso de descarga)", a.excluidas.join(", ")] as [string, string]] : []),
     ["Periodo", `${dia(r.desde)} al ${dia(r.hasta)}, por la fecha del pago al proveedor`],
-    ["Corte", fechaHora(r.corte)],
+    ["Corte", `${fechaHora(r.corte)}: solo lo registrado hasta ese momento (puede ser posterior al fin del periodo)`],
     ["Descargado por", `${a.por} el ${fechaHora(a.en)}`],
     ["Contenido", a.contenido === "detalle" ? "Con detalle (historial de gastos)" : "Resumen"],
     ["Reglas", "Cada gasto se suma una sola vez, por lo pagado, aunque tenga varios pendientes. Anticipo y reembolso son pasos del mismo dinero. Gastos sigue a la sucursal a la que se carga; Caja, a la que paga. Nada registrado después del corte."],
@@ -258,7 +259,7 @@ export async function pdfGastos(a: ArchivoGastos): Promise<Buffer> {
     if (t.nota) { y -= 3; escribir(t.nota, normal, 7.5, gris); }
   };
   escribir(`Gastos · ${r.codigo === null ? "todas las sucursales que consultas" : r.sucursales.find((s) => s.codigo === r.codigo)?.nombre ?? r.codigo}`, negrita, 16);
-  escribir(`${dia(r.desde)} al ${dia(r.hasta)} (por la fecha del pago al proveedor) · corte ${fechaHora(r.corte)} · Descargado por ${a.por} el ${fechaHora(a.en)} · ${a.contenido === "detalle" ? "con detalle" : "resumen"} · Solo datos ficticios`, normal, 8.5, gris);
+  escribir(`${dia(r.desde)} al ${dia(r.hasta)} (por la fecha del pago al proveedor) · corte ${fechaHora(r.corte)} (lo registrado hasta entonces)${a.excluidas.length ? ` · no incluidas por permiso: ${a.excluidas.join(", ")}` : ""} · Descargado por ${a.por} el ${fechaHora(a.en)} · ${a.contenido === "detalle" ? "con detalle" : "resumen"} · Solo datos ficticios`, normal, 8.5, gris);
   for (const [i, h] of hojas(a).entries()) {
     if (i > 0) nueva();
     escribir(h.nombre, negrita, 13);

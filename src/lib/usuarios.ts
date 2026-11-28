@@ -110,9 +110,10 @@ export async function resumenPermisos(db: Sql | Tx, usuarioId: string): Promise<
     from permiso p order by p.clave`;
   // Cada permiso en cada sucursal, con el límite que aplica ahí (el mismo cálculo que usa la autorización).
   const celdas = await db<{ clave: string; sucursal: string; ok: boolean; limite: string | null }[]>`
-    -- Descargar el reporte de caja solo tiene efecto donde también puede consultarlo (aprobado el 21 nov 2026).
+    -- Descargar el reporte de caja (o el de gastos) solo tiene efecto donde también puede consultarlo (21 y 28 nov 2026).
     select p.clave, s.nombre as sucursal,
-           tiene_permiso(${usuarioId}, p.clave, s.id) and (p.clave <> 'reporte.caja_descargar' or tiene_permiso(${usuarioId}, 'reporte.caja', s.id)) as ok,
+           tiene_permiso(${usuarioId}, p.clave, s.id) and (p.clave <> 'reporte.caja_descargar' or tiene_permiso(${usuarioId}, 'reporte.caja', s.id))
+             and (p.clave <> 'reporte.gastos_descargar' or tiene_permiso(${usuarioId}, 'gasto.consultar', s.id)) as ok,
            case when p.clave = 'autorizacion.gasto' then (select case when g.sin_limite then 'sin' else g.limite_monto::text || '|' || g.limite_diario::text end
                                                           from facultad_gasto(${usuarioId}, s.id) g)
                 when p.es_autorizacion then (select max(f.limite_monto)::text from facultad_otorgada f
@@ -574,6 +575,12 @@ async function puedeConsultarCaja(tx: Tx, personaId: string, sucursales: string[
        and not exists (select 1 from sucursal x where not tiene_permiso(${personaId}, 'reporte.caja', x.id)) as ok`;
   return r.ok;
 }
+async function puedeConsultarGastos(tx: Tx, personaId: string, sucursales: string[] | null): Promise<boolean> {
+  const [r] = sucursales
+    ? await tx<{ ok: boolean }[]>`select bool_and(tiene_permiso(${personaId}, 'gasto.consultar', x)) as ok from unnest(${sucursales}::uuid[]) x`
+    : await tx<{ ok: boolean }[]>`select exists (select 1 from sucursal) and not exists (select 1 from sucursal x where not tiene_permiso(${personaId}, 'gasto.consultar', x.id)) as ok`;
+  return !!r.ok;
+}
 const textoAlcance = (a: Alcance, s: { nombre: string }[]) => a.todas ? "todas las sucursales (incluidas las que se abran después)" : s.map((x) => x.nombre).join(", ");
 
 /** Aplica el cambio dentro de la transacción. Devuelve el texto para el historial o un error. */
@@ -653,6 +660,10 @@ async function aplicar(tx: Tx, actor: string, personaId: string, c: CambioAcceso
         // Descargar el reporte de caja exige poder consultarlo en esa sucursal (aprobado el 21 nov 2026). En «todas»
         // (incluidas las futuras) se exige también la consulta en todas.
         if (p.clave === "reporte.caja_descargar" && !(await puedeConsultarCaja(tx, personaId, c.alcance.todas ? null : s.map((x) => x.id)))) {
+          return { ok: false, error: "sin_consulta" };
+        }
+        // Descargar el reporte de gastos exige consultar gastos en esas sucursales (28 nov 2026); en «todas», en todas.
+        if (p.clave === "reporte.gastos_descargar" && !(await puedeConsultarGastos(tx, personaId, c.alcance.todas ? null : s.map((x) => x.id)))) {
           return { ok: false, error: "sin_consulta" };
         }
         return { ok: true, accion: "dar_permiso", detalle: `${p.descripcion} en ${textoAlcance(c.alcance, s)}${limite ? ` · límite $${limite}` : ""}${h.valor ? ` · hasta ${h.valor}` : ""}` };

@@ -60,7 +60,7 @@ const MENSAJES_USUARIOS: Record<ErrorUsuarios, string> = {
   ya_autorizada: "Ya hay una autorización vigente: renuévala o termínala.",
   sin_cambio: "No hay cambios que guardar.",
   bloqueado_produccion: "Esta sección está desactivada fuera del entorno de pruebas.",
-  sin_consulta: "Para descargar el reporte de caja ahí, primero dale «Consultar el reporte de caja» en esas mismas sucursales (en todas, si eliges todas).",
+  sin_consulta: "Para descargar un reporte ahí, primero debe poder consultarlo en esas mismas sucursales (en todas, si eliges todas): «Consultar el reporte de caja» para caja; consultar gastos (por su perfil) para gastos.",
   diario: "Escribe el acumulado diario: un importe mayor que 0 y no menor que el límite por gasto.",
   sin_limite_montos: "Con «Sin límite» no se escriben montos.",
   ya_tiene_gasto: "Ya tiene una facultad de gastos vigente ahí (o en todas). Para cambiar sus límites, quítala primero; la anterior queda en el historial.",

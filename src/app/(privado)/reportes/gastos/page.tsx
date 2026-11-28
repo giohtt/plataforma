@@ -11,6 +11,7 @@ export const metadata = { title: "Gastos · Reportes · Fitnessland" };
 
 const ERRORES: Record<string, string> = {
   no_encontrada: "No consultas gastos en esa sucursal.",
+  sin_descarga: "No tienes el permiso «Descargar el reporte de gastos» en esa sucursal. Lo da Dirección desde «Usuarios, roles y permisos».",
   formato: "Elige Excel o PDF, y resumen o resumen con detalle.",
   bloqueado_produccion: "Las descargas están desactivadas fuera del entorno de pruebas.",
 };
@@ -33,6 +34,8 @@ export default async function ReporteGastosPagina({ searchParams }: PageProps<"/
   const error = texto(q.error, 30);
   const base = { sucursal: r.codigo ?? "todas", desde: r.desde, hasta: r.hasta, corte: r.corte.toISOString() };
   const enlaceVista = (v: Vista) => `/reportes/gastos?${new URLSearchParams({ ...base, vista: v })}`;
+  const nombres = (codigos: string[]) => codigos.map((c) => r.sucursales.find((s) => s.codigo === c)?.nombre ?? c);
+  const corteLocal = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Mexico_City", dateStyle: "short", timeStyle: "short" }).format(r.corte).replace(" ", "T");
   const nombre = r.codigo === null ? "Todas tus sucursales" : r.sucursales.find((s) => s.codigo === r.codigo)?.nombre ?? r.codigo;
 
   return (
@@ -42,12 +45,16 @@ export default async function ReporteGastosPagina({ searchParams }: PageProps<"/
         <div>
           <h1 className="cabecera-titulo">Gastos</h1>
           <p className="sub" data-testid="corte">
-            <b>{nombre}</b> · {fecha(r.desde)} al {fecha(r.hasta)} (por la fecha del pago al proveedor) · corte <b>{hora.format(r.corte)}</b>
+            <b>{nombre}</b> · periodo {fecha(r.desde)} al {fecha(r.hasta)} (por la fecha del pago al proveedor) · corte <b>{hora.format(r.corte)}</b> (lo registrado hasta entonces)
           </p>
         </div>
-        <PanelDescarga sucursal={base.sucursal} desde={r.desde} hasta={r.hasta} corte={base.corte} corteTexto={hora.format(r.corte)}
-                       incluidas={[]} excluidas={[]} accion="/reportes/gastos/descargar" detalle="Con detalle (historial de gastos)"
-                       aviso="Mismo corte ({corte}) y mismas claves; las fotos no van en el archivo. Queda registrada la descarga." />
+        {r.descargables.length ? (
+          <PanelDescarga sucursal={base.sucursal} desde={r.desde} hasta={r.hasta} corte={base.corte} corteTexto={hora.format(r.corte)}
+                         incluidas={nombres(r.descargables)}
+                         excluidas={nombres((r.codigo ? [r.codigo] : r.sucursales.map((s) => s.codigo)).filter((c) => !r.descargables.includes(c)))}
+                         accion="/reportes/gastos/descargar" detalle="Con detalle (historial de gastos)"
+                         aviso="Mismo periodo, corte ({corte}) y claves; las fotos no van en el archivo. Queda registrada la descarga." />
+        ) : <p className="sub" data-testid="sin-permiso-descarga">Para descargar hace falta el permiso «Descargar el reporte de gastos».</p>}
       </div>
       {error && ERRORES[error] ? <p className="aviso aviso-error" role="alert" data-testid="error-descarga">{ERRORES[error]}</p> : null}
 
@@ -63,10 +70,20 @@ export default async function ReporteGastosPagina({ searchParams }: PageProps<"/
           </div>
           <div className="campo"><label htmlFor="desde">Desde</label><input id="desde" name="desde" type="date" defaultValue={r.desde} required /></div>
           <div className="campo"><label htmlFor="hasta">Hasta</label><input id="hasta" name="hasta" type="date" defaultValue={r.hasta} required /></div>
+          <div className="campo">
+            <label htmlFor="corte">Corte (opcional)</label>
+            <input id="corte" name="corte" type="datetime-local" defaultValue={corteLocal} />
+            <span className="sub">Solo cuenta lo registrado hasta ese momento. Puede ser posterior al fin del periodo; vacío, ahora.</span>
+          </div>
           <input type="hidden" name="vista" value={vista} />
           <button className="boton" type="submit">Ver</button>
         </form>
       </details>
+      {r.corteInvalido ? (
+        <p className="aviso aviso-error" role="alert" data-testid="corte-invalido">
+          El corte no es válido (futuro o anterior al inicio del periodo). Se muestra con corte de ahora.
+        </p>
+      ) : null}
       {r.periodoInvalido ? (
         <p className="aviso aviso-error" role="alert" data-testid="periodo-invalido">
           El periodo no es válido (fechas incompletas, futuras, «desde» después de «hasta» o más de un año). Se muestran los últimos 7 días.

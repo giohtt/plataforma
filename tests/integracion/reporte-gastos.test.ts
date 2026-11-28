@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { inflateSync } from "node:zlib";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { excelGastos, pdfGastos } from "@/lib/archivo-gastos";
@@ -9,6 +10,7 @@ import { excelCaja, pdfCaja } from "@/lib/archivo-caja";
 import { prepararDescarga, reporteCaja } from "@/lib/reporte-caja";
 import { prepararDescargaGastos, reporteGastos, VISTAS } from "@/lib/reporte-gastos";
 import { abrirTurno } from "@/lib/turnos";
+import { aplicarCambio } from "@/lib/usuarios";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
 import { crearBaseTemporal, URL_ADMIN } from "./bd-temporal";
 
@@ -57,6 +59,26 @@ const pagar = (u: string, clave: string, origen: string, importe: string, x: Rec
   tipo: "", folio: "", motivoSin: "", ...x }, PRUEBAS);
 const reporte = (corte?: Date, desde = ayer(), hasta = hoy()) =>
   reporteGastos(sql, dir, { codigo: S.codigo, desde, hasta, corte: corte?.toISOString() }).then((r) => r!);
+/** Texto de un PDF (descomprime cada flujo y decodifica los textos en hexadecimal de la fuente estándar). */
+function textoPdf(b: Buffer) {
+  const crudo = b.toString("latin1");
+  const partes: string[] = [];
+  for (const m of crudo.matchAll(/\/Length (\d+)[^>]*>>\s*stream\r?\n/g)) {
+    const datos = crudo.slice(m.index! + m[0].length, m.index! + m[0].length + Number(m[1]));
+    let flujo: string;
+    try { flujo = inflateSync(Buffer.from(datos, "latin1")).toString("latin1"); } catch { flujo = datos; }
+    for (const t of flujo.matchAll(/<([0-9A-Fa-f]+)> Tj/g)) partes.push(Buffer.from(t[1], "hex").toString("latin1"));
+  }
+  return partes.join(" ");
+}
+async function textoExcel(b: Buffer) {
+  const ExcelJS = (await import("exceljs")).default;
+  const libro = new ExcelJS.Workbook();
+  await libro.xlsx.load(b as unknown as ArrayBuffer);
+  const l: string[] = [];
+  libro.eachSheet((h) => h.eachRow((f) => l.push(`[${h.name}] ${(f.values as unknown[]).slice(1).map((v) => String(v ?? "")).join(" | ")}`)));
+  return l.join("\n");
+}
 const suma = (l: { importe: string }[]) => (l.reduce((n, x) => n + Math.round(Number(x.importe) * 100), 0) / 100).toFixed(2);
 
 describe.skipIf(!URL_ADMIN)("reporte de gastos y gastos en caja", () => {
@@ -156,11 +178,21 @@ describe.skipIf(!URL_ADMIN)("reporte de gastos y gastos en caja", () => {
     expect(r.reembolsos.map((x) => [x.clave, x.importe, x.estado]).sort()).toEqual([[claves.exc, "70.00", "por_decidir"], [claves.d, "50.00", "por_decidir"]].sort());
   });
 
-  it("periodo por la fecha del pago al proveedor, y nada después del corte", async () => {
-    // Solo hoy: el ya pagado de ayer no entra aunque se registró hoy.
+  it("periodo y corte son distintos: un pago de ayer registrado hoy aparece en el periodo de ayer solo si el corte es posterior al registro", async () => {
+    // Solo hoy: el ya pagado de ayer no entra aunque se registró hoy (el periodo va por la fecha del pago).
     expect((await reporte(undefined, hoy(), hoy())).filas.map((f) => f.clave)).not.toContain(claves.d);
-    // Solo ayer: el corte es el fin de ayer, y D se registró hoy (después del corte): no aparece.
-    expect((await reporte(undefined, ayer(), ayer())).filas).toEqual([]);
+    const [{ registro }] = await sql<{ registro: Date }[]>`select p.en as registro from pago_gasto p join gasto g on g.id = p.gasto_id where g.clave = ${claves.d}`;
+    // Periodo de ayer con corte de ahora (por omisión) o posterior al registro: sí aparece.
+    const despues = await reporte(undefined, ayer(), ayer());
+    expect(despues.filas.map((f) => [f.clave, f.pagadoEl])).toEqual([[claves.d, ayer()]]);
+    expect(despues.corte.getTime()).toBeGreaterThan(registro.getTime());
+    expect((await reporte(new Date(registro.getTime() + 1), ayer(), ayer())).filas.map((f) => f.clave)).toEqual([claves.d]);
+    // Con un corte anterior al registro (aunque sea hoy, después del fin del periodo): no aparece.
+    const antes = await reporte(new Date(registro.getTime() - 1), ayer(), ayer());
+    expect(antes.filas).toEqual([]);
+    expect(antes.corteInvalido).toBe(false);
+    // Un corte futuro o anterior al inicio del periodo no vale: se usa ahora y se avisa.
+    expect((await reporte(new Date(Date.now() + 3_600_000), ayer(), ayer())).corteInvalido).toBe(true);
     // Con el corte t1 solo estaba pagado A, y sin comprobante todavía.
     const r1 = await reporte(t1);
     expect(r1.filas.map((f) => [f.clave, f.comprobacion])).toEqual([[claves.a, "por_comprobar"]]);
@@ -236,6 +268,51 @@ describe.skipIf(!URL_ADMIN)("reporte de gastos y gastos en caja", () => {
     expect((await reporteGastos(sql, dir, { codigo: S2.codigo, desde: ayer(), hasta: hoy() }))?.filas.map((f) => [f.importe, f.turnoCerrado])).toEqual([["45.00", true]]);
   });
 
+  it("descargar exige el permiso independiente, otorgado expresamente, y consulta vigente", async () => {
+    const pedir = (u: string, codigo: string | null = S.codigo) =>
+      prepararDescargaGastos(sql, u, { codigo, desde: ayer(), hasta: hoy(), formato: "xlsx", contenido: "resumen" }, PRUEBAS);
+    // Nadie lo tiene por su perfil, ni Dirección.
+    const [{ roles }] = await sql<{ roles: number }[]>`select count(*)::int as roles from rol_permiso where permiso = 'reporte.gastos_descargar'`;
+    expect(roles).toBe(0);
+    expect((await reporteGastos(sql, dir, { codigo: S.codigo }))?.descargables).toEqual([]);
+    expect(await pedir(dir)).toEqual({ ok: false, error: "sin_descarga" });
+    expect(await pedir(enc)).toEqual({ ok: false, error: "sin_descarga" });
+    // Se otorga desde «Usuarios, roles y permisos»: sin consulta de gastos en esa sucursal, no.
+    const [{ id: general }] = await sql<{ id: string }[]>`select id from usuario where correo = 'direccion.general@prueba.fitnessland.invalid'`;
+    const dar = (persona: string, sucursales: string[] | "todas") => aplicarCambio(sql, general, persona, {
+      tipo: "dar_permiso", permiso: "reporte.gastos_descargar", alcance: sucursales === "todas" ? { todas: true } : { todas: false, sucursales },
+      limite: "", hasta: "", motivo: "Prueba del reporte de gastos" }, PRUEBAS);
+    expect(await dar(rec, [S.id])).toEqual({ ok: false, error: "sin_consulta" });
+    expect(await dar(enc, "todas")).toEqual({ ok: false, error: "sin_consulta" });
+    expect((await dar(enc, [S.id])).ok).toBe(true);
+    expect((await dar(dir, [S.id])).ok).toBe(true);
+    expect((await pedir(enc)).ok).toBe(true);
+    // Con «Todas mis sucursales», solo van las que puede descargar; las otras se anotan como excluidas.
+    const todas = await pedir(dir, null);
+    if (!todas.ok) throw new Error(todas.error);
+    expect(todas.archivo.reporte.sucursales.map((x) => x.codigo)).toEqual([S.codigo]);
+    expect(todas.archivo.excluidas).toContain(`Otra ${S2.codigo}`);
+    expect(await pedir(dir, S2.codigo)).toEqual({ ok: false, error: "sin_descarga" });
+    // Sin consulta vigente, el permiso de descarga no basta (se le quita el perfil al Encargado).
+    await sql`update asignacion set revocada_en = now(), revocada_por = ${general} where usuario_id = ${enc}`;
+    expect(await pedir(enc)).toEqual({ ok: false, error: "no_encontrada" });
+    await expect(sql`insert into descarga_reporte_gastos (usuario_id, sucursales, desde, hasta, corte, formato, contenido)
+                     values (${enc}, ${[S.id]}::uuid[], ${ayer()}, ${hoy()}, now(), 'xlsx', 'resumen')`).rejects.toThrow(/consultar gastos/);
+  });
+
+  it("periodo y corte también en Excel y PDF: el pago de ayer registrado hoy va solo con un corte posterior a su registro", async () => {
+    const [{ registro }] = await sql<{ registro: Date }[]>`select p.en as registro from pago_gasto p join gasto g on g.id = p.gasto_id where g.clave = ${claves.d}`;
+    for (const [corte, aparece] of [[new Date(registro.getTime() + 1), true], [new Date(registro.getTime() - 1), false]] as const) {
+      for (const formato of ["xlsx", "pdf"] as const) {
+        const d = await prepararDescargaGastos(sql, dir, { codigo: S.codigo, desde: ayer(), hasta: ayer(), corte: corte.toISOString(), formato, contenido: "resumen" }, PRUEBAS);
+        if (!d.ok) throw new Error(d.error);
+        const texto = formato === "xlsx" ? await textoExcel(await excelGastos(d.archivo)) : textoPdf(await pdfGastos(d.archivo));
+        if (aparece) expect(texto).toContain(claves.d); else expect(texto).not.toContain(claves.d);
+        expect(texto).toMatch(/lo registrado hasta/);
+      }
+    }
+  });
+
   it("descarga: cuatro hojas (historial solo con detalle), mismo corte y claves; queda registrada", async () => {
     const resumen = await prepararDescargaGastos(sql, dir, { codigo: S.codigo, desde: ayer(), hasta: hoy(), corte: t1.toISOString(), formato: "xlsx", contenido: "resumen" }, PRUEBAS);
     if (!resumen.ok) throw new Error(resumen.error);
@@ -258,7 +335,7 @@ describe.skipIf(!URL_ADMIN)("reporte de gastos y gastos en caja", () => {
     const pdf = await pdfGastos({ ...detalle.archivo, formato: "pdf" });
     expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from descarga_reporte_gastos where usuario_id = ${dir}`;
-    expect(n).toBe(2);
+    expect(n).toBe(7);
     expect(await prepararDescargaGastos(sql, rec, { codigo: S.codigo, formato: "pdf", contenido: "resumen" }, PRUEBAS)).toEqual({ ok: false, error: "no_encontrada" });
   });
 });
