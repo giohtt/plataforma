@@ -60,7 +60,8 @@ const MENSAJES_USUARIOS: Record<ErrorUsuarios, string> = {
   ya_autorizada: "Ya hay una autorización vigente: renuévala o termínala.",
   sin_cambio: "No hay cambios que guardar.",
   bloqueado_produccion: "Esta sección está desactivada fuera del entorno de pruebas.",
-  sin_consulta: "Para descargar un reporte ahí, primero debe poder consultarlo en esas mismas sucursales (en todas, si eliges todas): «Consultar el reporte de caja» para caja; consultar gastos (por su perfil) para gastos.",
+  sin_consulta: "Para descargar el reporte de caja ahí, primero dale «Consultar el reporte de caja» en esas mismas sucursales (en todas, si eliges todas).",
+  sin_consulta_gastos: "Para descargar el reporte de gastos ahí, primero debe consultar gastos (por su perfil) en esas mismas sucursales (en todas, si eliges todas).",
   diario: "Escribe el acumulado diario: un importe mayor que 0 y no menor que el límite por gasto.",
   sin_limite_montos: "Con «Sin límite» no se escriben montos.",
   ya_tiene_gasto: "Ya tiene una facultad de gastos vigente ahí (o en todas). Para cambiar sus límites, quítala primero; la anterior queda en el historial.",
@@ -69,7 +70,7 @@ const MENSAJES_USUARIOS: Record<ErrorUsuarios, string> = {
 };
 const CAMPO: Partial<Record<ErrorUsuarios, string>> = {
   nombre: "nombre", correo: "correo", correo_repetido: "correo", puesto: "puesto", motivo: "motivo", rol: "rol", permiso: "permiso",
-  alcance: "alcance", sucursales: "alcance", sin_consulta: "alcance", limite: "limite", sin_limite: "limite", hasta: "hasta", no_direccion: "alcance",
+  alcance: "alcance", sucursales: "alcance", sin_consulta: "alcance", sin_consulta_gastos: "alcance", limite: "limite", sin_limite: "limite", hasta: "hasta", no_direccion: "alcance",
   diario: "diario", sin_limite_montos: "limite", ya_tiene_gasto: "alcance", usar_facultad_gasto: "permiso", desde: "desde",
 };
 function conError(error: ErrorUsuarios, valores: Record<string, string>, intento: number): EstadoUsuarios {

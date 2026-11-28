@@ -401,7 +401,7 @@ export async function historialAccesos(db: Sql | Tx, personaId: string | null = 
 export type ErrorUsuarios =
   | "sin_permiso" | "no_encontrada" | "nombre" | "correo" | "correo_repetido" | "puesto" | "motivo" | "propia" | "sin_canal"
   | "ultimo_administrador" | "rol" | "permiso" | "alcance" | "sucursales" | "limite" | "sin_limite" | "hasta" | "ya_tiene"
-  | "no_vigente" | "no_direccion" | "ya_autorizada" | "sin_cambio" | "bloqueado_produccion" | "sin_consulta"
+  | "no_vigente" | "no_direccion" | "ya_autorizada" | "sin_cambio" | "bloqueado_produccion" | "sin_consulta" | "sin_consulta_gastos"
   | "diario" | "sin_limite_montos" | "ya_tiene_gasto" | "usar_facultad_gasto" | "desde";
 
 const motivoValido = (m: string) => m.trim().length >= 5 && m.trim().length <= 300;
@@ -664,7 +664,7 @@ async function aplicar(tx: Tx, actor: string, personaId: string, c: CambioAcceso
         }
         // Descargar el reporte de gastos exige consultar gastos en esas sucursales (28 nov 2026); en «todas», en todas.
         if (p.clave === "reporte.gastos_descargar" && !(await puedeConsultarGastos(tx, personaId, c.alcance.todas ? null : s.map((x) => x.id)))) {
-          return { ok: false, error: "sin_consulta" };
+          return { ok: false, error: "sin_consulta_gastos" };
         }
         return { ok: true, accion: "dar_permiso", detalle: `${p.descripcion} en ${textoAlcance(c.alcance, s)}${limite ? ` · límite $${limite}` : ""}${h.valor ? ` · hasta ${h.valor}` : ""}` };
       }

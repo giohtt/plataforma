@@ -282,8 +282,8 @@ describe.skipIf(!URL_ADMIN)("reporte de gastos y gastos en caja", () => {
     const dar = (persona: string, sucursales: string[] | "todas") => aplicarCambio(sql, general, persona, {
       tipo: "dar_permiso", permiso: "reporte.gastos_descargar", alcance: sucursales === "todas" ? { todas: true } : { todas: false, sucursales },
       limite: "", hasta: "", motivo: "Prueba del reporte de gastos" }, PRUEBAS);
-    expect(await dar(rec, [S.id])).toEqual({ ok: false, error: "sin_consulta" });
-    expect(await dar(enc, "todas")).toEqual({ ok: false, error: "sin_consulta" });
+    expect(await dar(rec, [S.id])).toEqual({ ok: false, error: "sin_consulta_gastos" });
+    expect(await dar(enc, "todas")).toEqual({ ok: false, error: "sin_consulta_gastos" });
     expect((await dar(enc, [S.id])).ok).toBe(true);
     expect((await dar(dir, [S.id])).ok).toBe(true);
     expect((await pedir(enc)).ok).toBe(true);
