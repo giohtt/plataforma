@@ -473,7 +473,7 @@ export function FlujoVisita(props: Props) {
           </form>
           {busqueda?.error && busqueda.intento !== limpiada ? <p className="aviso aviso-error" role="alert">{busqueda.error}</p> : null}
           {resultados ? (
-            <section className="tarjeta" aria-labelledby="t-resultados" data-testid="resultados">
+            <section className="tarjeta" aria-labelledby="t-resultados" data-testid="resultados" aria-busy={buscando || undefined}>
               <h2 id="t-resultados" className="titulo-seccion">
                 {resultados.length === 0 ? "Sin coincidencias" : resultados.length === 1 ? "1 coincidencia" : `${resultados.length} coincidencias`}
               </h2>
@@ -485,7 +485,8 @@ export function FlujoVisita(props: Props) {
               </ul>
               {puedeCrear ? (
                 <p className="fila-acciones">
-                  <button className="boton" type="button" onClick={empezarAlta} data-testid="crear-visitante">
+                  <button className="boton" type="button" onClick={empezarAlta} data-testid="crear-visitante"
+                disabled={buscando} title={buscando ? "Espera a que termine la búsqueda" : undefined}>
                     {resultados.length ? "No es ninguna: crear ficha nueva" : "Crear ficha nueva"}
                   </button>
                 </p>
