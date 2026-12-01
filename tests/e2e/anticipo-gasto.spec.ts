@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { confirmarAnticipo, decidirGasto, entregarAnticipo, solicitarGasto } from "../../src/lib/gastos";
 import { abrirTurno } from "../../src/lib/turnos";
@@ -10,8 +10,6 @@ import { abrirTurno } from "../../src/lib/turnos";
  * anticipo de la bolsa; Administración lo confirma y lo comprueba desde su cuenta; el cambio vuelve en dos partes. Si
  * se necesitó más, el excedente queda como otra solicitud de la misma compra y se registra como dinero personal.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 const PRUEBAS = { entorno: "pruebas" as const };
 const CLAVE = "frase para probar los anticipos 2026";
 const id = () => randomUUID().slice(0, 8);

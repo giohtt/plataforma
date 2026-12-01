@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { solicitarGasto } from "../../src/lib/gastos";
 
@@ -9,8 +9,6 @@ import { solicitarGasto } from "../../src/lib/gastos";
  * de su límite; lo que lo pasa lo decide Gestión administrativa (rechazo con motivo); Dirección ve todo en su bandeja
  * sin decidir; delegación temporal con inicio y fin.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 const PRUEBAS = { entorno: "pruebas" as const };
 const CLAVE = "frase para probar las decisiones 2026";
 const id = () => randomUUID().slice(0, 8);

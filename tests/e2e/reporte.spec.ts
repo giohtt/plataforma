@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /** Abre un grupo del menú de la sucursal (vienen cerrados salvo «Efectivo y depósitos»). */
@@ -10,8 +10,6 @@ async function abrirGrupo(page: import("@playwright/test").Page, grupo: string) 
 }
 
 /** Tarea 7: reporte de usuarios y accesos por sucursal, de solo consulta. */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 
 const CLAVE = "frase para probar el reporte 2026";
 
