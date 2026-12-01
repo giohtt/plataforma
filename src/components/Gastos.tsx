@@ -5,8 +5,11 @@ import { useActionState, useState } from "react";
 import {
   accionComprobarAnticipo, accionConfirmarAnticipo, accionConfirmarReembolso, accionCorregirGasto, accionDecidirReembolso, accionPagarReembolso, accionPresentarReembolso, accionDecidirGasto, accionEntregarAnticipo, accionPedirExcedente,
   accionRecibirCambioAnticipo, accionRegistrarComprobante, accionRegistrarGastoPagado, accionRegistrarPago, accionSolicitarGasto, type EstadoGasto,
+  accionRevisarGasto,
 } from "@/app/acciones-gastos";
-import { NOMBRE_ORIGEN, type LugarAnticipo, type OrigenPago, type OrigenReembolso } from "@/lib/datos-gasto";
+import {
+  NOMBRE_ORIGEN, NOMBRE_RESULTADO_REVISION, REVISION_CON_MOTIVO, type AsuntoRevision, type LugarAnticipo, type OrigenPago, type OrigenReembolso, type ResultadoRevision,
+} from "@/lib/datos-gasto";
 import type { Categoria, OpcionesGastoPagado, SucursalOpcion } from "@/lib/gastos";
 
 function ErrorCampo({ estado, campo }: { estado: EstadoGasto; campo: string }) {
@@ -470,6 +473,51 @@ export function FormularioDecisionReembolso({ codigo, clave, importe, beneficiar
         <button className="boton boton-principal" type="submit" name="decision" value="autorizado" disabled={enviando}>Autorizar reembolso</button>
         <button className="boton" type="submit" name="decision" value="rechazado" disabled={enviando}>Rechazar reembolso</button>
       </p>
+    </form>
+  );
+}
+
+const AYUDA_REVISION: Record<ResultadoRevision, string> = {
+  procede: "Queda revisado. La marca «Pagado sin autorización previa» se conserva.",
+  observacion_pendiente: "Motivo obligatorio. Queda abierta hasta que la marques atendida; no se cierra sola.",
+  observacion_atendida: "Motivo obligatorio. La observación queda cerrada.",
+  aceptado_sin_comprobante: "Motivo obligatorio. Deja de estar pendiente el comprobante.",
+  comprobante_pedido: "El pendiente sigue abierto hasta que llegue el comprobante o lo aceptes sin él.",
+};
+
+/**
+ * Revisión de Dirección de un asunto (1 dic 2026): el pago sin autorización previa o la falta de comprobante, cada uno
+ * aparte. No cambia importes ni dinero, ni autoriza el reembolso.
+ */
+export function FormularioRevision({ codigo, clave, asunto, opciones }: {
+  codigo: string; clave: string; asunto: AsuntoRevision; opciones: ResultadoRevision[];
+}) {
+  const [estado, accion, enviando] = useActionState(accionRevisarGasto, null);
+  const [resultado, setResultado] = useState(estado?.valores?.resultado ?? "");
+  const conMotivo = REVISION_CON_MOTIVO.includes(resultado as ResultadoRevision);
+  const id = `revision-${asunto}`;
+  return (
+    <form action={accion} className="formulario" noValidate key={estado?.intento ?? 0} data-testid={`formulario-${id}`}>
+      <Aviso estado={estado} />
+      <input type="hidden" name="codigo" value={codigo} />
+      <input type="hidden" name="clave" value={clave} />
+      <input type="hidden" name="asunto" value={asunto} />
+      <fieldset className="campo campo-grupo" aria-invalid={estado?.errores?.resultado ? true : undefined}>
+        <legend>{asunto === "autorizacion" ? "Pago sin autorización previa" : "Sin comprobante"}</legend>
+        {opciones.map((o) => (
+          <label key={o} className="opcion-revision">
+            <input type="radio" name="resultado" value={o} checked={resultado === o} onChange={() => setResultado(o)} />
+            <span>{NOMBRE_RESULTADO_REVISION[o]}<br /><span className="sub">{AYUDA_REVISION[o]}</span></span>
+          </label>
+        ))}
+        <ErrorCampo estado={estado} campo="resultado" />
+      </fieldset>
+      <div className="campo">
+        <label htmlFor={`motivo-${id}`}>{conMotivo ? "Motivo (obligatorio)" : "Motivo (opcional)"}</label>
+        <textarea id={`motivo-${id}`} name="motivo" maxLength={300} defaultValue={estado?.valores?.motivo ?? ""} aria-invalid={estado?.errores?.motivo ? true : undefined} />
+        <ErrorCampo estado={estado} campo="motivo" />
+      </div>
+      <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Guardando…" : "Guardar revisión"}</button>
     </form>
   );
 }

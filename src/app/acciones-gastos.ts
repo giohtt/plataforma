@@ -9,7 +9,7 @@ import { obtenerBaseDatos } from "@/lib/db";
 import { leerEntorno } from "@/lib/entorno";
 import {
   registrarGastoPagado, comprobarAnticipo, confirmarAnticipo, confirmarReembolso, corregirGasto, decidirGasto, decidirReembolso, entregarAnticipo, pagarReembolso, pedirExcedente,
-  presentarReembolso, recibirCambioAnticipo, registrarComprobante, registrarPago, solicitarGasto, TEXTO_IMPEDIMENTO, type ErrorGasto,
+  presentarReembolso, recibirCambioAnticipo, registrarComprobante, registrarPago, revisarGasto, solicitarGasto, TEXTO_IMPEDIMENTO, type ErrorGasto,
 } from "@/lib/gastos";
 import { obtenerSesionActual } from "@/lib/sesion-servidor";
 
@@ -68,6 +68,9 @@ const MENSAJES: Record<ErrorGasto, string> = {
   turno_abierto: "Del turno abierto no se registra como ya pagado: al contar se verá la salida; cuando se cierre, regístralo como pago de ese turno cerrado.",
   hora: "La hora va como HH:MM (por ejemplo 14:30), solo en transferencia, tarjeta o dinero personal, y no puede quedar en el futuro.",
   motivo_ya_pagado: "Escribe por qué se pagó sin pedir autorización antes (de 5 a 300 caracteres).",
+  revision: "Elige una opción de revisión.",
+  revision_no_aplica: "Esa revisión ya no aplica a este gasto (ya quedó cerrada o cambió). Recarga la página.",
+  motivo_revision: "Escribe el motivo (de 5 a 300 caracteres). Es obligatorio en las observaciones y para aceptar sin comprobante.",
   excedente_anticipo: "Este excedente ya se pagó al proveedor con dinero de quien recibió el anticipo: lo registra esa persona, como dinero personal. Lo que salga de caja para devolvérselo es su reembolso.",
 };
 const CAMPO: Partial<Record<ErrorGasto, string>> = {
@@ -76,6 +79,7 @@ const CAMPO: Partial<Record<ErrorGasto, string>> = {
   origen: "origen", excede: "importe", fecha: "pagadoEl", cuenta: "cuenta", referencia: "referencia", a_quien: "aQuien", comprobante: "tipo", folio: "folio",
   no_excede: "importeReal",
   pagado_por: "pagadoPor", turno: "turno", turno_abierto: "turno", motivo_ya_pagado: "motivoPagado", hora: "hora",
+  revision: "resultado", motivo_revision: "motivo",
 };
 
 async function inicio() {
@@ -249,6 +253,20 @@ export async function accionDecidirReembolso(previo: EstadoGasto, datos: FormDat
   if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=reembolso_${decision}`);
   if (r.error === "motivo_sin_comprobante") return { error: "Revisa los campos marcados.", errores: { motivo: MENSAJES.motivo_sin_comprobante }, valores, intento };
   if (r.error === "motivo") return { error: "Revisa los campos marcados.", errores: { motivo: "El motivo debe tener de 5 a 300 caracteres." }, valores, intento };
+  return conError(r.error, valores, intento);
+}
+
+/** Revisión de Dirección (1 dic 2026): un asunto a la vez; no cambia importes ni autoriza el reembolso. */
+export async function accionRevisarGasto(previo: EstadoGasto, datos: FormData): Promise<EstadoGasto> {
+  const { sesion, sql } = await inicio();
+  const leer = lector(datos);
+  const codigo = leer("codigo", 8);
+  const clave = leer("clave", 20);
+  const asunto = leer("asunto", 20);
+  const valores = { resultado: leer("resultado", 30), motivo: leer("motivo", 400) };
+  const intento = (previo?.intento ?? 0) + 1;
+  const r = await revisarGasto(sql, sesion.usuarioId, codigo, { clave, asunto, ...valores }, { entorno: leerEntorno() });
+  if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=revisado`);
   return conError(r.error, valores, intento);
 }
 

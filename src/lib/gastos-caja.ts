@@ -76,12 +76,15 @@ export async function gastosCaja(tx: Tx, sucursalId: string, inicio: Date, corte
   const suma = (l: { importe: string }[]) => ({ n: l.length, importe: pesos(l.reduce((n, x) => n + cent(x.importe), 0)) });
 
   // Estado al corte de cada gasto que paga esta sucursal (solo los que tienen algo al corte).
-  const estados = await tx<{ clave: string; codigo: string; concepto: string; importe: string; previa: string | null; comprobacion: string | null; reembolso: string | null; anticipo: boolean }[]>`
+  const estados = await tx<{ clave: string; codigo: string; concepto: string; importe: string; previa: string | null; comprobacion: string | null; reembolso: string | null; anticipo: boolean;
+                             revAut: string | null; revComp: string | null }[]>`
     select g.clave, b.codigo, v.concepto,
            coalesce((select p.importe from pago_gasto p where p.gasto_id = g.id and p.en <= ${corteBd}::text::timestamptz), v.importe)::text as importe,
            autorizacion_previa_al(g.id, ${corteBd}::text::timestamptz) as previa,
            comprobacion_al(g.id, ${corteBd}::text::timestamptz) as comprobacion,
            (select reembolso_estado_al(p.id, ${corteBd}::text::timestamptz) from pago_gasto p where p.gasto_id = g.id) as reembolso,
+           revision_al(g.id, 'autorizacion', ${corteBd}::text::timestamptz) as "revAut",
+           revision_al(g.id, 'comprobante', ${corteBd}::text::timestamptz) as "revComp",
            exists (select 1 from anticipo_gasto a where a.gasto_id = g.id and a.en <= ${corteBd}::text::timestamptz
                    and not exists (select 1 from anticipo_comprobado k where k.anticipo_id = a.id and k.en <= ${corteBd}::text::timestamptz)) as anticipo
     from gasto g join sucursal b on b.id = g.sucursal_id
@@ -99,8 +102,12 @@ export async function gastosCaja(tx: Tx, sucursalId: string, inicio: Date, corte
     estados.flatMap((e) => { const nota = f(e); return nota === null ? [] : [{ clave: e.clave, codigo: e.codigo, concepto: e.concepto, importe: e.importe, nota }]; });
   const porClave: Record<ClavePendienteGasto, GastoEnlace[]> = {
     anticipos: lista((e) => (e.anticipo ? "Fuera de caja" : null)),
-    comprobante: lista((e) => (e.comprobacion === "por_comprobar" ? "Por comprobar" : e.comprobacion === "sin_comprobante" ? "Sin comprobante · por revisar · Dirección" : null)),
-    sin_autorizacion: lista((e) => (e.previa && e.previa !== "comprobada" ? NOTA_PREVIA[e.previa] : null)),
+    // Una revisión de Dirección cerrada (1 dic 2026) deja de ser pendiente; pedir el comprobante o una observación pendiente, no.
+    comprobante: lista((e) => (e.comprobacion === "por_comprobar" ? "Por comprobar"
+      : e.comprobacion === "sin_comprobante" && e.revComp !== "aceptado_sin_comprobante"
+        ? (e.revComp === "comprobante_pedido" ? "Sin comprobante · comprobante pedido por Dirección" : "Sin comprobante · por revisar · Dirección") : null)),
+    sin_autorizacion: lista((e) => (e.previa && e.previa !== "comprobada" && e.revAut !== "procede" && e.revAut !== "observacion_atendida"
+      ? NOTA_PREVIA[e.previa] + (e.revAut === "observacion_pendiente" ? " · observación pendiente" : "") : null)),
     reembolsos: lista((e) => (e.reembolso && e.reembolso !== "recibido" ? NOTA_REEMBOLSO[e.reembolso] : null)),
   };
   const pendientes = (Object.keys(porClave) as ClavePendienteGasto[]).map((clave) => ({ clave, ...suma(porClave[clave]), lista: porClave[clave] }));

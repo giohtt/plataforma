@@ -47,3 +47,45 @@ export const TEXTO_IMPEDIMENTO: Record<Impedimento, string> = {
   diario: "Con este gasto pasarías tu acumulado de hoy: lo decide quien tenga facultad suficiente (Gestión administrativa o Dirección).",
   ya_pagado: "Se registró después de pagarse: no se autoriza, lo revisa Dirección.",
 };
+
+/**
+ * Revisión de Dirección (decidida el 1 dic 2026). Cada asunto se revisa aparte: revisar el pago sin autorización previa
+ * no acepta la falta de comprobante ni autoriza el reembolso, y la marca de «sin autorización previa» se conserva.
+ */
+export type AsuntoRevision = "autorizacion" | "comprobante";
+export type ResultadoRevision = "procede" | "observacion_pendiente" | "observacion_atendida" | "aceptado_sin_comprobante" | "comprobante_pedido";
+export const NOMBRE_RESULTADO_REVISION: Record<ResultadoRevision, string> = {
+  procede: "Revisado: procede",
+  observacion_pendiente: "Revisado con observación · pendiente",
+  observacion_atendida: "Revisado con observación · atendida",
+  aceptado_sin_comprobante: "Se acepta sin comprobante",
+  comprobante_pedido: "Comprobante pedido · sigue pendiente",
+};
+/** Opciones de revisión por asunto, en el orden en que se muestran. */
+export const RESULTADOS_REVISION: Record<AsuntoRevision, ResultadoRevision[]> = {
+  autorizacion: ["procede", "observacion_pendiente", "observacion_atendida"],
+  comprobante: ["aceptado_sin_comprobante", "comprobante_pedido"],
+};
+/** Llevan motivo obligatorio. */
+export const REVISION_CON_MOTIVO: ResultadoRevision[] = ["observacion_pendiente", "observacion_atendida", "aceptado_sin_comprobante"];
+/** Cierran el pendiente de su asunto (los demás lo dejan abierto). */
+export const REVISION_CIERRA: ResultadoRevision[] = ["procede", "observacion_atendida", "aceptado_sin_comprobante"];
+
+/** Cómo va la revisión del pago sin autorización previa; la marca «sin autorización previa» siempre se conserva. */
+export function textoRevisionAutorizacion(r: ResultadoRevision | null): string {
+  if (r === "procede") return "revisado por Dirección: procede";
+  if (r === "observacion_pendiente") return "revisado con observación · pendiente";
+  if (r === "observacion_atendida") return "revisado con observación · atendida";
+  return "por revisar · Dirección";
+}
+/** Texto de la comprobación con la revisión de Dirección de la falta de comprobante. */
+export function textoComprobacion(c: Comprobacion, r: ResultadoRevision | null): string {
+  if (c !== "sin_comprobante") return NOMBRE_COMPROBACION[c];
+  if (r === "aceptado_sin_comprobante") return "Sin comprobante · aceptado por Dirección";
+  if (r === "comprobante_pedido") return "Sin comprobante · comprobante pedido por Dirección";
+  return NOMBRE_COMPROBACION.sin_comprobante;
+}
+/** Estado del gasto con la revisión: «Pagado sin autorización previa · revisado por Dirección: procede». */
+export function textoEstadoGasto(e: EstadoGasto, r: ResultadoRevision | null): string {
+  return e === "sin_autorizacion_previa" ? `Pagado sin autorización previa · ${textoRevisionAutorizacion(r)}` : NOMBRE_ESTADO_GASTO[e];
+}

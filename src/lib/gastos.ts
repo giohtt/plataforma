@@ -3,11 +3,11 @@ import { leerImporte } from "@/lib/datos-turno";
 import type { Entorno } from "@/lib/entorno";
 import { esIdentificadorValido } from "@/lib/permisos";
 import {
-  NOMBRE_ORIGEN, type AutorizacionPrevia, type Comprobacion, type EstadoGasto, type EstadoReembolso, type Impedimento, type LugarAnticipo, type OrigenPago, type OrigenReembolso,
+  NOMBRE_ORIGEN, REVISION_CON_MOTIVO, RESULTADOS_REVISION, type AsuntoRevision, type ResultadoRevision, type AutorizacionPrevia, type Comprobacion, type EstadoGasto, type EstadoReembolso, type Impedimento, type LugarAnticipo, type OrigenPago, type OrigenReembolso,
 } from "@/lib/datos-gasto";
 
-export { NOMBRE_AUTORIZACION_PREVIA, NOMBRE_COMPROBACION, NOMBRE_ESTADO_GASTO, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO } from "@/lib/datos-gasto";
-export type { AutorizacionPrevia, Comprobacion, EstadoGasto, EstadoReembolso, Impedimento, LugarAnticipo, OrigenPago, OrigenReembolso } from "@/lib/datos-gasto";
+export { NOMBRE_AUTORIZACION_PREVIA, NOMBRE_COMPROBACION, NOMBRE_ESTADO_GASTO, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO, NOMBRE_RESULTADO_REVISION, TEXTO_IMPEDIMENTO } from "@/lib/datos-gasto";
+export type { AsuntoRevision, ResultadoRevision, AutorizacionPrevia, Comprobacion, EstadoGasto, EstadoReembolso, Impedimento, LugarAnticipo, OrigenPago, OrigenReembolso } from "@/lib/datos-gasto";
 
 /**
  * Solicitudes de gasto (bloque 6, PR 3; acordado el 27 nov 2026; solo datos ficticios).
@@ -40,7 +40,8 @@ export type ErrorGasto =
   | "con_anticipo" | "lugar" | "recibe" | "no_recibe" | "anticipo_estado" | "cambio" | "devuelve" | "excedente_anticipo"
   | "sin_reembolso" | "reembolso_decidido" | "no_direccion" | "reembolso_no_autorizado" | "ya_reembolsado" | "propio_reembolso"
   | "motivo_sin_comprobante" | "no_rechazado" | "nota"
-  | "pagado_por" | "turno" | "turno_abierto" | "motivo_ya_pagado" | "hora";
+  | "pagado_por" | "turno" | "turno_abierto" | "motivo_ya_pagado" | "hora"
+  | "revision" | "revision_no_aplica" | "motivo_revision";
 
 
 
@@ -75,6 +76,9 @@ export type GastoResumen = {
   marca: MarcaGasto | null;
   /** Último paso de otra persona («Autorizó · Encargado Tenango»), para explicar la marca. */
   ultimoPasoAjeno: string | null;
+  /** Última revisión de Dirección de cada asunto (1 dic 2026); null si no se ha revisado. */
+  revisionAutorizacion: ResultadoRevision | null;
+  revisionComprobante: ResultadoRevision | null;
 };
 export type MarcaGasto = "nuevo" | "actualizado";
 
@@ -120,6 +124,8 @@ const RESUMEN = (db: Sql | Tx, usuarioId: string) => db`
               when not exists (select 1 from reembolso_recibido rr where rr.reembolso_id = rg.id) then 'pagado'
               else 'recibido' end as reembolso,
          marca_gasto(${usuarioId}, g.id) as marca,
+         revision_al(g.id, 'autorizacion', now()) as "revisionAutorizacion",
+         revision_al(g.id, 'comprobante', now()) as "revisionComprobante",
          (select x.que || ' · ' || x.por from ultimo_paso_ajeno(g.id, ${usuarioId}) x) as "ultimoPasoAjeno"
   from gasto g
   left join gasto_ya_pagado yp on yp.gasto_id = g.id
@@ -259,6 +265,10 @@ export type DetalleGasto = {
   puedeConfirmarReembolso: boolean;
   puedePresentarReembolso: boolean;
   totalPagadoCompra: string;
+  /** Revisiones de Dirección (1 dic 2026), en orden. Nada se borra. */
+  revisiones: { asunto: AsuntoRevision; resultado: ResultadoRevision; motivo: string | null; por: string; en: Date }[];
+  /** Opciones de revisión que esta persona puede registrar ahora, por asunto (vacías si no puede). */
+  revisar: Record<AsuntoRevision, ResultadoRevision[]>;
 };
 
 export type ReembolsoDetalle = {
@@ -414,12 +424,18 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
   const totalPagadoCompra = (pagosCompra.reduce((n, p) => n + Math.round(Number(p.importe) * 100), 0) / 100).toFixed(2);
   const [{ comprueba }] = await sql<{ comprueba: boolean }[]>`
     select exists (select 1 from pago_gasto p where p.gasto_id = ${g.id} and (p.registrado_por = ${usuarioId} or ${g.propia}))
-           and not exists (select 1 from sin_comprobante_gasto c where c.gasto_id = ${g.id}) as comprueba`;
+           and (not exists (select 1 from sin_comprobante_gasto c where c.gasto_id = ${g.id})
+                or revision_al(${g.id}, 'comprobante', now()) = 'comprobante_pedido') as comprueba`;
   const [{ solicita }] = await sql<{ solicita: boolean }[]>`select tiene_permiso(${usuarioId}, 'gasto.solicitar', ${g.sucursalId}) as solicita`;
+  const revisiones = await sql<DetalleGasto["revisiones"]>`
+    select r.asunto, r.resultado, r.motivo, u.nombre as por, r.en from revision_gasto r join usuario u on u.id = r.por
+    where r.gasto_id = ${g.id} order by r.en, r.id`;
+  const revisar = await opcionesRevision(sql, usuarioId, g.id);
   const { sucursalId, pagaId, ...resto } = g;
   void pagaId;
   void sucursalId;
   return {
+    revisiones: [...revisiones], revisar,
     gasto: { ...resto, partes: [...partes], totalCompra: total }, versiones: [...versiones], decisiones: [...decisiones], puedenDecidir,
     puedeCorregir: g.propia && !pago && !anticipoFila && !op.deAnticipo, categorias: [...categorias],
     pago: pago ?? null, yaPagado: yaPagado ?? null, comprobantes: [...comprobantes], sinComprobante: sinComprobante ?? null,
@@ -433,6 +449,64 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
     reembolsoDetalle, puedeDecidirReembolso: reembolsoAcciones?.decidir ?? false, origenesReembolso: reembolsoAcciones?.origenes ?? [],
     puedeConfirmarReembolso: reembolsoAcciones?.confirmar ?? false, puedePresentarReembolso: reembolsoAcciones?.presentar ?? false,
   };
+}
+
+/**
+ * Opciones de revisión de Dirección por asunto (1 dic 2026). Solo Dirección en la sucursal a la que se carga el gasto.
+ * Pago sin autorización previa: mientras no esté cerrada («procede» u observación atendida); una observación pendiente
+ * se cierra después. Sin comprobante: mientras no se haya aceptado; pedirlo deja el pendiente abierto. La base repite
+ * estas reglas (revision_gasto_valida, 0061).
+ */
+async function opcionesRevision(db: Sql | Tx, usuarioId: string, gastoId: string): Promise<Record<AsuntoRevision, ResultadoRevision[]>> {
+  const [x] = await db<{ direccion: boolean; previa: string | null; comprobacion: string | null; aut: ResultadoRevision | null; comp: ResultadoRevision | null }[]>`
+    select exists (select 1 from perfiles_en_sucursal(${usuarioId}, g.sucursal_id) r where r = 'direccion')
+             and tiene_permiso(${usuarioId}, 'gasto.consultar', g.sucursal_id) as direccion,
+           autorizacion_previa_al(g.id, now()) as previa, comprobacion_al(g.id, now()) as comprobacion,
+           revision_al(g.id, 'autorizacion', now()) as aut, revision_al(g.id, 'comprobante', now()) as comp
+    from gasto g where g.id = ${gastoId}`;
+  const sin = { autorizacion: [] as ResultadoRevision[], comprobante: [] as ResultadoRevision[] };
+  if (!x?.direccion) return sin;
+  if (x.previa && x.previa !== "comprobada" && x.aut !== "procede" && x.aut !== "observacion_atendida") {
+    sin.autorizacion = RESULTADOS_REVISION.autorizacion.filter((r) => !(x.aut === "observacion_pendiente" && r === "observacion_pendiente"));
+  }
+  if (x.comprobacion === "sin_comprobante" && x.comp !== "aceptado_sin_comprobante") {
+    sin.comprobante = RESULTADOS_REVISION.comprobante.filter((r) => !(x.comp === "comprobante_pedido" && r === "comprobante_pedido"));
+  }
+  return sin;
+}
+
+/**
+ * Registra una revisión de Dirección (1 dic 2026). No cambia importes, dinero ni el total; no autoriza el reembolso ni
+ * acepta por sí sola la falta de comprobante; la marca de «sin autorización previa» se conserva.
+ */
+export async function revisarGasto(
+  sql: Sql, usuarioId: string, codigo: string, d: { clave: string; asunto: string; resultado: string; motivo: string },
+  { entorno }: { entorno: Entorno },
+): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  if (!CODIGO.test(codigo) || !CLAVE.test(d.clave)) return { ok: false, error: "no_encontrada" };
+  const asunto = (["autorizacion", "comprobante"] as const).find((a) => a === d.asunto);
+  if (!asunto) return { ok: false, error: "revision" };
+  const resultado = RESULTADOS_REVISION[asunto].find((r) => r === d.resultado);
+  if (!resultado) return { ok: false, error: "revision" };
+  const motivo = texto(d.motivo);
+  if ((REVISION_CON_MOTIVO.includes(resultado) || motivo) && (motivo.length < 5 || motivo.length > 300)) return { ok: false, error: "motivo_revision" };
+  return sql.begin(async (tx) => {
+    const s = await sucursalDe(tx, usuarioId, codigo);
+    if (!s) return { ok: false as const, error: "no_encontrada" as const };
+    const [g] = await tx<{ id: string }[]>`
+      select id from gasto where clave = ${d.clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) for update`;
+    if (!g) return { ok: false as const, error: "no_encontrada" as const };
+    const op = await opcionesRevision(tx, usuarioId, g.id);
+    if (!op.autorizacion.length && !op.comprobante.length) {
+      const [{ direccion }] = await tx<{ direccion: boolean }[]>`
+        select exists (select 1 from gasto x, perfiles_en_sucursal(${usuarioId}, x.sucursal_id) r where x.id = ${g.id} and r = 'direccion') as direccion`;
+      if (!direccion) return { ok: false as const, error: "no_direccion" as const };
+    }
+    if (!op[asunto].includes(resultado)) return { ok: false as const, error: "revision_no_aplica" as const };
+    await tx`insert into revision_gasto (gasto_id, asunto, resultado, motivo, por) values (${g.id}, ${asunto}, ${resultado}, ${motivo || null}, ${usuarioId})`;
+    return { ok: true as const };
+  });
 }
 
 /** Registra una solicitud con su versión 1 y su clave. Idempotente por la clave de envío del formulario. */
@@ -772,7 +846,9 @@ export async function registrarComprobante(
     const s = await sucursalDe(tx, usuarioId, codigo);
     if (!s) return { ok: false as const, error: "no_encontrada" as const };
     const [g] = await tx<{ id: string; registrado_por: string | null; solicitado_por: string; sin: boolean }[]>`
-      select g.id, p.registrado_por, g.solicitado_por, exists (select 1 from sin_comprobante_gasto x where x.gasto_id = g.id) as sin
+      select g.id, p.registrado_por, g.solicitado_por,
+             exists (select 1 from sin_comprobante_gasto x where x.gasto_id = g.id)
+               and revision_al(g.id, 'comprobante', now()) is distinct from 'comprobante_pedido' as sin
       from gasto g left join pago_gasto p on p.gasto_id = g.id
       where g.clave = ${d.clave} and (g.sucursal_id = ${s.id} or g.sucursal_paga_id = ${s.id}) for update of g`;
     if (!g) return { ok: false as const, error: "no_encontrada" as const };
@@ -780,6 +856,8 @@ export async function registrarComprobante(
     if (usuarioId !== g.registrado_por && usuarioId !== g.solicitado_por) return { ok: false as const, error: "sin_permiso" as const };
     if (g.sin) return { ok: false as const, error: "comprobante" as const };
     if (c.v && "sin" in c.v && (await tx`select 1 from comprobante_gasto where gasto_id = ${g.id}`).length) return { ok: false as const, error: "comprobante" as const };
+    // Dirección pidió el comprobante: se registra uno de verdad, no otro «sin comprobante».
+    if (c.v && "sin" in c.v && (await tx`select 1 from sin_comprobante_gasto where gasto_id = ${g.id}`).length) return { ok: false as const, error: "comprobante" as const };
     await guardarComprobante(tx, usuarioId, g.id, c.v!);
     return { ok: true as const };
   });

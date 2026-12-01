@@ -69,7 +69,7 @@ function hojas(a: ArchivoGastos): Hoja[] {
       { titulo: "Autorizó", ancho: 22, pdf: 60 }, { titulo: "Autorización previa", ancho: 24, pdf: 66 },
       { titulo: "Fecha del pago", ancho: 14, pdf: 52 }, { titulo: "Registrado", ancho: 18, pdf: 60 },
       { titulo: "Anticipo: entrega y comprobación", ancho: 30, pdf: 0 },
-      { titulo: "Importe", ancho: 13, pdf: 52, derecha: true }, { titulo: "Estado", ancho: 30, pdf: 0 }, { titulo: "Pendientes", ancho: 40, pdf: 96 },
+      { titulo: "Importe", ancho: 13, pdf: 52, derecha: true }, { titulo: "Estado", ancho: 30, pdf: 0 }, { titulo: "Pendientes", ancho: 40, pdf: 96 }, { titulo: "Revisado por Dirección", ancho: 36, pdf: 80 },
       { titulo: "Fotos", ancho: 8, pdf: 0, derecha: true },
     ],
     filas: r.filas.map((f) => ({ celdas: [
@@ -78,7 +78,7 @@ function hojas(a: ArchivoGastos): Hoja[] {
       f.autorizo ?? "Sin autorización", NOMBRE_AUTORIZACION_PREVIA[f.autorizacionPrevia],
       f.pagadoEl + (f.horaDeclarada ? ` ${f.horaDeclarada} (declarada)` : ""), fechaHora(f.registradoEn),
       f.anticipo ? `Entregado ${fechaHora(f.anticipo.entregadoEn)} · comprobado ${fechaHora(f.anticipo.comprobadoEn)}` : "",
-      c$(f.importe), NOMBRE_GRUPO[f.grupo], f.pendientes.join(" · "), { n: f.fotos },
+      c$(f.importe), NOMBRE_GRUPO[f.grupo], f.pendientes.join(" · "), f.revisado.join(" · "), { n: f.fotos },
     ] })),
     nota: "La fecha del pago es la del pago al proveedor. Las fotos no van en el archivo: se consultan en la plataforma con la clave.",
   };

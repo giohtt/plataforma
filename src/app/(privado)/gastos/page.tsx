@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { obtenerBaseDatos } from "@/lib/db";
-import { bandejaGastos, NOMBRE_COMPROBACION, NOMBRE_ESTADO_GASTO, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO, type VistaBandeja } from "@/lib/gastos";
+import { bandejaGastos, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO, type VistaBandeja } from "@/lib/gastos";
 import { requerirSesion } from "@/lib/sesion-servidor";
+import { textoComprobacion, textoEstadoGasto } from "@/lib/datos-gasto";
 import { MarcaNuevo } from "@/components/MarcaNuevo";
 
 export const metadata = { title: "Bandeja de gastos · Fitnessland" };
@@ -52,7 +53,7 @@ export default async function BandejaGastos({ searchParams }: PageProps<"/gastos
                     <td data-etiqueta="Importe" style={{ whiteSpace: "nowrap" }}>{pesos.format(Number(g.importe))}</td>
                     <td data-etiqueta="Solicitó">{g.solicitadoPor}<br /><span className="sub">{fechaHora.format(g.solicitadoEn)}</span></td>
                     <td data-etiqueta="Estado">
-                      {NOMBRE_ESTADO_GASTO[g.estado]}{g.origenPago ? " · pagado" : ""}{g.comprobacion && g.comprobacion !== "comprobado" ? <><br /><span className="sub">{NOMBRE_COMPROBACION[g.comprobacion]}</span></> : null}{g.decididoPor ? ` por ${g.decididoPor}` : ""}
+                      {textoEstadoGasto(g.estado, g.revisionAutorizacion)}{g.origenPago ? " · pagado" : ""}{g.comprobacion && g.comprobacion !== "comprobado" ? <><br /><span className="sub">{textoComprobacion(g.comprobacion, g.revisionComprobante)}</span></> : null}{g.decididoPor ? ` por ${g.decididoPor}` : ""}
                       {g.reembolso ? <><br /><span className="sub" data-testid="reembolso-bandeja">{NOMBRE_REEMBOLSO[g.reembolso]}</span></> : null}
                       {g.estado === "por_autorizar" ? (
                         g.impedimento === null ? <><br /><strong className="sub">Puedes decidirlo</strong></>
