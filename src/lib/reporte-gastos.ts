@@ -16,7 +16,8 @@ import { periodo } from "@/lib/reporte-visitas";
  *   mismo dinero, no gastos nuevos.
  * - Gastos sigue a la sucursal beneficiada (a la que se carga); Caja, a la que paga (en el reporte de caja).
  * - Por autorizar, autorizados sin pagar, anticipos por comprobar, cambio por devolver y rechazados van aparte: no se
- *   suman al total gastado.
+ *   suman al total gastado. Cada partida de «Aparte» se lista con su clave, concepto, importe y estado al corte (1 dic
+ *   2026), y en la descarga con detalle lleva también su historial hasta el corte.
  * - Visibilidad: quien consulta gastos en la sucursal beneficiada (Dirección, todas; Gestión administrativa, su
  *   alcance; Encargado y Administración, sus sucursales). Recepción no consulta gastos: ve los de su turno en el turno.
  * - Las fotos no van en los archivos: se indica cuántas hay y la clave para consultarlas en la plataforma.
@@ -65,6 +66,20 @@ export type FilaGasto = {
 };
 export type Renglon = { etiqueta: string; n: number; importe: string };
 export type Aparte = { n: number; importe: string };
+export type TipoAparte = "porAutorizar" | "autorizadosSinPagar" | "anticiposPorComprobar" | "cambioPorDevolver" | "rechazados";
+export const NOMBRE_APARTE: Record<TipoAparte, string> = {
+  porAutorizar: "Por autorizar (compromiso)",
+  autorizadosSinPagar: "Autorizados sin pagar (compromiso)",
+  anticiposPorComprobar: "Fuera de caja: anticipos por comprobar",
+  cambioPorDevolver: "Fuera de caja: cambio de anticipos por devolver",
+  rechazados: "Rechazados en el periodo",
+};
+export const TIPOS_APARTE = Object.keys(NOMBRE_APARTE) as TipoAparte[];
+/** Una partida de «Aparte» al corte: no se suma al total gastado. `paso` dice quién hizo el último paso y cuándo. */
+export type FilaAparte = {
+  tipo: TipoAparte; clave: string; codigo: string; concepto: string; beneficiada: string; importe: string; estado: string;
+  paso: { que: string; por: string; en: Date };
+};
 export type FilaAnticipo = {
   clave: string; codigo: string; concepto: string; beneficiada: string; lugar: LugarAnticipo; entregado: string; entregadoEn: Date; entrego: string; recibe: string;
   confirmadoEn: Date | null;
@@ -97,7 +112,9 @@ export type ReporteGastos = {
   filas: FilaGasto[];
   total: Aparte;
   vistas: Record<Vista, Renglon[]>;
-  aparte: { porAutorizar: Aparte; autorizadosSinPagar: Aparte; anticiposPorComprobar: Aparte; cambioPorDevolver: Aparte; rechazados: Aparte };
+  aparte: Record<TipoAparte, Aparte>;
+  /** Cada partida de «Aparte», por tipo y en orden de registro (misma suma que `aparte`). */
+  aparteDetalle: FilaAparte[];
   anticipos: FilaAnticipo[];
   reembolsos: FilaReembolso[];
 };
@@ -200,40 +217,74 @@ async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: D
     categoria: agrupar(filas, (f) => f.categoria),
   };
 
-  // Aparte (al corte; no se suman al total gastado).
-  const [ap] = await tx<{ por_n: number; por_i: string; aut_n: number; aut_i: string; ant_n: number; ant_i: string; cam_n: number; cam_i: string; rec_n: number; rec_i: string }[]>`
+  // Aparte (al corte; no se suman al total gastado): cada partida con su clave, y la suma por tipo.
+  const gastosAparte = await tx<{
+    clave: string; codigo: string; concepto: string; beneficiada: string; importe: string; version: number;
+    decision: "autorizado" | "rechazado" | null; decidido_en: Date | null; decidio: string | null; motivo: string | null;
+    pagado: boolean; con_anticipo: boolean; ya_pagado: boolean; solicito: string; version_en: Date;
+  }[]>`
     with g as (
-      select g.id, v.version, v.importe,
-             (select d.decision from decision_gasto d where d.gasto_id = g.id and d.version = v.version and d.en <= ${c}::text::timestamptz) as decision,
-             (select d.en from decision_gasto d where d.gasto_id = g.id and d.version = v.version and d.en <= ${c}::text::timestamptz) as decidido_en,
+      select g.id, g.clave, b.codigo, b.nombre as beneficiada, v.version, v.concepto, v.importe, v.en as version_en, uv.nombre as solicito,
+             d.decision, d.en as decidido_en, ud.nombre as decidio, d.motivo,
              exists (select 1 from pago_gasto p where p.gasto_id = g.id and p.en <= ${c}::text::timestamptz) as pagado,
              exists (select 1 from anticipo_gasto a where a.gasto_id = g.id and a.en <= ${c}::text::timestamptz) as con_anticipo,
              exists (select 1 from gasto_ya_pagado y where y.gasto_id = g.id and y.en <= ${c}::text::timestamptz) as ya_pagado
-      from gasto g
+      from gasto g join sucursal b on b.id = g.sucursal_id
       join lateral (select * from gasto_version x where x.gasto_id = g.id and x.en <= ${c}::text::timestamptz order by x.version desc limit 1) v on true
-      where g.sucursal_id = any(${ids}::uuid[]) and g.solicitado_en <= ${c}::text::timestamptz),
-    a as (
-      select a.importe, k.anticipo_id is not null as comprobado, coalesce(k.cambio, 0) as cambio,
-             (select coalesce(sum(x.importe), 0) from anticipo_cambio x where x.anticipo_id = a.id and x.en <= ${c}::text::timestamptz) as devuelto
-      from anticipo_gasto a join gasto gg on gg.id = a.gasto_id
-      left join anticipo_comprobado k on k.anticipo_id = a.id and k.en <= ${c}::text::timestamptz
-      where gg.sucursal_id = any(${ids}::uuid[]) and a.en <= ${c}::text::timestamptz)
-    select (count(*) filter (where decision is null and not pagado and not ya_pagado))::int as por_n,
-           coalesce(sum(importe) filter (where decision is null and not pagado and not ya_pagado), 0)::numeric(12, 2)::text as por_i,
-           (count(*) filter (where decision = 'autorizado' and not pagado and not con_anticipo))::int as aut_n,
-           coalesce(sum(importe) filter (where decision = 'autorizado' and not pagado and not con_anticipo), 0)::numeric(12, 2)::text as aut_i,
-           (select count(*) filter (where not comprobado) from a)::int as ant_n,
-           (select coalesce(sum(importe) filter (where not comprobado), 0) from a)::numeric(12, 2)::text as ant_i,
-           (select count(*) filter (where comprobado and cambio > devuelto) from a)::int as cam_n,
-           (select coalesce(sum(cambio - devuelto) filter (where comprobado and cambio > devuelto), 0) from a)::numeric(12, 2)::text as cam_i,
-           (count(*) filter (where decision = 'rechazado' and decidido_en >= ${inicio} and decidido_en < ${fin}))::int as rec_n,
-           coalesce(sum(importe) filter (where decision = 'rechazado' and decidido_en >= ${inicio} and decidido_en < ${fin}), 0)::numeric(12, 2)::text as rec_i
-    from g`;
-  const aparte = {
-    porAutorizar: { n: ap.por_n, importe: ap.por_i }, autorizadosSinPagar: { n: ap.aut_n, importe: ap.aut_i },
-    anticiposPorComprobar: { n: ap.ant_n, importe: ap.ant_i }, cambioPorDevolver: { n: ap.cam_n, importe: ap.cam_i },
-    rechazados: { n: ap.rec_n, importe: ap.rec_i },
-  };
+      join usuario uv on uv.id = v.registrada_por
+      left join decision_gasto d on d.gasto_id = g.id and d.version = v.version and d.en <= ${c}::text::timestamptz
+      left join usuario ud on ud.id = d.por
+      where g.sucursal_id = any(${ids}::uuid[]) and g.solicitado_en <= ${c}::text::timestamptz)
+    select clave, codigo, concepto, beneficiada, importe::text as importe, version, decision, decidido_en, decidio, motivo, pagado, con_anticipo, ya_pagado, solicito, version_en
+    from g
+    where (decision is null and not pagado and not ya_pagado)
+       or (decision = 'autorizado' and not pagado and not con_anticipo)
+       or (decision = 'rechazado' and decidido_en >= ${inicio} and decidido_en < ${fin})
+    order by version_en, clave`;
+  const anticiposAparte = await tx<{
+    clave: string; codigo: string; concepto: string; beneficiada: string; importe: string; entregado_en: Date; recibe: string;
+    confirmado: boolean; comprobado_en: Date | null; cambio: string; devuelto: string;
+  }[]>`
+    select g.clave, b.codigo, v.concepto, b.nombre as beneficiada, a.importe::text as importe, a.en as entregado_en, ur.nombre as recibe,
+           exists (select 1 from anticipo_recibido r where r.anticipo_id = a.id and r.en <= ${c}::text::timestamptz) as confirmado,
+           k.en as comprobado_en, coalesce(k.cambio, 0)::text as cambio,
+           (select coalesce(sum(x.importe), 0) from anticipo_cambio x where x.anticipo_id = a.id and x.en <= ${c}::text::timestamptz)::numeric(12, 2)::text as devuelto
+    from anticipo_gasto a join gasto g on g.id = a.gasto_id join sucursal b on b.id = g.sucursal_id
+    join gasto_version v on v.gasto_id = g.id and v.version = a.version
+    join usuario ur on ur.id = a.recibe
+    left join anticipo_comprobado k on k.anticipo_id = a.id and k.en <= ${c}::text::timestamptz
+    where g.sucursal_id = any(${ids}::uuid[]) and a.en <= ${c}::text::timestamptz
+    order by a.en, g.clave`;
+  const aparteDetalle: FilaAparte[] = [];
+  for (const x of gastosAparte) {
+    const base = { clave: x.clave, codigo: x.codigo, concepto: x.concepto, beneficiada: x.beneficiada, importe: x.importe };
+    const version = x.version > 1 ? ` · versión ${x.version}` : "";
+    if (x.decision === null) {
+      aparteDetalle.push({ ...base, tipo: "porAutorizar", estado: `Por autorizar${version}`, paso: { que: x.version > 1 ? "Corrigió" : "Solicitó", por: x.solicito, en: x.version_en } });
+    } else if (x.decision === "autorizado") {
+      aparteDetalle.push({ ...base, tipo: "autorizadosSinPagar", estado: `Autorizado sin pagar${version}`, paso: { que: "Autorizó", por: x.decidio!, en: x.decidido_en! } });
+    } else {
+      aparteDetalle.push({ ...base, tipo: "rechazados", estado: `Rechazado${version}${x.motivo ? ` · «${x.motivo}»` : ""}`, paso: { que: "Rechazó", por: x.decidio!, en: x.decidido_en! } });
+    }
+  }
+  for (const x of anticiposAparte) {
+    const base = { clave: x.clave, codigo: x.codigo, concepto: x.concepto, beneficiada: x.beneficiada };
+    if (!x.comprobado_en) {
+      aparteDetalle.push({ ...base, tipo: "anticiposPorComprobar", importe: x.importe,
+        estado: x.confirmado ? "Anticipo por comprobar" : "Anticipo entregado, falta que lo confirme quien lo recibe",
+        paso: { que: "Recibe", por: x.recibe, en: x.entregado_en } });
+    } else if (cent(x.cambio) > cent(x.devuelto)) {
+      aparteDetalle.push({ ...base, tipo: "cambioPorDevolver", importe: pesos(cent(x.cambio) - cent(x.devuelto)),
+        estado: `Cambio por devolver (de ${pesos(cent(x.cambio))}; devuelto ${pesos(cent(x.devuelto))})`,
+        paso: { que: "Comprobó", por: x.recibe, en: x.comprobado_en } });
+    }
+  }
+  const orden = (t: TipoAparte) => TIPOS_APARTE.indexOf(t);
+  aparteDetalle.sort((a, b) => orden(a.tipo) - orden(b.tipo) || a.paso.en.getTime() - b.paso.en.getTime() || a.clave.localeCompare(b.clave));
+  const aparte = Object.fromEntries(TIPOS_APARTE.map((t) => {
+    const de = aparteDetalle.filter((x) => x.tipo === t);
+    return [t, { n: de.length, importe: pesos(de.reduce((n, x) => n + cent(x.importe), 0)) }];
+  })) as Record<TipoAparte, Aparte>;
 
   // Anticipos: entregados en el periodo, comprobados en el periodo o abiertos al corte. Entrega y comprobación aparte.
   const anticiposBd = await tx<(Omit<FilaAnticipo, "comprobado" | "excedente" | "estado" | "porDevolver"> & {
@@ -310,7 +361,7 @@ async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: D
     pago: r.r_origen ? { origen: r.r_origen, por: r.r_por!, en: r.r_en! } : null,
     recibidoEn: r.recibidoEn, estado: r.estado,
   }));
-  return { filas, total, vistas, aparte, anticipos, reembolsos };
+  return { filas, total, vistas, aparte, aparteDetalle, anticipos, reembolsos };
 }
 
 /**
@@ -337,7 +388,7 @@ export async function reporteGastos(
   });
 }
 
-/** Historial de cada gasto del reporte hasta el corte (una fila por evento). Solo en la descarga con detalle. */
+/** Historial de cada gasto del reporte (incluidas las partidas de «Aparte») hasta el corte (una fila por evento). Solo en la descarga con detalle. */
 async function historial(tx: Tx, claves: string[], corte: Date): Promise<EventoGasto[]> {
   if (!claves.length) return [];
   const c = hastaElCorte(corte);
@@ -429,7 +480,7 @@ export async function prepararDescargaGastos(
       sucursales: elegidas.map(({ codigo, nombre }) => ({ codigo, nombre })), codigo, desde: v.p.desde, hasta: v.p.hasta, periodoInvalido: v.p.invalido,
       corte: v.corte, corteInvalido: v.corteInvalido, inicio: v.inicio, generadoEn: v.ahora, descargables: elegidas.map((s) => s.codigo), ...datos,
     };
-    const claves = [...new Set([...datos.filas.map((f) => f.clave), ...datos.anticipos.map((a) => a.clave), ...datos.reembolsos.map((r) => r.clave)])];
+    const claves = [...new Set([...datos.filas.map((f) => f.clave), ...datos.aparteDetalle.map((x) => x.clave), ...datos.anticipos.map((a) => a.clave), ...datos.reembolsos.map((r) => r.clave)])];
     const eventos = pedido.contenido === "detalle" ? await historial(tx, claves, v.corte) : null;
     const [{ en, por }] = await tx<{ en: Date; por: string }[]>`
       insert into descarga_reporte_gastos (usuario_id, sucursales, excluidas, desde, hasta, corte, formato, contenido)

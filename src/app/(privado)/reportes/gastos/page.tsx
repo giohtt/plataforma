@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO } from "@/lib/datos-gasto";
 import { obtenerBaseDatos } from "@/lib/db";
-import { NOMBRE_GRUPO, NOMBRE_VISTA, reporteGastos, VISTAS, type Vista } from "@/lib/reporte-gastos";
+import { NOMBRE_GRUPO, NOMBRE_VISTA, reporteGastos, TIPOS_APARTE, VISTAS, type TipoAparte, type Vista } from "@/lib/reporte-gastos";
 import { requerirSesion } from "@/lib/sesion-servidor";
 import { $, fecha, hora, texto } from "../caja/comun";
 import { PanelDescarga } from "../caja/panel-descarga";
@@ -17,6 +17,14 @@ const ERRORES: Record<string, string> = {
 };
 const LUGAR: Record<string, string> = { bolsa_visitas: "Bolsa de visitas", cajon_mensualidades: "Cajón de mensualidades" };
 const diaPago = (f: string) => fecha(f);
+/** Renglones de «Aparte» en pantalla (mismo orden y suma que en los archivos). */
+const APARTE: Record<TipoAparte, { etiqueta: (n: number) => string; testid?: string }> = {
+  porAutorizar: { etiqueta: (n) => `Por autorizar (${n}) · compromiso` },
+  autorizadosSinPagar: { etiqueta: (n) => `Autorizados sin pagar (${n}) · compromiso` },
+  anticiposPorComprobar: { etiqueta: (n) => `Fuera de caja: anticipos por comprobar (${n})`, testid: "aparte-anticipos" },
+  cambioPorDevolver: { etiqueta: (n) => `Fuera de caja: cambio de anticipos por devolver (${n})`, testid: "aparte-cambio" },
+  rechazados: { etiqueta: (n) => `Rechazados en el periodo (${n})` },
+};
 
 /**
  * Reporte de gastos (bloque 6, PR 9). Sin «Consultar gastos» en ninguna sucursal (o en la pedida): «No encontrada».
@@ -116,12 +124,36 @@ export default async function ReporteGastosPagina({ searchParams }: PageProps<"/
         {!r.vistas[vista].length ? <p className="sub">Sin gastos pagados en el periodo.</p> : null}
         <h3>Aparte, al corte (no se suman al total)</h3>
         <ul className="renglones" data-testid="aparte">
-          <li><span>Por autorizar ({r.aparte.porAutorizar.n}) · compromiso</span><span className="renglon-importe sin-corte">{$(r.aparte.porAutorizar.importe)}</span></li>
-          <li><span>Autorizados sin pagar ({r.aparte.autorizadosSinPagar.n}) · compromiso</span><span className="renglon-importe sin-corte">{$(r.aparte.autorizadosSinPagar.importe)}</span></li>
-          <li data-testid="aparte-anticipos"><span>Fuera de caja: anticipos por comprobar ({r.aparte.anticiposPorComprobar.n})</span><span className="renglon-importe sin-corte">{$(r.aparte.anticiposPorComprobar.importe)}</span></li>
-          <li data-testid="aparte-cambio"><span>Fuera de caja: cambio de anticipos por devolver ({r.aparte.cambioPorDevolver.n})</span><span className="renglon-importe sin-corte">{$(r.aparte.cambioPorDevolver.importe)}</span></li>
-          <li><span>Rechazados en el periodo ({r.aparte.rechazados.n})</span><span className="renglon-importe sin-corte">{$(r.aparte.rechazados.importe)}</span></li>
+          {TIPOS_APARTE.map((t) => (
+            <li key={t} data-testid={APARTE[t].testid}>
+              <span>{APARTE[t].etiqueta(r.aparte[t].n)}</span><span className="renglon-importe sin-corte">{$(r.aparte[t].importe)}</span>
+            </li>
+          ))}
         </ul>
+      </section>
+
+      <section className="tarjeta" aria-labelledby="t-aparte" data-testid="aparte-detalle">
+        <h2 id="t-aparte" className="titulo-seccion">Aparte, por clave</h2>
+        <p className="sub">Cada partida de «Aparte» al corte: no se suma al total gastado. Su historial va en la descarga con detalle.</p>
+        {r.aparteDetalle.length ? (
+          <div className="tabla-desplazable">
+            <table className="tabla">
+              <thead><tr><th>Clave</th><th>Concepto</th><th>Se carga a</th><th>Estado al corte</th><th>Último paso</th><th>Importe</th></tr></thead>
+              <tbody>
+                {r.aparteDetalle.map((x) => (
+                  <tr key={`${x.tipo}-${x.clave}`} data-testid="fila-aparte-gasto">
+                    <td data-etiqueta="Clave"><Link prefetch={false} href={`/sucursales/${x.codigo}/gastos/${x.clave}`}><span className="clave-caso">{x.clave}</span></Link></td>
+                    <td data-etiqueta="Concepto">{x.concepto}</td>
+                    <td data-etiqueta="Se carga a">{x.beneficiada}</td>
+                    <td data-etiqueta="Estado al corte">{x.estado}</td>
+                    <td data-etiqueta="Último paso"><div>{x.paso.que} {x.paso.por}<br /><span className="sub">{hora.format(x.paso.en)}</span></div></td>
+                    <td data-etiqueta="Importe" style={{ whiteSpace: "nowrap" }}>{$(x.importe)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="sub">Nada aparte al corte.</p>}
       </section>
 
       <section className="tarjeta" aria-labelledby="t-detalle" data-testid="detalle-gastos">

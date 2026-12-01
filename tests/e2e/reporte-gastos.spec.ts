@@ -94,6 +94,9 @@ test("reporte de gastos: total una vez, vistas, aparte, detalle y descarga; la c
     origen: "dinero_personal", pagadoPor: enc.id, pagadoEl: ayer(), turno: "", aQuien: "", cuenta: "", referencia: "", motivoPagado: "Prueba ficticia: urgente",
     tipo: "ticket", folio: "", motivoSin: "", envio: randomUUID() }, PRUEBAS);
   if (!g4.ok) throw new Error(g4.error);
+  // G5: solicitud sin autorizar (aparte, con su clave; no se suma).
+  const g5 = await solicitarGasto(sql, adm.id, codigo, { concepto: "Papel por autorizar", categoria: "prueba_limpieza", importe: "80", proveedor: "", nota: "", pagaId: "", compraDe: "", envio: randomUUID() }, PRUEBAS);
+  if (!g5.ok) throw new Error(g5.error);
 
   await entrar(page, dir.correo);
   await page.getByTestId("ir-reporte-gastos").click();
@@ -102,6 +105,14 @@ test("reporte de gastos: total una vez, vistas, aparte, detalle y descarga; la c
   await expect(page.getByTestId("renglones-estado").getByTestId("renglon-vista")).toHaveCount(2);
   await expect(page.getByTestId("renglones-estado")).toContainText("Pagado sin autorización previa o no comprobada");
   await expect(page.getByTestId("aparte-anticipos")).toContainText("$100.00");
+  // «Aparte» por clave: cada partida con clave, concepto, estado e importe, sin sumarse al total.
+  const aparte = page.getByTestId("fila-aparte-gasto");
+  await expect(aparte).toHaveCount(2);
+  await expect(aparte.filter({ hasText: g5.clave })).toContainText("Papel por autorizar");
+  await expect(aparte.filter({ hasText: g5.clave })).toContainText("Por autorizar");
+  await expect(aparte.filter({ hasText: g5.clave })).toContainText("$80.00");
+  await expect(aparte.filter({ hasText: g3 })).toContainText("Anticipo entregado, falta que lo confirme quien lo recibe");
+  await expect(page.getByTestId("total-gastado")).toHaveText("$550.00");
   await expect(page.getByTestId("fila-gasto")).toHaveCount(3);
   await expect(page.getByTestId("detalle-gastos")).toContainText("Autorización previa no comprobada · Por comprobar");
   // Descargar exige el permiso independiente: Dirección no lo tiene por su perfil.

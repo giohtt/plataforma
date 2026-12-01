@@ -4,11 +4,11 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { excelGastos, pdfGastos } from "@/lib/archivo-gastos";
 import {
-  comprobarAnticipo, confirmarAnticipo, decidirGasto, entregarAnticipo, registrarComprobante, registrarGastoPagado, registrarPago, solicitarGasto,
+  comprobarAnticipo, confirmarAnticipo, decidirGasto, entregarAnticipo, recibirCambioAnticipo, registrarComprobante, registrarGastoPagado, registrarPago, solicitarGasto,
 } from "@/lib/gastos";
 import { excelCaja, pdfCaja } from "@/lib/archivo-caja";
 import { prepararDescarga, reporteCaja } from "@/lib/reporte-caja";
-import { prepararDescargaGastos, reporteGastos, VISTAS } from "@/lib/reporte-gastos";
+import { prepararDescargaGastos, reporteGastos, TIPOS_APARTE, VISTAS } from "@/lib/reporte-gastos";
 import { abrirTurno } from "@/lib/turnos";
 import { aplicarCambio } from "@/lib/usuarios";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
@@ -337,5 +337,70 @@ describe.skipIf(!URL_ADMIN)("reporte de gastos y gastos en caja", () => {
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from descarga_reporte_gastos where usuario_id = ${dir}`;
     expect(n).toBe(7);
     expect(await prepararDescargaGastos(sql, rec, { codigo: S.codigo, formato: "pdf", contenido: "resumen" }, PRUEBAS)).toEqual({ ok: false, error: "no_encontrada" });
+  });
+  it("aparte por clave (1 dic 2026): clave, concepto, importe y estado de cada partida, sin sumarse; su historial solo con detalle; nada después del corte", async () => {
+    const r = await reporte();
+    const fila = (clave: string) => r.aparteDetalle.find((x) => x.clave === clave);
+    expect(fila(claves.f)).toMatchObject({ tipo: "porAutorizar", concepto: "Papel ficticio", importe: "80.00", estado: "Por autorizar", paso: { que: "Solicitó", por: "Recepción RG" } });
+    expect(fila(claves.g)).toMatchObject({ tipo: "rechazados", importe: "60.00", estado: "Rechazado · «Prueba: no procede»", paso: { que: "Rechazó", por: "Encargado RG" } });
+    expect(fila(claves.e)).toMatchObject({ tipo: "anticiposPorComprobar", importe: "100.00", estado: "Anticipo entregado, falta que lo confirme quien lo recibe", paso: { que: "Recibe", por: "Administración RG" } });
+    expect(r.aparteDetalle).toHaveLength(3);
+    // Las partidas de «Aparte» no son gastos del total; por tipo, suman exactamente lo de «Aparte».
+    for (const x of r.aparteDetalle) expect(r.filas.map((f) => f.clave)).not.toContain(x.clave);
+    expect(r.total).toEqual({ n: 6, importe: "1050.00" });
+    for (const t of TIPOS_APARTE) {
+      const de = r.aparteDetalle.filter((x) => x.tipo === t);
+      expect({ n: de.length, importe: suma(de.map((x) => ({ importe: x.importe }))) }).toEqual(r.aparte[t]);
+    }
+    // Nada después del corte: con el corte t1 (antes de solicitar F y G), no aparecen.
+    const antes = await reporte(t1);
+    expect(antes.aparteDetalle.map((x) => x.clave)).not.toContain(claves.f);
+    expect(antes.aparteDetalle.map((x) => x.clave)).not.toContain(claves.g);
+
+    // Autorizado sin pagar y cambio por devolver (devolución parcial), en una sucursal aparte.
+    const S3 = await sucursal("Tercera");
+    const rec2 = await cuenta("Recepción RG2", "recepcion", S3.id);
+    const adm2 = await cuenta("Administración RG2", "administracion", S3.id);
+    const t = await abrirTurno(sql, rec2, S3.codigo, { bolsa: "1000.00", cajon: "0.00" }, PRUEBAS);
+    if (!t.ok) throw new Error(t.error);
+    const decidir = async (clave: string) => {
+      const d = await decidirGasto(sql, dir, S3.codigo, { clave, version: 1, decision: "autorizado", motivo: "" }, PRUEBAS);
+      if (!d.ok) throw new Error(d.error);
+    };
+    const x = await solicitar(adm2, S3.codigo, "Escoba ficticia", "120");
+    await decidir(x);
+    const y = await solicitar(adm2, S3.codigo, "Pintura ficticia de la otra", "200");
+    await decidir(y);
+    expect(await entregarAnticipo(sql, rec2, S3.codigo, { clave: y, version: 1, lugar: "bolsa_visitas", recibe: adm2 }, PRUEBAS)).toEqual({ ok: true });
+    expect(await confirmarAnticipo(sql, adm2, S3.codigo, { clave: y }, PRUEBAS)).toEqual({ ok: true });
+    expect((await comprobarAnticipo(sql, adm2, S3.codigo, { clave: y, gastado: "150", pagadoEl: hoy(), aQuien: "", envio: randomUUID(), tipo: "ticket", folio: "", motivoSin: "" }, PRUEBAS)).ok).toBe(true);
+    expect(await recibirCambioAnticipo(sql, rec2, S3.codigo, { clave: y, importe: "20" }, PRUEBAS)).toEqual({ ok: true, pendiente: "30.00" });
+    const r2 = (await reporteGastos(sql, dir, { codigo: S3.codigo, desde: hoy(), hasta: hoy() }))!;
+    expect(r2.aparteDetalle.find((z) => z.clave === x)).toMatchObject({ tipo: "autorizadosSinPagar", importe: "120.00", estado: "Autorizado sin pagar", paso: { que: "Autorizó", por: "Dirección RG" } });
+    expect(r2.aparteDetalle.find((z) => z.clave === y)).toMatchObject({ tipo: "cambioPorDevolver", importe: "30.00", estado: "Cambio por devolver (de 50.00; devuelto 20.00)" });
+    expect(r2.aparte.autorizadosSinPagar).toEqual({ n: 1, importe: "120.00" });
+    expect(r2.aparte.cambioPorDevolver).toEqual({ n: 1, importe: "30.00" });
+
+    // Excel y PDF: la tabla por clave (en los dos contenidos); el historial de las partidas, solo con detalle.
+    const resumen = await prepararDescargaGastos(sql, dir, { codigo: S.codigo, desde: ayer(), hasta: hoy(), formato: "xlsx", contenido: "resumen" }, PRUEBAS);
+    const detalle = await prepararDescargaGastos(sql, dir, { codigo: S.codigo, desde: ayer(), hasta: hoy(), formato: "xlsx", contenido: "detalle" }, PRUEBAS);
+    if (!resumen.ok || !detalle.ok) throw new Error("descarga");
+    for (const a of [resumen.archivo, detalle.archivo]) {
+      const xl = await textoExcel(await excelGastos(a));
+      expect(xl).toContain(`[Gastos] Por autorizar (compromiso) | ${claves.f} | Papel ficticio | Reportes ${S.codigo} | Por autorizar | Solicitó Recepción RG`);
+      expect(xl).toContain(`[Gastos] Rechazados en el periodo | ${claves.g} | Capricho ficticio`);
+      expect(xl).toMatch(/Total gastado en el periodo \| 6 \| 1050/);
+      const pdf = textoPdf(await pdfGastos({ ...a, formato: "pdf" }));
+      expect(pdf).toContain("Aparte al corte, por clave");
+      for (const k of [claves.f, claves.g, claves.e]) expect(pdf).toContain(k);
+    }
+    expect(resumen.archivo.historial).toBeNull();
+    const ev = (k: string) => detalle.archivo.historial!.filter((e) => e.clave === k).map((e) => e.evento.split(" · ")[0]);
+    expect(ev(claves.f)).toEqual(["Solicitud"]);
+    expect(ev(claves.g)).toEqual(["Solicitud", "Rechazado"]);
+    expect(ev(claves.e)).toEqual(["Solicitud", "Autorizado", "Anticipo entregado"]);
+    const xlDetalle = await textoExcel(await excelGastos(detalle.archivo));
+    expect(xlDetalle).toContain(`[Historial de gastos] ${claves.f} |`);
+    expect(textoPdf(await pdfGastos({ ...detalle.archivo, formato: "pdf" }))).toMatch(new RegExp(`Historial de gastos[\\s\\S]*${claves.f}`));
   });
 });
