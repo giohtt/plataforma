@@ -67,6 +67,7 @@ test("«Nuevo para ti»: se quita al abrir el gasto, vuelve como «Actualizado»
   await page.goto("/gastos?vista=nuevos");
   await expect(fila().getByTestId("marca-actualizado")).toHaveText(`Actualizado · Autorizó · ${enc.nombre}`);
   await fila().getByRole("link", { name: r.clave }).click();
+  await expect(page.getByTestId("clave-gasto")).toHaveText(r.clave);
   await page.goto("/gastos?vista=nuevos");
   await expect(fila()).toHaveCount(0);
 
