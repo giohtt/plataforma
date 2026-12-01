@@ -1,13 +1,14 @@
 import ExcelJS from "exceljs";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
 import { NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO } from "@/lib/datos-gasto";
-import { NOMBRE_GRUPO, NOMBRE_VISTA, VISTAS, type ArchivoGastos, type ReporteGastos } from "@/lib/reporte-gastos";
+import { NOMBRE_APARTE, NOMBRE_GRUPO, NOMBRE_VISTA, TIPOS_APARTE, VISTAS, type ArchivoGastos, type ReporteGastos } from "@/lib/reporte-gastos";
 
 /**
  * Archivos del reporte de gastos (bloque 6, PR 9; acordado el 28 nov 2026). Mismo corte y mismas claves que la
  * pantalla; nada registrado después del corte.
- *   - Excel: hojas «Gastos» (resumen por estado, aparte, vistas y detalle por clave), «Anticipos», «Reembolsos» y, con
- *     detalle, «Historial de gastos» (una fila por evento); además «Notas».
+ *   - Excel: hojas «Gastos» (resumen por estado, aparte y cada partida de aparte por clave, vistas y detalle por clave),
+ *     «Anticipos», «Reembolsos» y, con detalle, «Historial de gastos» (una fila por evento, también de las partidas de
+ *     aparte); además «Notas».
  *   - PDF: las mismas secciones.
  * Las fotos no van dentro del archivo: se indica cuántas hay y se consultan en la plataforma con la clave.
  */
@@ -40,13 +41,18 @@ function hojas(a: ArchivoGastos): Hoja[] {
   const aparte: Tabla = {
     titulo: "Aparte al corte (no se suman al total)",
     columnas: [{ titulo: "Concepto", ancho: 50, pdf: 320 }, { titulo: "Cuántos", ancho: 10, pdf: 60, derecha: true }, { titulo: "Importe", ancho: 16, pdf: 100, derecha: true }],
-    filas: [
-      { celdas: ["Por autorizar (compromiso)", { n: r.aparte.porAutorizar.n }, c$(r.aparte.porAutorizar.importe)] },
-      { celdas: ["Autorizados sin pagar (compromiso)", { n: r.aparte.autorizadosSinPagar.n }, c$(r.aparte.autorizadosSinPagar.importe)] },
-      { celdas: ["Fuera de caja: anticipos por comprobar", { n: r.aparte.anticiposPorComprobar.n }, c$(r.aparte.anticiposPorComprobar.importe)] },
-      { celdas: ["Fuera de caja: cambio de anticipos por devolver", { n: r.aparte.cambioPorDevolver.n }, c$(r.aparte.cambioPorDevolver.importe)] },
-      { celdas: ["Rechazados en el periodo", { n: r.aparte.rechazados.n }, c$(r.aparte.rechazados.importe)] },
+    filas: TIPOS_APARTE.map((t) => ({ celdas: [NOMBRE_APARTE[t], { n: r.aparte[t].n }, c$(r.aparte[t].importe)] })),
+  };
+  const aparteDetalle: Tabla = {
+    titulo: "Aparte al corte, por clave (no se suman al total)",
+    columnas: [
+      { titulo: "Aparte", ancho: 30, pdf: 96 }, { titulo: "Clave", ancho: 12, pdf: 46 }, { titulo: "Concepto", ancho: 30, pdf: 110 },
+      { titulo: "Sucursal (se carga a)", ancho: 20, pdf: 64 }, { titulo: "Estado al corte", ancho: 36, pdf: 120 },
+      { titulo: "Último paso", ancho: 36, pdf: 110 }, { titulo: "Importe", ancho: 13, pdf: 52, derecha: true },
     ],
+    filas: r.aparteDetalle.map((x) => ({ celdas: [
+      NOMBRE_APARTE[x.tipo], x.clave, x.concepto, x.beneficiada, x.estado, `${x.paso.que} ${x.paso.por} · ${fechaHora(x.paso.en)}`, c$(x.importe),
+    ] })),
   };
   const vistas: Tabla[] = VISTAS.filter((v) => v !== "estado").map((v) => ({
     titulo: NOMBRE_VISTA[v],
@@ -110,7 +116,7 @@ function hojas(a: ArchivoGastos): Hoja[] {
     ] })),
   };
   const lista: Hoja[] = [
-    { nombre: "Gastos", tablas: [resumen, aparte, ...vistas, detalle] },
+    { nombre: "Gastos", tablas: [resumen, aparte, aparteDetalle, ...vistas, detalle] },
     { nombre: "Anticipos", tablas: [anticipos] },
     { nombre: "Reembolsos", tablas: [reembolsos] },
   ];
