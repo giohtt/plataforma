@@ -66,7 +66,7 @@ export function FlujoVisitantes({ codigo, puedeCrear, estados, telefonoObligator
       {busqueda?.error ? <p className="aviso aviso-error" role="alert">{busqueda.error}</p> : null}
 
       {resultados ? (
-        <section className="tarjeta" aria-labelledby="t-resultados" data-testid="resultados">
+        <section className="tarjeta" aria-labelledby="t-resultados" data-testid="resultados" aria-busy={buscando || undefined}>
           <h2 id="t-resultados" className="titulo-seccion">
             {resultados.length === 0
               ? "Sin coincidencias"
@@ -83,7 +83,8 @@ export function FlujoVisitantes({ codigo, puedeCrear, estados, telefonoObligator
           </ul>
           {puedeCrear ? (
             <p className="fila-acciones">
-              <button className="boton" type="button" onClick={empezarAlta} data-testid="crear-visitante">
+              <button className="boton" type="button" onClick={empezarAlta} data-testid="crear-visitante"
+                disabled={buscando} title={buscando ? "Espera a que termine la búsqueda" : undefined}>
                 {resultados.length ? "No es ninguna: crear expediente nuevo" : "Crear expediente nuevo"}
               </button>
             </p>

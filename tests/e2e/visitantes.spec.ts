@@ -112,6 +112,11 @@ test("el nombre y el teléfono no aparecen en la dirección, ni al buscar ni al 
   await expect(visitantes(page)).toHaveCount(2);
   await page.getByLabel("Nombre completo o teléfono").fill("000 000 0201");
   await page.getByRole("button", { name: "Buscar" }).click();
+  // Las dos búsquedas dan 2 resultados: se espera a que se vean los de la segunda (la de teléfono), no los de la
+  // primera. Sin esto, con el servidor lento, «crear» tomaba la búsqueda anterior (por nombre) y el teléfono quedaba
+  // vacío (investigado el 30 nov 2026: era la prueba; la dirección nunca llevó nombre ni teléfono).
+  await expect(page.getByTestId("resultados")).toContainText("Luis Martínez Ruiz");
+  await expect(page.getByTestId("resultados")).not.toHaveAttribute("aria-busy", "true");
   await expect(visitantes(page)).toHaveCount(2);
   revisar("búsqueda");
 
@@ -119,6 +124,7 @@ test("el nombre y el teléfono no aparecen en la dirección, ni al buscar ni al 
   await page.getByTestId("crear-visitante").click();
   await expect(page.getByTestId("alta-visitante")).toBeVisible();
   await expect(page.getByLabel("Teléfono (opcional)")).toHaveValue("0000000201");
+  await expect(page.getByLabel("Nombre completo")).toHaveValue("");
   await expect(page).toHaveURL(/\/sucursales\/TEN\/visitantes$/);
   await page.getByLabel("Nombre completo").fill("Luis Martínez Ruiz");
   await page.getByRole("button", { name: "Crear expediente" }).click();
