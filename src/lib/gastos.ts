@@ -67,7 +67,16 @@ export type GastoResumen = {
    * autorización todavía (el excedente de un anticipo por autorizar).
    */
   autorizacionPrevia: AutorizacionPrevia | null;
+  /**
+   * Marca «Nuevo para ti» (1 dic 2026): «nuevo» si esta persona nunca lo ha abierto y otra persona registró algo;
+   * «actualizado» si otra persona registró algo después de la última vez que lo abrió. Solo Dirección, Gestión
+   * administrativa y Encargados, en su alcance (marca_gasto, 0060). null: sin marca.
+   */
+  marca: MarcaGasto | null;
+  /** Último paso de otra persona («Autorizó · Encargado Tenango»), para explicar la marca. */
+  ultimoPasoAjeno: string | null;
 };
+export type MarcaGasto = "nuevo" | "actualizado";
 
 const CODIGO = /^[A-Z0-9]{2,5}$/;
 const CLAVE = /^[A-Z0-9]{2,5}-G\d{1,7}$/;
@@ -109,7 +118,9 @@ const RESUMEN = (db: Sql | Tx, usuarioId: string) => db`
               when dr.decision = 'rechazado' then 'rechazado'
               when rg.id is null then 'por_pagar'
               when not exists (select 1 from reembolso_recibido rr where rr.reembolso_id = rg.id) then 'pagado'
-              else 'recibido' end as reembolso
+              else 'recibido' end as reembolso,
+         marca_gasto(${usuarioId}, g.id) as marca,
+         (select x.que || ' · ' || x.por from ultimo_paso_ajeno(g.id, ${usuarioId}) x) as "ultimoPasoAjeno"
   from gasto g
   left join gasto_ya_pagado yp on yp.gasto_id = g.id
   left join pago_gasto pg on pg.gasto_id = g.id
@@ -540,7 +551,7 @@ export async function decidirGasto(
   }
 }
 
-export type VistaBandeja = "por_autorizar" | "tuyos" | "autorizados" | "rechazados" | "reembolsos" | "sin_autorizacion" | "todos";
+export type VistaBandeja = "nuevos" | "por_autorizar" | "tuyos" | "autorizados" | "rechazados" | "reembolsos" | "sin_autorizacion" | "todos";
 export type Bandeja = {
   vista: VistaBandeja;
   cuentas: Record<VistaBandeja, number>;
@@ -556,13 +567,14 @@ export async function bandejaGastos(sql: Sql, usuarioId: string, vista: string):
   const [{ alguna }] = await sql<{ alguna: boolean }[]>`
     select exists (select 1 from sucursal s where tiene_permiso(${usuarioId}, 'gasto.consultar', s.id)) as alguna`;
   if (!alguna) return null;
-  const v: VistaBandeja = (["por_autorizar", "tuyos", "autorizados", "rechazados", "reembolsos", "sin_autorizacion", "todos"] as const).find((x) => x === vista) ?? "tuyos";
+  const v: VistaBandeja = (["nuevos", "por_autorizar", "tuyos", "autorizados", "rechazados", "reembolsos", "sin_autorizacion", "todos"] as const).find((x) => x === vista) ?? "tuyos";
   const todos = await sql<(GastoResumen & { codigo: string })[]>`
     select r.*, s.codigo from (${RESUMEN(sql, usuarioId)}
       where tiene_permiso(${usuarioId}, 'gasto.consultar', g.sucursal_id) or tiene_permiso(${usuarioId}, 'gasto.consultar', g.sucursal_paga_id)) r
     join gasto g2 on g2.id = r.id join sucursal s on s.id = g2.sucursal_id
     order by r."solicitadoEn" desc limit 500`;
   const filtro: Record<VistaBandeja, (g: GastoResumen) => boolean> = {
+    nuevos: (g) => g.marca !== null,
     por_autorizar: (g) => g.estado === "por_autorizar",
     tuyos: (g) => g.estado === "por_autorizar" && g.impedimento === null,
     autorizados: (g) => g.estado === "autorizado",
@@ -573,6 +585,26 @@ export async function bandejaGastos(sql: Sql, usuarioId: string, vista: string):
   };
   const cuentas = Object.fromEntries(Object.entries(filtro).map(([k, f]) => [k, todos.filter(f).length])) as Record<VistaBandeja, number>;
   return { vista: v, cuentas, gastos: todos.filter(filtro[v]) };
+}
+
+/**
+ * Abrir el gasto quita la marca «Nuevo para ti» de esta persona (solo si le aplica). No cambia el gasto ni su historial.
+ * Ver no es autorizar.
+ */
+export async function marcarVisto(sql: Sql, usuarioId: string, gastoId: string): Promise<void> {
+  await sql`
+    insert into gasto_visto (usuario_id, gasto_id)
+    select ${usuarioId}, ${gastoId} where marca_nuevo_aplica(${usuarioId}, ${gastoId})
+    on conflict (usuario_id, gasto_id) do update set visto_en = greatest(gasto_visto.visto_en, excluded.visto_en)`;
+}
+
+/** Cuántos gastos tienen la marca «Nuevo para ti» o «Actualizado» para esta persona (para el enlace del inicio). */
+export async function nuevosParaTi(sql: Sql, usuarioId: string): Promise<number> {
+  const [{ n }] = await sql<{ n: number }[]>`
+    select count(*)::int as n from gasto g
+    where (tiene_permiso(${usuarioId}, 'gasto.consultar', g.sucursal_id) or tiene_permiso(${usuarioId}, 'gasto.consultar', g.sucursal_paga_id))
+      and marca_gasto(${usuarioId}, g.id) is not null`;
+  return n;
 }
 
 /** Cuántos gastos de esa sucursal puede decidir ahora esta persona (para «Requiere tu acción»). */

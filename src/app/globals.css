@@ -1345,3 +1345,20 @@ td.mono {
 
 /* Vistas de la bandeja de gastos. */
 .filtros-bandeja { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+
+/* --- Gastos: marca «Nuevo para ti» (1 dic 2026) --- */
+.marca-nuevo {
+  display: block;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #e6efff;
+  color: #0b4fbf;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.marca-nuevo-paso {
+  font-weight: 400;
+}

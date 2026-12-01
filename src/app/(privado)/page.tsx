@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CabeceraMarca } from "@/components/CabeceraMarca";
 import { obtenerBaseDatos } from "@/lib/db";
+import { nuevosParaTi } from "@/lib/gastos";
 import { NOMBRE_PERFIL, resumenAccesos, sucursalesAccesibles, tienePermiso } from "@/lib/permisos";
 import { requerirSesion } from "@/lib/sesion-servidor";
 import { facultadesAdministrar } from "@/lib/usuarios";
@@ -20,6 +21,7 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
     sql<{ n: number }[]>`select count(*)::int as n from sucursal where tiene_permiso(${sesion.usuarioId}, 'reporte.caja', id)`,
     sql<{ n: number }[]>`select count(*)::int as n from sucursal where tiene_permiso(${sesion.usuarioId}, 'gasto.consultar', id)`,
   ]);
+  const nuevos = gastos.n ? await nuevosParaTi(sql, sesion.usuarioId) : 0;
   const { aviso } = await searchParams;
 
   return (
@@ -34,7 +36,11 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
           {administra.crear || administra.editar || administra.asignar || administra.restablecer
             ? <Link className="boton" href="/usuarios" data-testid="ir-usuarios">Usuarios, roles y permisos</Link> : null}
           {reporteCaja.n ? <Link className="boton" href="/reportes/caja" data-testid="ir-reporte-caja">Reporte de caja</Link> : null}
-          {gastos.n ? <Link className="boton" href="/gastos" data-testid="ir-bandeja-gastos">Bandeja de gastos</Link> : null}
+          {gastos.n ? (
+            <Link className="boton" href={nuevos ? "/gastos?vista=nuevos" : "/gastos"} data-testid="ir-bandeja-gastos">
+              Bandeja de gastos{nuevos ? <> · <span data-testid="nuevos-para-ti">{nuevos} {nuevos === 1 ? "nuevo" : "nuevos"} para ti</span></> : null}
+            </Link>
+          ) : null}
           {gastos.n ? <Link className="boton" href="/reportes/gastos" data-testid="ir-reporte-gastos">Reporte de gastos</Link> : null}
         </p>
       ) : null}
