@@ -331,6 +331,8 @@ export type DetalleDiferencias = {
    * esperado ni los importes del turno: se muestran aparte para que Dirección los tenga a la vista al revisar.
    */
   pagosPosteriores: { clave: string; lugar: TipoLugar; importe: string; pagadoEl: string; pagadoPor: string; registradoEn: Date }[];
+  /** Decisiones de Dirección sobre si un faltante de este caso se relaciona con un pago de turno cerrado (1 dic 2026). */
+  relacionesGasto: { claveDiferencia: string; claveGasto: string; decision: "relacionado" | "sin_relacion"; motivo: string; por: string; en: Date }[];
 };
 
 export async function detalleDiferencias(sql: Sql, usuarioId: string, codigo: string, entregaId: string): Promise<DetalleDiferencias | null> {
@@ -547,6 +549,13 @@ export async function detalleDiferencias(sql: Sql, usuarioId: string, codigo: st
       select g.clave, p.origen as lugar, p.importe::text as importe, to_char(p.pagado_el, 'YYYY-MM-DD') as "pagadoEl", u.nombre as "pagadoPor", p.en as "registradoEn"
       from pago_gasto p join gasto g on g.id = p.gasto_id join usuario u on u.id = p.pagado_por
       where p.turno_cerrado_id = ${e.turno_id} order by p.en`)],
+    relacionesGasto: [...(await sql<DetalleDiferencias["relacionesGasto"]>`
+      select k.clave as "claveDiferencia", g.clave as "claveGasto", x.decision, x.motivo, u.nombre as por, x.en
+      from relacion_gasto_diferencia x join pago_gasto p on p.id = x.pago_id join gasto g on g.id = p.gasto_id join usuario u on u.id = x.por
+      join clave_diferencia k on k.clase = x.clase and k.caso_id = x.caso_id
+      where (x.clase = 'turno' and x.caso_id in (select d.id from diferencia_efectivo d where d.entrega_id = ${e.id}))
+         or (x.clase = 'retiro_esperado' and x.caso_id in (select v.diferencia_retiro_id from diferencia_retiro_entrega v where v.entrega_id = ${e.id}))
+      order by x.en`)],
   };
 }
 

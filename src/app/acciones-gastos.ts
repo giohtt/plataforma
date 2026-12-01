@@ -9,7 +9,7 @@ import { obtenerBaseDatos } from "@/lib/db";
 import { leerEntorno } from "@/lib/entorno";
 import {
   registrarGastoPagado, comprobarAnticipo, confirmarAnticipo, confirmarReembolso, corregirGasto, decidirGasto, decidirReembolso, entregarAnticipo, pagarReembolso, pedirExcedente,
-  presentarReembolso, recibirCambioAnticipo, registrarComprobante, registrarPago, revisarGasto, solicitarGasto, TEXTO_IMPEDIMENTO, type ErrorGasto,
+  presentarReembolso, recibirCambioAnticipo, registrarComprobante, registrarPago, relacionarDiferencia, revisarGasto, solicitarGasto, TEXTO_IMPEDIMENTO, type ErrorGasto,
 } from "@/lib/gastos";
 import { obtenerSesionActual } from "@/lib/sesion-servidor";
 
@@ -70,6 +70,9 @@ const MENSAJES: Record<ErrorGasto, string> = {
   motivo_ya_pagado: "Escribe por qué se pagó sin pedir autorización antes (de 5 a 300 caracteres).",
   revision: "Elige una opción de revisión.",
   revision_no_aplica: "Esa revisión ya no aplica a este gasto (ya quedó cerrada o cambió). Recarga la página.",
+  relacion: "Elige «Relacionado» o «Sin relación».",
+  relacion_no_aplica: "Esa diferencia ya no está entre las sugeridas para este pago. Recarga la página.",
+  ya_relacionado: "Dirección ya decidió sobre esta diferencia para este pago.",
   motivo_revision: "Escribe el motivo (de 5 a 300 caracteres). Es obligatorio en las observaciones y para aceptar sin comprobante.",
   excedente_anticipo: "Este excedente ya se pagó al proveedor con dinero de quien recibió el anticipo: lo registra esa persona, como dinero personal. Lo que salga de caja para devolvérselo es su reembolso.",
 };
@@ -79,7 +82,7 @@ const CAMPO: Partial<Record<ErrorGasto, string>> = {
   origen: "origen", excede: "importe", fecha: "pagadoEl", cuenta: "cuenta", referencia: "referencia", a_quien: "aQuien", comprobante: "tipo", folio: "folio",
   no_excede: "importeReal",
   pagado_por: "pagadoPor", turno: "turno", turno_abierto: "turno", motivo_ya_pagado: "motivoPagado", hora: "hora",
-  revision: "resultado", motivo_revision: "motivo",
+  revision: "resultado", motivo_revision: "motivo", relacion: "decision",
 };
 
 async function inicio() {
@@ -267,6 +270,20 @@ export async function accionRevisarGasto(previo: EstadoGasto, datos: FormData): 
   const intento = (previo?.intento ?? 0) + 1;
   const r = await revisarGasto(sql, sesion.usuarioId, codigo, { clave, asunto, ...valores }, { entorno: leerEntorno() });
   if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=revisado`);
+  return conError(r.error, valores, intento);
+}
+
+/** Dirección decide si un faltante sugerido está relacionado con el pago de un turno cerrado (1 dic 2026). */
+export async function accionRelacionarDiferencia(previo: EstadoGasto, datos: FormData): Promise<EstadoGasto> {
+  const { sesion, sql } = await inicio();
+  const leer = lector(datos);
+  const codigo = leer("codigo", 8);
+  const clave = leer("clave", 20);
+  const valores = { decision: leer("decision", 20), motivo: leer("motivo", 400), clase: leer("clase", 20), caso: leer("caso", 40) };
+  const intento = (previo?.intento ?? 0) + 1;
+  const r = await relacionarDiferencia(sql, sesion.usuarioId, codigo, { clave, ...valores }, { entorno: leerEntorno() });
+  if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=relacion`);
+  if (r.error === "motivo") return { error: "Revisa los campos marcados.", errores: { motivo: "Escribe el motivo (de 5 a 300 caracteres)." }, valores, intento };
   return conError(r.error, valores, intento);
 }
 

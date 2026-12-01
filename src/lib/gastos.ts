@@ -41,7 +41,8 @@ export type ErrorGasto =
   | "sin_reembolso" | "reembolso_decidido" | "no_direccion" | "reembolso_no_autorizado" | "ya_reembolsado" | "propio_reembolso"
   | "motivo_sin_comprobante" | "no_rechazado" | "nota"
   | "pagado_por" | "turno" | "turno_abierto" | "motivo_ya_pagado" | "hora"
-  | "revision" | "revision_no_aplica" | "motivo_revision";
+  | "revision" | "revision_no_aplica" | "motivo_revision"
+  | "relacion" | "relacion_no_aplica" | "ya_relacionado";
 
 
 
@@ -269,6 +270,16 @@ export type DetalleGasto = {
   revisiones: { asunto: AsuntoRevision; resultado: ResultadoRevision; motivo: string | null; por: string; en: Date }[];
   /** Opciones de revisión que esta persona puede registrar ahora, por asunto (vacías si no puede). */
   revisar: Record<AsuntoRevision, ResultadoRevision[]>;
+  /**
+   * Pago de un turno cerrado (1 dic 2026): faltantes del mismo lugar desde el pago hasta el siguiente cierre. Solo
+   * sugerencias: nada se liga solo; Dirección decide con motivo, sin cambiar importes ni cerrar la diferencia.
+   */
+  faltantes: FaltanteSugerido[];
+  puedeRelacionar: boolean;
+};
+export type FaltanteSugerido = {
+  clase: "turno" | "retiro_esperado"; casoId: string; clave: string; importe: string; registrado: Date;
+  decision: { decision: "relacionado" | "sin_relacion"; motivo: string; por: string; en: Date } | null;
 };
 
 export type ReembolsoDetalle = {
@@ -431,11 +442,15 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
     select r.asunto, r.resultado, r.motivo, u.nombre as por, r.en from revision_gasto r join usuario u on u.id = r.por
     where r.gasto_id = ${g.id} order by r.en, r.id`;
   const revisar = await opcionesRevision(sql, usuarioId, g.id);
+  const faltantes = pago?.turnoCerrado ? await faltantesDelPago(sql, g.id) : [];
+  const [{ relaciona }] = await sql<{ relaciona: boolean }[]>`
+    select exists (select 1 from perfiles_en_sucursal(${usuarioId}, ${g.pagaId}) r where r = 'direccion')
+           and tiene_permiso(${usuarioId}, 'gasto.consultar', ${g.pagaId}) as relaciona`;
   const { sucursalId, pagaId, ...resto } = g;
   void pagaId;
   void sucursalId;
   return {
-    revisiones: [...revisiones], revisar,
+    revisiones: [...revisiones], revisar, faltantes, puedeRelacionar: relaciona && faltantes.length > 0,
     gasto: { ...resto, partes: [...partes], totalCompra: total }, versiones: [...versiones], decisiones: [...decisiones], puedenDecidir,
     puedeCorregir: g.propia && !pago && !anticipoFila && !op.deAnticipo, categorias: [...categorias],
     pago: pago ?? null, yaPagado: yaPagado ?? null, comprobantes: [...comprobantes], sinComprobante: sinComprobante ?? null,
@@ -507,6 +522,57 @@ export async function revisarGasto(
     await tx`insert into revision_gasto (gasto_id, asunto, resultado, motivo, por) values (${g.id}, ${asunto}, ${resultado}, ${motivo || null}, ${usuarioId})`;
     return { ok: true as const };
   });
+}
+
+async function faltantesDelPago(db: Sql | Tx, gastoId: string): Promise<FaltanteSugerido[]> {
+  const filas = await db<(Omit<FaltanteSugerido, "decision"> & { d: "relacionado" | "sin_relacion" | null; motivo: string | null; por: string | null; en: Date | null })[]>`
+    select f.clase, f.caso_id as "casoId", f.clave, f.importe::text as importe, f.registrado,
+           x.decision as d, x.motivo, u.nombre as por, x.en
+    from pago_gasto p cross join lateral faltantes_sugeridos(p.id) f
+    left join relacion_gasto_diferencia x on x.pago_id = p.id and x.clase = f.clase and x.caso_id = f.caso_id
+    left join usuario u on u.id = x.por
+    where p.gasto_id = ${gastoId} order by f.registrado`;
+  return filas.map(({ d, motivo, por, en, ...f }) => ({ ...f, decision: d ? { decision: d, motivo: motivo!, por: por!, en: en! } : null }));
+}
+
+/**
+ * Dirección decide si un faltante sugerido está relacionado con el pago de un turno cerrado (1 dic 2026), con motivo.
+ * Una decisión por faltante; no cambia importes, no cierra la diferencia ni toca su revisión. La base lo respalda.
+ */
+export async function relacionarDiferencia(
+  sql: Sql, usuarioId: string, codigo: string, d: { clave: string; clase: string; caso: string; decision: string; motivo: string },
+  { entorno }: { entorno: Entorno },
+): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  if (!CODIGO.test(codigo) || !CLAVE.test(d.clave)) return { ok: false, error: "no_encontrada" };
+  if ((d.clase !== "turno" && d.clase !== "retiro_esperado") || !esIdentificadorValido(d.caso)) return { ok: false, error: "relacion" };
+  if (d.decision !== "relacionado" && d.decision !== "sin_relacion") return { ok: false, error: "relacion" };
+  const motivo = texto(d.motivo);
+  if (motivo.length < 5 || motivo.length > 300) return { ok: false, error: "motivo" };
+  try {
+    return await sql.begin(async (tx) => {
+      const s = await sucursalDe(tx, usuarioId, codigo);
+      if (!s) return { ok: false as const, error: "no_encontrada" as const };
+      const [g] = await tx<{ id: string; paga: string; pago: string | null }[]>`
+        select g.id, g.sucursal_paga_id as paga, (select p.id from pago_gasto p where p.gasto_id = g.id and p.turno_cerrado_id is not null) as pago
+        from gasto g where g.clave = ${d.clave} and (g.sucursal_id = ${s.id} or g.sucursal_paga_id = ${s.id})`;
+      if (!g) return { ok: false as const, error: "no_encontrada" as const };
+      const [{ direccion }] = await tx<{ direccion: boolean }[]>`
+        select exists (select 1 from perfiles_en_sucursal(${usuarioId}, ${g.paga}) r where r = 'direccion')
+               and tiene_permiso(${usuarioId}, 'gasto.consultar', ${g.paga}) as direccion`;
+      if (!direccion) return { ok: false as const, error: "no_direccion" as const };
+      if (!g.pago) return { ok: false as const, error: "relacion_no_aplica" as const };
+      const f = (await faltantesDelPago(tx, g.id)).find((x) => x.clase === d.clase && x.casoId === d.caso);
+      if (!f) return { ok: false as const, error: "relacion_no_aplica" as const };
+      if (f.decision) return { ok: false as const, error: "ya_relacionado" as const };
+      await tx`insert into relacion_gasto_diferencia (pago_id, clase, caso_id, decision, motivo, por)
+               values (${g.pago}, ${d.clase}, ${d.caso}, ${d.decision}, ${motivo}, ${usuarioId})`;
+      return { ok: true as const };
+    });
+  } catch (e) {
+    if (e instanceof Error && "code" in e && e.code === "23505") return { ok: false, error: "ya_relacionado" };
+    throw e;
+  }
 }
 
 /** Registra una solicitud con su versión 1 y su clave. Idempotente por la clave de envío del formulario. */

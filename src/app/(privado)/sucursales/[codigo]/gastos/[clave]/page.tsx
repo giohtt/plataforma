@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import {
   FormularioCambioAnticipo, FormularioComprobante, FormularioComprobarAnticipo, FormularioConfirmarAnticipo, FormularioConfirmarReembolso, FormularioCorreccion,
   FormularioDecision, FormularioDecisionReembolso, FormularioEntregarAnticipo, FormularioExcedente, FormularioPago, FormularioPagoReembolso,
-  FormularioPresentarReembolso, FormularioRevision,
+  FormularioPresentarReembolso, FormularioRelacion, FormularioRevision,
 } from "@/components/Gastos";
 import { obtenerBaseDatos } from "@/lib/db";
 import { detalleGasto, marcarVisto, NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO } from "@/lib/gastos";
@@ -35,6 +35,7 @@ const AVISO: Record<string, string> = {
   reembolso_pagado: "Reembolso pagado una sola vez. Falta que lo confirme quien lo recibe, desde su cuenta.",
   reembolso_recibido: "Confirmaste que recibiste el reembolso: queda liquidado.",
   cambio_parcial: "Devolución parcial recibida: entró a caja una sola vez. El anticipo sigue abierto por lo que falta.",
+  relacion: "Decisión guardada. No cambia importes ni cierra la diferencia.",
   revisado: "Revisión guardada desde tu cuenta. No cambia importes ni dinero, ni autoriza el reembolso.",
 };
 const TIPO_COMPROBANTE = { ticket: "Ticket", nota: "Nota", factura: "Factura" } as const;
@@ -191,6 +192,28 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
           {d.sinComprobante ? <p className="sub" data-testid="sin-comprobante">Sin comprobante: «{d.sinComprobante.motivo}» · {d.sinComprobante.registradoPor} · {fechaHora.format(d.sinComprobante.en)}</p> : null}
           <p className="sub">Las fotos de los comprobantes se agregarán cuando se active el almacenamiento.</p>
           {d.puedeComprobar ? <FormularioComprobante codigo={codigo} clave={g.clave} /> : null}
+        </section>
+      ) : null}
+      {d.pago?.turnoCerrado ? (
+        <section className="tarjeta" aria-labelledby="t-faltantes" data-testid="faltantes-sugeridos">
+          <h2 id="t-faltantes" className="titulo-seccion">Faltantes del mismo lugar, desde el pago hasta el siguiente cierre</h2>
+          <p className="sub">Solo son sugerencias: coincidir en importe no demuestra una relación y nada se liga solo. Decide Dirección, con motivo; relacionar no cambia importes ni cierra la diferencia.</p>
+          {d.faltantes.length ? (
+            <ul className="renglones">
+              {d.faltantes.map((f) => (
+                <li key={f.casoId} data-testid="faltante-sugerido" style={{ display: "block" }}>
+                  <span><span className="clave-caso">{f.clave}</span> · {f.clase === "turno" ? "diferencia de cambio de turno o cierre" : "faltante al retirar"} · {pesos.format(Number(f.importe))} · {fechaHora.format(f.registrado)}</span>
+                  {f.decision ? (
+                    <span className="renglon-detalle" data-testid="decision-relacion">
+                      {f.decision.decision === "relacionado" ? `Relacionado con este pago` : "Sin relación"} · «{f.decision.motivo}» · {f.decision.por} · {fechaHora.format(f.decision.en)}
+                    </span>
+                  ) : d.puedeRelacionar ? (
+                    <FormularioRelacion codigo={codigo} clave={g.clave} clase={f.clase} caso={f.casoId} claveDiferencia={f.clave} />
+                  ) : <span className="renglon-detalle">Sin decisión de Dirección.</span>}
+                </li>
+              ))}
+            </ul>
+          ) : <p className="sub" data-testid="sin-faltantes">No hay faltantes de ese lugar desde el pago hasta el siguiente cierre.</p>}
         </section>
       ) : null}
       {d.reembolsoDetalle ? (
