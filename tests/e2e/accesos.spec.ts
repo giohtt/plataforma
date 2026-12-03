@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /** Abre un grupo del menú de la sucursal (vienen cerrados salvo «Efectivo y depósitos»). */
@@ -13,8 +13,6 @@ async function abrirGrupo(page: import("@playwright/test").Page, grupo: string) 
  * Bloque 4: registro de accesos del piloto de Tenango, con datos ficticios. Cada prueba crea su sucursal, su
  * turno ($150 en la bolsa), dos cuentas de Recepción (una responsable de la bolsa), Encargado y Administración.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 
 const CLAVE = "frase para probar los accesos 2026";
 const CONSONANTES = "bcdfghjklmnpqrstvwxz";

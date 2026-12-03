@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /**
  * Bloque 6, PR 2 (27 nov 2026; solo datos ficticios): «Autorizar gastos» en la ficha de la persona, con límite por gasto
  * y acumulado diario, vista previa antes de guardar; «sin límite» solo para Dirección; cargo «Gestión administrativa».
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 
 const CLAVE = "frase para probar los gastos 2026";
 const id = () => randomUUID().slice(0, 8);

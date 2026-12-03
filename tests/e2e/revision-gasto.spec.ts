@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { registrarGastoPagado } from "../../src/lib/gastos";
 
@@ -9,8 +9,6 @@ import { registrarGastoPagado } from "../../src/lib/gastos";
  * previa y sin comprobante. La observación pendiente no se cierra sola; pedir el comprobante deja el pendiente abierto y
  * quien registró el pago puede agregarlo; revisar no autoriza el reembolso; la marca se conserva. Solo Dirección.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 const PRUEBAS = { entorno: "pruebas" as const };
 const CLAVE = "frase para probar la revision de gastos 2026";
 const id = () => randomUUID().slice(0, 8);

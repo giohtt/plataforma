@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /**
  * Permisos vistos desde el navegador y con solicitudes directas al servidor.
  * Usa las sucursales ficticias cargadas al arrancar; cada prueba crea su propia cuenta.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 
 const CLAVE = "frase para probar permisos 2026";
 
