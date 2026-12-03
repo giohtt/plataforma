@@ -112,7 +112,7 @@ test("reporte de gastos: total una vez, vistas, aparte, detalle y descarga; la c
   await expect(aparte.filter({ hasText: g3 })).toContainText("Anticipo entregado, falta que lo confirme quien lo recibe");
   await expect(page.getByTestId("total-gastado")).toHaveText("$550.00");
   await expect(page.getByTestId("fila-gasto")).toHaveCount(3);
-  await expect(page.getByTestId("detalle-gastos")).toContainText("Autorización previa no comprobada · Por comprobar");
+  await expect(page.getByTestId("detalle-gastos")).toContainText("Autorización previa no comprobada · por revisar · Dirección · Por comprobar");
   // Descargar exige el permiso independiente: Dirección no lo tiene por su perfil.
   await expect(page.getByTestId("sin-permiso-descarga")).toBeVisible();
   await expect(page.getByTestId("abrir-descarga")).toHaveCount(0);

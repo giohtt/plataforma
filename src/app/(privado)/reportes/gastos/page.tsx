@@ -174,7 +174,8 @@ export default async function ReporteGastosPagina({ searchParams }: PageProps<"/
                     <td data-etiqueta="Pago al proveedor">{diaPago(f.pagadoEl)}{f.horaDeclarada ? <> · {f.horaDeclarada} <span className="sub">(declarada)</span></> : null}</td>
                     <td data-etiqueta="Registrado">{hora.format(f.registradoEn)}</td>
                     <td data-etiqueta="Importe" style={{ whiteSpace: "nowrap" }}>{$(f.importe)}</td>
-                    <td data-etiqueta="Estado" data-testid="estado-gasto-reporte">{NOMBRE_GRUPO[f.grupo]}{f.pendientes.length > 1 ? <><br /><span className="sub">{f.pendientes.join(" · ")}</span></> : null}</td>
+                    <td data-etiqueta="Estado" data-testid="estado-gasto-reporte">{NOMBRE_GRUPO[f.grupo]}{f.pendientes.length > 1 ? <><br /><span className="sub">{f.pendientes.join(" · ")}</span></> : null}
+                      {f.revisado.length ? <><br /><span className="sub" data-testid="revisado-reporte">{f.revisado.join(" · ")}</span></> : null}</td>
                   </tr>
                 ))}
               </tbody>

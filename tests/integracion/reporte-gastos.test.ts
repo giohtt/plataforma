@@ -156,7 +156,7 @@ describe.skipIf(!URL_ADMIN)("reporte de gastos y gastos en caja", () => {
       { etiqueta: "Pagado y comprobado", n: 2, importe: "600.00" },
     ]);
     expect(por[claves.b]).toMatchObject({ grupo: "sin_autorizacion", autorizacionPrevia: "no_comprobada", comprobacion: "por_comprobar" });
-    expect(por[claves.b].pendientes).toEqual(["Autorización previa no comprobada", "Por comprobar"]);
+    expect(por[claves.b].pendientes).toEqual(["Autorización previa no comprobada · por revisar · Dirección", "Por comprobar"]);
     expect(por[claves.c]).toMatchObject({ origen: "anticipo", lugar: "bolsa_visitas", importe: "400.00", autorizacionPrevia: "comprobada", grupo: "comprobado" });
     expect(por[claves.c].anticipo?.entregadoEn).toBeInstanceOf(Date);
     expect(por[claves.exc]).toMatchObject({ compraDe: claves.c, origen: "dinero_personal", autorizacionPrevia: "sin_autorizacion_previa", reembolso: "por_decidir" });

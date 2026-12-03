@@ -1,7 +1,7 @@
 import type postgres from "postgres";
 import {
-  NOMBRE_AUTORIZACION_PREVIA, NOMBRE_COMPROBACION, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO,
-  type AutorizacionPrevia, type Comprobacion, type EstadoReembolso, type LugarAnticipo, type OrigenPago,
+  NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO, REVISION_CIERRA, textoComprobacion, textoRevisionAutorizacion,
+  type AutorizacionPrevia, type Comprobacion, type EstadoReembolso, type LugarAnticipo, type OrigenPago, type ResultadoRevision,
 } from "@/lib/datos-gasto";
 import { hastaElCorte } from "@/lib/reporte-caja";
 import { periodo } from "@/lib/reporte-visitas";
@@ -59,9 +59,13 @@ export type FilaGasto = {
   importe: string;
   comprobacion: Comprobacion;
   reembolso: EstadoReembolso | null;
+  /** Revisión de Dirección al corte de cada asunto (1 dic 2026). */
+  revisionAutorizacion: ResultadoRevision | null; revisionComprobante: ResultadoRevision | null;
   grupo: GrupoEstado;
-  /** Todo lo que le falta, aunque se sume una sola vez. */
+  /** Todo lo que le falta, aunque se sume una sola vez. Una revisión cerrada deja de ser pendiente. */
   pendientes: string[];
+  /** Revisiones de Dirección ya cerradas (la marca «sin autorización previa» se conserva en el grupo). */
+  revisado: string[];
   fotos: number;
 };
 export type Renglon = { etiqueta: string; n: number; importe: string };
@@ -127,12 +131,22 @@ function grupoDe(f: Pick<FilaGasto, "autorizacionPrevia" | "reembolso" | "compro
   if (f.comprobacion !== "comprobado") return "comprobante";
   return "comprobado";
 }
-function pendientesDe(f: Pick<FilaGasto, "autorizacionPrevia" | "reembolso" | "comprobacion">): string[] {
+type BaseEstado = Pick<FilaGasto, "autorizacionPrevia" | "reembolso" | "comprobacion" | "revisionAutorizacion" | "revisionComprobante">;
+const cerrada = (r: ResultadoRevision | null) => r !== null && REVISION_CIERRA.includes(r);
+function pendientesDe(f: BaseEstado): string[] {
   const p: string[] = [];
-  if (f.autorizacionPrevia !== "comprobada") p.push(NOMBRE_AUTORIZACION_PREVIA[f.autorizacionPrevia]);
+  if (f.autorizacionPrevia !== "comprobada" && !cerrada(f.revisionAutorizacion)) {
+    p.push(`${NOMBRE_AUTORIZACION_PREVIA[f.autorizacionPrevia]} · ${textoRevisionAutorizacion(f.revisionAutorizacion)}`);
+  }
   if (f.reembolso !== null && f.reembolso !== "recibido") p.push(NOMBRE_REEMBOLSO[f.reembolso]);
-  if (f.comprobacion !== "comprobado") p.push(NOMBRE_COMPROBACION[f.comprobacion]);
+  if (f.comprobacion !== "comprobado" && !cerrada(f.revisionComprobante)) p.push(textoComprobacion(f.comprobacion, f.revisionComprobante));
   return p;
+}
+function revisadoDe(f: BaseEstado): string[] {
+  const r: string[] = [];
+  if (f.autorizacionPrevia !== "comprobada" && cerrada(f.revisionAutorizacion)) r.push(`${NOMBRE_AUTORIZACION_PREVIA[f.autorizacionPrevia]} · ${textoRevisionAutorizacion(f.revisionAutorizacion)}`);
+  if (f.comprobacion !== "comprobado" && cerrada(f.revisionComprobante)) r.push(textoComprobacion(f.comprobacion, f.revisionComprobante));
+  return r;
 }
 
 /** Agrupa las filas (cada una una vez) por una etiqueta; el total de la vista es el total gastado. */
@@ -179,7 +193,7 @@ async function ventanaGastos(tx: Tx, filtros: { desde?: string; hasta?: string; 
 
 async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: Date, desde: string, hasta: string): Promise<Omit<ReporteGastos, "sucursales" | "codigo" | "desde" | "hasta" | "periodoInvalido" | "corte" | "corteInvalido" | "inicio" | "generadoEn" | "descargables">> {
   const c = hastaElCorte(corte);
-  const filasBd = await tx<(Omit<FilaGasto, "grupo" | "pendientes" | "anticipo"> & { anticipoEntregado: Date | null; anticipoComprobado: Date | null })[]>`
+  const filasBd = await tx<(Omit<FilaGasto, "grupo" | "pendientes" | "revisado" | "anticipo"> & { anticipoEntregado: Date | null; anticipoComprobado: Date | null })[]>`
     select g.id, g.clave, b.codigo, v.concepto, cat.nombre as categoria, b.nombre as beneficiada, pa.nombre as paga, g.sucursal_paga_id <> g.sucursal_id as "pagaOtra",
            o.clave as "compraDe", p.origen,
            case when p.origen in ('bolsa_visitas', 'cajon_mensualidades') then p.origen when p.origen = 'anticipo' then a.lugar end as lugar,
@@ -191,6 +205,8 @@ async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: D
            p.importe::text as importe,
            comprobacion_al(g.id, ${c}::text::timestamptz) as comprobacion,
            reembolso_estado_al(p.id, ${c}::text::timestamptz) as reembolso,
+           revision_al(g.id, 'autorizacion', ${c}::text::timestamptz) as "revisionAutorizacion",
+           revision_al(g.id, 'comprobante', ${c}::text::timestamptz) as "revisionComprobante",
            0 as fotos
     from pago_gasto p join gasto g on g.id = p.gasto_id
     join sucursal b on b.id = g.sucursal_id join sucursal pa on pa.id = g.sucursal_paga_id
@@ -205,7 +221,7 @@ async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: D
     order by p.pagado_el, g.clave`;
   const filas: FilaGasto[] = filasBd.map(({ anticipoEntregado, anticipoComprobado, ...f }) => {
     const base = { ...f, anticipo: anticipoEntregado && anticipoComprobado ? { entregadoEn: anticipoEntregado, comprobadoEn: anticipoComprobado } : null };
-    return { ...base, grupo: grupoDe(base), pendientes: pendientesDe(base) };
+    return { ...base, grupo: grupoDe(base), pendientes: pendientesDe(base), revisado: revisadoDe(base) };
   });
   const total = { n: filas.length, importe: pesos(filas.reduce((n, f) => n + cent(f.importe), 0)) };
   const vistas: Record<Vista, Renglon[]> = {
@@ -446,6 +462,14 @@ async function historial(tx: Tx, claves: string[], corte: Date): Promise<EventoG
       select g.clave, rr.en, 'Reembolso recibido', u.nombre, null, 13 as o
       from g join pago_gasto p on p.gasto_id = g.id join reembolso_gasto r on r.pago_id = p.id join reembolso_recibido rr on rr.reembolso_id = r.id
       join usuario u on u.id = rr.por
+      union all
+      select g.clave, rv.en, 'Revisión de Dirección · ' || case rv.resultado when 'procede' then 'Revisado: procede'
+                                                                    when 'observacion_pendiente' then 'Revisado con observación · pendiente'
+                                                                    when 'observacion_atendida' then 'Revisado con observación · atendida'
+                                                                    when 'aceptado_sin_comprobante' then 'Se acepta sin comprobante'
+                                                                    else 'Comprobante pedido · sigue pendiente' end
+                           || coalesce(' · «' || rv.motivo || '»', ''), u.nombre, null, 14 as o
+      from g join revision_gasto rv on rv.gasto_id = g.id join usuario u on u.id = rv.por
     ) e where e.en <= ${c}::text::timestamptz order by e.clave, e.en, e.o`)].map((x) => ({ clave: x.clave, en: x.en, evento: x.evento, persona: x.persona, importe: x.importe }));
 }
 

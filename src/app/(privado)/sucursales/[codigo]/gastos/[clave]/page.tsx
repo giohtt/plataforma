@@ -3,11 +3,12 @@ import { notFound } from "next/navigation";
 import {
   FormularioCambioAnticipo, FormularioComprobante, FormularioComprobarAnticipo, FormularioConfirmarAnticipo, FormularioConfirmarReembolso, FormularioCorreccion,
   FormularioDecision, FormularioDecisionReembolso, FormularioEntregarAnticipo, FormularioExcedente, FormularioPago, FormularioPagoReembolso,
-  FormularioPresentarReembolso,
+  FormularioPresentarReembolso, FormularioRevision,
 } from "@/components/Gastos";
 import { obtenerBaseDatos } from "@/lib/db";
-import { detalleGasto, marcarVisto, NOMBRE_AUTORIZACION_PREVIA, NOMBRE_COMPROBACION, NOMBRE_ESTADO_GASTO, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO } from "@/lib/gastos";
+import { detalleGasto, marcarVisto, NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO } from "@/lib/gastos";
 import { requerirSesion } from "@/lib/sesion-servidor";
+import { NOMBRE_RESULTADO_REVISION, textoComprobacion, textoEstadoGasto, textoRevisionAutorizacion } from "@/lib/datos-gasto";
 
 export const metadata = { title: "Solicitud de gasto · Fitnessland" };
 
@@ -34,6 +35,7 @@ const AVISO: Record<string, string> = {
   reembolso_pagado: "Reembolso pagado una sola vez. Falta que lo confirme quien lo recibe, desde su cuenta.",
   reembolso_recibido: "Confirmaste que recibiste el reembolso: queda liquidado.",
   cambio_parcial: "Devolución parcial recibida: entró a caja una sola vez. El anticipo sigue abierto por lo que falta.",
+  revisado: "Revisión guardada desde tu cuenta. No cambia importes ni dinero, ni autoriza el reembolso.",
 };
 const TIPO_COMPROBANTE = { ticket: "Ticket", nota: "Nota", factura: "Factura" } as const;
 const hoyDe = (f: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(f);
@@ -59,11 +61,11 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
       {texto ? <p className="aviso aviso-ok" role="status">{texto}</p> : null}
       <section className="tarjeta" data-testid="datos-gasto">
         <p className="estado-gasto" data-testid="estado-gasto">
-          <span className={`chip-estado ${CLASE_ESTADO[g.estado]}`}>{NOMBRE_ESTADO_GASTO[g.estado]}</span>
+          <span className={`chip-estado ${CLASE_ESTADO[g.estado]}`}>{textoEstadoGasto(g.estado, g.revisionAutorizacion)}</span>
           {g.decididoPor ? ` por ${g.decididoPor}` : ""}{ultima.version > 1 ? ` · versión ${ultima.version}` : ""}
           {g.origenPago && g.estado !== "sin_autorizacion_previa" ? <> · <span className="chip-estado chip-vigente" data-testid="pagado">Pagado</span></> : null}
           {g.autorizacionPrevia && g.autorizacionPrevia !== "comprobada" && g.estado !== "sin_autorizacion_previa" ? (
-            <> · <span className="chip-estado chip-programada" data-testid="autorizacion-previa">{NOMBRE_AUTORIZACION_PREVIA[g.autorizacionPrevia]}</span></>
+            <> · <span className="chip-estado chip-programada" data-testid="autorizacion-previa">{NOMBRE_AUTORIZACION_PREVIA[g.autorizacionPrevia]} · {textoRevisionAutorizacion(g.revisionAutorizacion)}</span></>
           ) : null}
           {d.anticipo && !d.anticipo.comprobado ? <> · <span className="chip-estado chip-programada" data-testid="anticipo-por-comprobar">Fuera de caja: anticipo por comprobar</span></> : null}
           {d.anticipo && Number(d.anticipo.pendiente) > 0 ? <> · <span className="chip-estado chip-programada" data-testid="cambio-pendiente">Fuera de caja: cambio por devolver {pesos.format(Number(d.anticipo.pendiente))}</span></> : null}
@@ -71,7 +73,7 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
         {d.yaPagado ? (
           <p className="aviso aviso-info" data-testid="ya-pagado">
             Se registró después de pagarse ({d.yaPagado.registradoPor} · {fechaHora.format(d.yaPagado.en)}): «{d.yaPagado.motivo}». No se autoriza en la ruta normal;
-            lo revisa Dirección (qué decide al revisarlo está por definir).
+            lo revisa Dirección.
           </p>
         ) : null}
         {g.motivoDecision ? <p className="sub" data-testid="motivo-decision">Motivo: «{g.motivoDecision}»</p> : null}
@@ -178,7 +180,7 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
             <dt>Pagó</dt><dd>{d.pago.pagadoPor}{d.pago.registradoPor !== d.pago.pagadoPor ? ` · registró ${d.pago.registradoPor}` : ""} · {fechaHora.format(d.pago.en)}</dd>
             {d.pago.aQuien ? <><dt>A quién se pagó</dt><dd>{d.pago.aQuien}</dd></> : null}
             {d.pago.referencia ? <><dt>Referencia</dt><dd>{d.pago.referencia}</dd></> : null}
-            <dt>Comprobación</dt><dd data-testid="comprobacion">{g.comprobacion ? NOMBRE_COMPROBACION[g.comprobacion] : "—"}</dd>
+            <dt>Comprobación</dt><dd data-testid="comprobacion">{g.comprobacion ? textoComprobacion(g.comprobacion, g.revisionComprobante) : "—"}</dd>
           </dl>
           {d.pago.origen === "dinero_personal" && (d.reembolsoDetalle?.estado === "por_decidir" || d.reembolsoDetalle?.estado === "presentado_de_nuevo") ? <p className="aviso aviso-info" data-testid="reembolso-pendiente">Pagado con dinero personal: pendiente de reembolso. Registrar el pago no autoriza el reembolso; lo revisa Dirección.</p> : null}
           {d.comprobantes.length ? (
@@ -247,6 +249,30 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
           <p className="sub">El reembolso es un paso del mismo dinero, no un gasto nuevo: el gasto ya contó al pagarse. Se paga una sola vez, por lo pagado.</p>
         </section>
       ) : null}
+      {(g.autorizacionPrevia && g.autorizacionPrevia !== "comprobada") || g.comprobacion === "sin_comprobante" || d.revisiones.length ? (
+        <section className="tarjeta" aria-labelledby="t-revision" data-testid="revision-gasto">
+          <h2 id="t-revision" className="titulo-seccion">Revisión de Dirección</h2>
+          <p className="sub">Revisa solo Dirección. Revisar no cambia importes ni dinero, no autoriza el reembolso y cada asunto se revisa aparte.</p>
+          <dl className="datos-expediente">
+            {g.autorizacionPrevia && g.autorizacionPrevia !== "comprobada" ? (
+              <><dt>Pago sin autorización previa</dt><dd data-testid="revision-autorizacion">{NOMBRE_AUTORIZACION_PREVIA[g.autorizacionPrevia]} · {textoRevisionAutorizacion(g.revisionAutorizacion)}</dd></>
+            ) : null}
+            {g.comprobacion === "sin_comprobante" || g.revisionComprobante ? (
+              <><dt>Comprobante</dt><dd data-testid="revision-comprobante">{g.comprobacion ? textoComprobacion(g.comprobacion, g.revisionComprobante) : "—"}</dd></>
+            ) : null}
+          </dl>
+          {d.revisiones.length ? (
+            <ul className="lista-simple" data-testid="revisiones">
+              {d.revisiones.map((r, i) => (
+                <li key={i}>{NOMBRE_RESULTADO_REVISION[r.resultado]}{r.motivo ? ` · «${r.motivo}»` : ""} · {r.por} · {fechaHora.format(r.en)}</li>
+              ))}
+            </ul>
+          ) : null}
+          {d.revisar.autorizacion.length ? <FormularioRevision codigo={codigo} clave={g.clave} asunto="autorizacion" opciones={d.revisar.autorizacion} /> : null}
+          {d.revisar.comprobante.length ? <FormularioRevision codigo={codigo} clave={g.clave} asunto="comprobante" opciones={d.revisar.comprobante} /> : null}
+        </section>
+      ) : null}
+
       <section className="tarjeta" aria-labelledby="t-versiones" data-testid="versiones-gasto">
         <h2 id="t-versiones" className="titulo-seccion">Historial de la solicitud</h2>
         <div className="tabla-desplazable">
