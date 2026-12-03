@@ -260,7 +260,7 @@ export function FormularioAperturaCierre({ codigo, entregaId, version, sobres, f
   const [estado, accion, enviando] = useActionState(accionAbrirDesdeCierre, null);
   const [sinCustodia, setSinCustodia] = useState(estado?.valores?.sinCustodia === "si");
   return (
-    <form action={accion} className="formulario" key={estado?.intento ?? 0} noValidate data-testid="formulario-apertura-cierre">
+    <form action={accion} className="formulario" key={estado?.intento ?? 0} noValidate data-testid="formulario-apertura-cierre" data-intento={estado?.intento ?? 0}>
       <Aviso estado={estado} />
       <input type="hidden" name="codigo" value={codigo} />
       <input type="hidden" name="entrega" value={entregaId} />

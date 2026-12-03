@@ -37,7 +37,8 @@ export function FormularioVisitante({ codigo, inicial, estados, telefonoObligato
   const v = estado?.valores;
   const coincidencias = estado?.coincidencias ?? [];
   return (
-    <form action={accion} className="formulario" key={estado?.intento ?? 0} noValidate>
+    // data-intento cambia con cada respuesta del servidor (las pruebas esperan la respuesta real, no un aviso que ya estaba).
+    <form action={accion} className="formulario" key={estado?.intento ?? 0} noValidate data-testid="formulario-visitante" data-intento={estado?.intento ?? 0}>
       {estado?.error ? <p className="aviso aviso-error" role="alert">{estado.error}</p> : null}
       <input type="hidden" name="codigo" value={codigo} />
       {alCrear ? <input type="hidden" name="destino" value="cobro" /> : null}

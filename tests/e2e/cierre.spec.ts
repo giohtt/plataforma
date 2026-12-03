@@ -160,7 +160,12 @@ test("custodia sin confirmar y sello roto: se abre con motivo y ambas incidencia
   await page.getByTestId("apertura-bolsa").getByLabel(/^Sobre .* · total que cuentas$/).fill("900");
   await page.getByTestId("apertura-cajon").getByLabel(/^Sobre .* · total que cuentas$/).fill("3400");
   await page.getByLabel("No, nadie más participó").check();
+  // Se espera la respuesta real del servidor (data-intento cambia): el texto de custodia ya estaba en pantalla y no sirve
+  // de señal (3 dic 2026: el motivo se escribía antes de que llegara la respuesta y el formulario se volvía a dibujar sin él).
+  const apertura = page.getByTestId("formulario-apertura-cierre");
+  const intento = await apertura.getAttribute("data-intento");
   await page.getByRole("button", { name: "Abrir el turno" }).click();
+  await expect(apertura).not.toHaveAttribute("data-intento", intento ?? "");
   await expect(page.getByTestId("custodia-sin-confirmar")).toContainText("Si está disponible, que confirme primero");
   await page.getByLabel(`${e.encargado.nombre} no está disponible: abro sin su confirmación`).check();
   await page.getByLabel("Motivo (obligatorio)").fill("El Encargado no llegó; no contesta el teléfono");
