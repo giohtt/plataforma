@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { entregaEnCurso, recibirTurno, registrarEntrega } from "../../src/lib/entregas";
 import { registrarGastoPagado } from "../../src/lib/gastos";
@@ -11,8 +11,6 @@ import { abrirTurno } from "../../src/lib/turnos";
  * sugiere el faltante del mismo lugar sin ligarlo; Dirección decide con motivo y se ve también en el caso de la
  * diferencia. No cambia importes ni cierra la diferencia.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 const PRUEBAS = { entorno: "pruebas" as const };
 const NADIE = { hubo: false as const };
 const CLAVE = "frase para probar las relaciones 2026";
