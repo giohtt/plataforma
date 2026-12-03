@@ -12,9 +12,17 @@ const CAMPOS: { campo: CampoFusion; etiqueta: string; valor: (f: FichaFusion) =>
 ];
 const otro = (l: Lado): Lado => (l === "a" ? "b" : "a");
 
-/** Comparación, elección, vista previa y confirmación. Todo se envía por POST; nada viaja en la dirección. */
-function Comparacion({ codigo, a, b, estado, accion, enviando }: {
-  codigo: string; a: FichaFusion; b: FichaFusion; estado: EstadoFusion; accion: (d: FormData) => void; enviando: boolean;
+/**
+ * Comparación, elección, vista previa y confirmación. Todo se envía por POST; nada viaja en la dirección.
+ *
+ * `vuelta` identifica cada respuesta del servidor (preparación o intento de fusión). El formulario se vuelve a montar en
+ * cada una con lo que se envió: así los botones de opción muestran siempre lo mismo que la vista previa. Antes, la
+ * preparación y el primer intento de fusión compartían el número 1, el formulario no se volvía a montar, React lo
+ * restablecía al terminar el envío y los botones regresaban a la Ficha 1 mientras la vista previa seguía en la Ficha 2
+ * (diagnóstico del 3 dic 2026).
+ */
+function Comparacion({ codigo, a, b, estado, vuelta, accion, enviando }: {
+  codigo: string; a: FichaFusion; b: FichaFusion; estado: EstadoFusion; vuelta: string; accion: (d: FormData) => void; enviando: boolean;
 }) {
   const v = estado?.valores;
   const ld = (x: string | undefined, def: Lado): Lado => (x === "a" || x === "b" ? x : def);
@@ -28,7 +36,7 @@ function Comparacion({ codigo, a, b, estado, accion, enviando }: {
   const etiqueta = (l: Lado) => `Ficha ${l === "a" ? "1" : "2"}`;
 
   return (
-    <form action={accion} className="formulario" key={estado?.intento ?? 0} noValidate data-testid="comparacion">
+    <form action={accion} className="formulario" noValidate data-testid="comparacion" data-vuelta={vuelta}>
       <input type="hidden" name="codigo" value={codigo} />
       <input type="hidden" name="a" value={a.id} />
       <input type="hidden" name="b" value={b.id} />
@@ -104,6 +112,8 @@ export function FlujoFusion({ codigo, base }: { codigo: string; base: { id: stri
 
   // La comparación más reciente: la de la fusión (si se volvió a mostrar) o la de la preparación.
   const actual = (fusion?.intento ?? 0) > 0 && (fusion?.a || fusion?.bloqueo) ? fusion : prep;
+  // Distinta en cada respuesta: preparación y fusión llevan contadores separados (los dos empiezan en 1).
+  const vuelta = actual === fusion ? `fusion-${fusion?.intento ?? 0}` : `preparacion-${prep?.intento ?? 0}`;
   const resultados = (busqueda?.resultados ?? []).filter((r) => r.id !== base.id);
 
   return (
@@ -145,7 +155,7 @@ export function FlujoFusion({ codigo, base }: { codigo: string; base: { id: stri
       ) : null}
       {actual?.a && actual?.b && !actual.bloqueo ? (
         <section className="tarjeta" aria-label="Comparación de fichas">
-          <Comparacion codigo={codigo} a={actual.a} b={actual.b} estado={actual} accion={fusionar} enviando={fusionando} />
+          <Comparacion key={vuelta} vuelta={vuelta} codigo={codigo} a={actual.a} b={actual.b} estado={actual} accion={fusionar} enviando={fusionando} />
         </section>
       ) : null}
     </>
