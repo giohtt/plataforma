@@ -5,8 +5,10 @@
 -- quedaba SIEMPRE así: activa la ficha desde la que se abrió la fusión y cada dato con su valor inicial
 -- (nombre de esa ficha; teléfono y procedencia de esa ficha si los tenía, si no de la otra).
 --
--- «puede_ser_la_falla = no»: con certeza NO la afectó (lo guardado no coincide con los valores iniciales).
--- «puede_ser_la_falla = sí»: coincide con los valores iniciales; pudo ser lo elegido o la falla. Revísala con su motivo.
+-- «Descartada»: con certeza la falla NO la afectó (lo guardado no coincide con los valores iniciales).
+-- «Posible coincidencia»: lo guardado coincide con el patrón de la falla. Eso NO demuestra que la elección haya sido
+--   incorrecta: también pudo ser exactamente lo que se eligió. Revísala con su motivo y con quien la hizo.
+-- La consulta no cambia ninguna ficha.
 -- No muestra teléfonos.
 select f.en at time zone 'America/Mexico_City' as cuando,
        u.nombre as quien,
@@ -22,7 +24,7 @@ select f.en at time zone 'America/Mexico_City' as cuando,
                                                        when f.datos_absorbido->>'telefono' is not null then 'unida' else 'activa' end
              and f.campos_tomados->>'estado_procedencia' = case when f.datos_activo->>'estado_procedencia' is not null then 'activa'
                                                                  when f.datos_absorbido->>'estado_procedencia' is not null then 'unida' else 'activa' end
-            then 'sí' else 'no' end as puede_ser_la_falla
+            then 'Posible coincidencia' else 'Descartada' end as resultado
 from visitante_fusion f
 join usuario u on u.id = f.usuario_id
 join sucursal s on s.id = f.sucursal_id
