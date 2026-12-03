@@ -162,9 +162,15 @@ test("alta con homónimo: no se crea hasta confirmar que es otra persona", async
   const coincidencias = page.getByTestId("coincidencias");
   await expect(coincidencias).toBeVisible();
   await expect(coincidencias).toContainText("Mismo nombre");
-  // Sin marcar la casilla no se crea nada, y lo escrito se conserva.
+  // Sin marcar la casilla no se crea nada, y lo escrito se conserva. Se espera la respuesta real del servidor: las
+  // coincidencias ya estaban en pantalla y no sirven de señal (3 dic 2026: la casilla se marcaba antes de que llegara la
+  // respuesta, el formulario se volvía a dibujar sin ella y el siguiente envío no llevaba la confirmación).
+  const formulario = page.getByTestId("formulario-visitante");
+  const intento = await formulario.getAttribute("data-intento");
   await page.getByRole("button", { name: "Crear expediente nuevo" }).click();
+  await expect(formulario).not.toHaveAttribute("data-intento", intento ?? "");
   await expect(coincidencias).toBeVisible();
+  await expect(page.getByLabel(/Confirmo que la persona no es ninguna/)).not.toBeChecked();
   await expect(page.getByLabel("Estado de procedencia (opcional)")).toHaveValue("Puebla");
   expect(await cuantos(nombre)).toBe(antes);
 
