@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /** Abre un grupo del menú de la sucursal (vienen cerrados salvo «Efectivo y depósitos»). */
@@ -13,8 +13,6 @@ async function abrirGrupo(page: import("@playwright/test").Page, grupo: string) 
  * Catálogo de sucursales desde el navegador: alta, edición, desactivación y reactivación,
  * quién ve cada opción, y envíos directos al servidor con la sesión de alguien sin permiso.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 
 const CLAVE = "frase para probar el catalogo 2026";
 

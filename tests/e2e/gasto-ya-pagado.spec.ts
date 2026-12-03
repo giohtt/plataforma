@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { abrirTurno } from "../../src/lib/turnos";
 
@@ -9,8 +9,6 @@ import { abrirTurno } from "../../src/lib/turnos";
  * turno cerrado. Queda «Pagado sin autorización previa · por revisar · Dirección», ligado a ese turno, sin descontarse
  * del turno abierto. Dirección lo ve en su bandeja, sin botón para autorizarlo.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 const PRUEBAS = { entorno: "pruebas" as const };
 const CLAVE = "frase para probar los ya pagados 2026";
 const id = () => randomUUID().slice(0, 8);
