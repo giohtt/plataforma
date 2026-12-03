@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { decidirGasto, solicitarGasto } from "../../src/lib/gastos";
 
@@ -9,8 +9,6 @@ import { decidirGasto, solicitarGasto } from "../../src/lib/gastos";
  * para ti» en la bandeja. Se quita al abrir el gasto, no al ver la lista; vuelve como «Actualizado» cuando otra persona
  * registra algo; Administración no la tiene.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 const PRUEBAS = { entorno: "pruebas" as const };
 const CLAVE = "frase para probar la marca de nuevo 2026";
 const id = () => randomUUID().slice(0, 8);

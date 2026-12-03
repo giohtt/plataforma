@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { inflateSync } from "node:zlib";
 import ExcelJS from "exceljs";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { decidirGasto, registrarGastoPagado, registrarPago, solicitarGasto, entregarAnticipo } from "../../src/lib/gastos";
 import { abrirTurno } from "../../src/lib/turnos";
@@ -13,8 +13,6 @@ import { abrirTurno } from "../../src/lib/turnos";
  * reporte de gastos (cada gasto una vez, vistas, aparte, detalle por clave) y lo descarga; la caja muestra la sección
  * de gastos con fuera de caja y pendientes, cada gasto una vez en el total.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 const PRUEBAS = { entorno: "pruebas" as const };
 const CLAVE = "frase para probar el reporte de gastos 2026";
 const id = () => randomUUID().slice(0, 8);

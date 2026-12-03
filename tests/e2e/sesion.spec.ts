@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { generarToken, huellaToken } from "../../src/lib/tokens";
 
@@ -8,8 +8,6 @@ import { generarToken, huellaToken } from "../../src/lib/tokens";
  * Recorridos reales en el navegador contra la aplicación compilada y una base de pruebas.
  * Cada prueba crea su propio usuario ficticio para no interferir con las demás.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 
 const CLAVE = "frase de prueba para el navegador 2026";
 
