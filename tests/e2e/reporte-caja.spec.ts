@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { abrirDesdeCierre, cerrarDia, cierrePendiente, configurarCustodia, prepararCierre } from "../../src/lib/cierres";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { revisarDiferencia } from "../../src/lib/diferencias";
@@ -22,8 +22,6 @@ async function abrirGrupo(page: import("@playwright/test").Page, grupo: string) 
  * consulta y descarga desde «Usuarios, roles y permisos», dónde está el efectivo al corte, conteo a ciegas (subtotal
  * visible), detalle con el mismo corte y descargas en Excel y PDF con su historial.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 
 const CLAVE = "frase para probar el reporte de caja 2026";
 const PRUEBAS = { entorno: "pruebas" as const };
@@ -115,6 +113,8 @@ const CONSULTAR = "Consultar · Consultar el reporte de caja: dónde está el ef
 const DESCARGAR = "Consultar · Descargar el reporte de caja en Excel o PDF (solo donde también puede consultarlo)";
 
 test("permisos de consulta y descarga, dónde está el efectivo al corte, detalle con el mismo corte y descargas con su historial", async ({ page }) => {
+  // Prueba larga (varias cuentas, pantallas y descargas): en local tarda 12 a 23 s y en GitHub llegó a pasar de 30 s.
+  test.setTimeout(90_000);
   const e = await escenario();
 
   // Nadie lo tiene por su perfil: Administración no ve el reporte.
