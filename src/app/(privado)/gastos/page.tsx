@@ -3,13 +3,14 @@ import { notFound } from "next/navigation";
 import { obtenerBaseDatos } from "@/lib/db";
 import { bandejaGastos, NOMBRE_COMPROBACION, NOMBRE_ESTADO_GASTO, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO, type VistaBandeja } from "@/lib/gastos";
 import { requerirSesion } from "@/lib/sesion-servidor";
+import { MarcaNuevo } from "@/components/MarcaNuevo";
 
 export const metadata = { title: "Bandeja de gastos · Fitnessland" };
 
 const pesos = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
 const fechaHora = new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_City", dateStyle: "medium", timeStyle: "short" });
 const VISTAS: [VistaBandeja, string][] = [
-  ["tuyos", "Puedes decidir"], ["por_autorizar", "Por autorizar"], ["autorizados", "Autorizados"], ["rechazados", "Rechazados"],
+  ["nuevos", "Nuevo para ti"], ["tuyos", "Puedes decidir"], ["por_autorizar", "Por autorizar"], ["autorizados", "Autorizados"], ["rechazados", "Rechazados"],
   ["reembolsos", "Reembolsos por decidir"], ["sin_autorizacion", "Pagados sin autorización previa"], ["todos", "Todos"],
 ];
 
@@ -27,6 +28,7 @@ export default async function BandejaGastos({ searchParams }: PageProps<"/gastos
       <p className="sub"><Link href="/">← Inicio</Link></p>
       <h1 className="cabecera-titulo">Bandeja de gastos</h1>
       <p className="sub">Todos los gastos de tus sucursales, aunque los decida otra persona. Verlos aquí no los autoriza. Solo datos ficticios.</p>
+      <p className="sub">«Nuevo para ti» y «Actualizado» se quitan al abrir el gasto; vuelven cuando otra persona registra algo nuevo en él.</p>
       <nav className="filtros-bandeja" aria-label="Vistas" data-testid="vistas-bandeja">
         {VISTAS.map(([v, t]) => (
           <Link key={v} href={`/gastos?vista=${v}`} className={v === b.vista ? "boton boton-chico boton-principal" : "boton boton-chico"}
@@ -43,7 +45,8 @@ export default async function BandejaGastos({ searchParams }: PageProps<"/gastos
               <tbody>
                 {b.gastos.map((g) => (
                   <tr key={g.id} data-testid="fila-bandeja">
-                    <td data-etiqueta="Clave"><Link href={`/sucursales/${g.codigo}/gastos/${g.clave}`}><span className="clave-caso">{g.clave}</span></Link></td>
+                    <td data-etiqueta="Clave"><Link prefetch={false} href={`/sucursales/${g.codigo}/gastos/${g.clave}`}><span className="clave-caso">{g.clave}</span></Link>
+                      <MarcaNuevo marca={g.marca} paso={g.ultimoPasoAjeno} /></td>
                     <td data-etiqueta="Sucursal">{g.beneficiada}{g.pagaOtra ? <><br /><span className="sub">Paga {g.paga}</span></> : null}</td>
                     <td data-etiqueta="Concepto">{g.concepto}</td>
                     <td data-etiqueta="Importe" style={{ whiteSpace: "nowrap" }}>{pesos.format(Number(g.importe))}</td>

@@ -4,6 +4,7 @@ import { FormularioGastoPagado, FormularioSolicitud } from "@/components/Gastos"
 import { obtenerBaseDatos } from "@/lib/db";
 import { NOMBRE_COMPROBACION, NOMBRE_ESTADO_GASTO, pantallaGastos } from "@/lib/gastos";
 import { requerirSesion } from "@/lib/sesion-servidor";
+import { MarcaNuevo } from "@/components/MarcaNuevo";
 
 export const metadata = { title: "Gastos · Fitnessland" };
 
@@ -49,7 +50,8 @@ export default async function Gastos({ params, searchParams }: PageProps<"/sucur
               <tbody>
                 {p.gastos.map((g) => (
                   <tr key={g.id} data-testid="gasto">
-                    <td data-etiqueta="Clave"><Link href={`/sucursales/${p.sucursal.codigo}/gastos/${g.clave}`}><span className="clave-caso">{g.clave}</span></Link></td>
+                    <td data-etiqueta="Clave"><Link prefetch={false} href={`/sucursales/${p.sucursal.codigo}/gastos/${g.clave}`}><span className="clave-caso">{g.clave}</span></Link>
+                      <MarcaNuevo marca={g.marca} paso={g.ultimoPasoAjeno} /></td>
                     <td data-etiqueta="Concepto">{g.concepto}{g.compraDe ? <><br /><span className="sub">Parte de {g.compraDe}</span></> : null}</td>
                     <td data-etiqueta="Categoría">{g.categoria}</td>
                     <td data-etiqueta="Importe" style={{ whiteSpace: "nowrap" }}>{pesos.format(Number(g.importe))}</td>

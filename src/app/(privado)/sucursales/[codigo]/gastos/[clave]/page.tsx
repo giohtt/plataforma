@@ -6,7 +6,7 @@ import {
   FormularioPresentarReembolso,
 } from "@/components/Gastos";
 import { obtenerBaseDatos } from "@/lib/db";
-import { detalleGasto, NOMBRE_AUTORIZACION_PREVIA, NOMBRE_COMPROBACION, NOMBRE_ESTADO_GASTO, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO } from "@/lib/gastos";
+import { detalleGasto, marcarVisto, NOMBRE_AUTORIZACION_PREVIA, NOMBRE_COMPROBACION, NOMBRE_ESTADO_GASTO, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO } from "@/lib/gastos";
 import { requerirSesion } from "@/lib/sesion-servidor";
 
 export const metadata = { title: "Solicitud de gasto · Fitnessland" };
@@ -46,6 +46,8 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
   const { codigo, clave } = await params;
   const d = await detalleGasto(obtenerBaseDatos()!, sesion.usuarioId, codigo, decodeURIComponent(clave));
   if (!d) notFound();
+  // Abrir el gasto quita la marca «Nuevo para ti» de quien lo abre (no lo autoriza ni cambia su historial).
+  await marcarVisto(obtenerBaseDatos()!, sesion.usuarioId, d.gasto.id);
   const { aviso } = await searchParams;
   const texto = typeof aviso === "string" ? AVISO[aviso] : undefined;
   const g = d.gasto;
