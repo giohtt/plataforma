@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /**
  * Sección «Usuarios, roles y permisos» (19 nov 2026, 16:22), con datos ficticios: crear e invitar, dar perfil y quitar un
  * permiso con vista previa, autorización para revisar lo propio e historial. Los permisos se comprueban en el servidor.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 
 const CLAVE = "frase para probar los usuarios 2026";
 const id = () => randomUUID().slice(0, 8);

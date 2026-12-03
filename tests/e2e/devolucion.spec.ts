@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { entregaEnCurso, recibirTurno, registrarEntrega } from "../../src/lib/entregas";
 import { abrirTurno } from "../../src/lib/turnos";
@@ -12,8 +12,6 @@ import { confirmarVisita, pantallaCobro } from "../../src/lib/visitas";
  * entregado $30. Encargado registra el origen al revisar, Dirección que no participó autoriza la devolución y Recepción,
  * con la bolsa del turno abierto, la entrega desde la ficha de la persona visitante.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 const PRUEBAS = { entorno: "pruebas" as const };
 const NADIE = { hubo: false as const };
 const CLAVE = "frase para probar las devoluciones 2026";

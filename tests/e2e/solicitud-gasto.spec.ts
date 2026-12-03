@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /**
@@ -8,8 +8,6 @@ import { cifrarContrasena } from "../../src/lib/contrasena";
  * corrige como versión nueva con motivo; Encargado ve las solicitudes de la sucursal; sucursal que paga aparte;
  * «parte de una compra ya solicitada».
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 
 const CLAVE = "frase para probar las solicitudes 2026";
 const id = () => randomUUID().slice(0, 8);

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { decidirGasto, registrarPago, solicitarGasto } from "../../src/lib/gastos";
 import { abrirTurno } from "../../src/lib/turnos";
@@ -10,8 +10,6 @@ import { abrirTurno } from "../../src/lib/turnos";
  * con su dinero; Dirección autoriza el reembolso desde su bandeja; Recepción lo paga de la bolsa una sola vez y
  * Administración confirma que lo recibió.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 const PRUEBAS = { entorno: "pruebas" as const };
 const CLAVE = "frase para probar los reembolsos 2026";
 const id = () => randomUUID().slice(0, 8);

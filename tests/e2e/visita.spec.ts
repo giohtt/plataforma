@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Page, type Route } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /**
  * Bloque 4, primer flujo: visita individual de $50 en efectivo. Cada prueba crea su sucursal ficticia, su
  * turno abierto ($0 en la bolsa, $1,200 en el cajón) y su ficha de visitante creada en otra sucursal.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 
 const CLAVE = "frase para probar visitas 2026";
 const CONSONANTES = "bcdfghjklmnpqrstvwxz";

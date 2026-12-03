@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import postgres from "postgres";
+import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /**
  * Bloque 5, regla 7 (18 nov 2026), con datos ficticios: buzón de depósito con llave solo de Dirección (desde las 19:10) y,
  * para configuraciones anteriores, la caja con llave que custodian las recepcionistas. Sucursal nueva como Tenango: turno abierto con $900 en la bolsa y $3,400 en el cajón, sin fondo fijo.
  */
-const sql = postgres(process.env.E2E_DATABASE_URL!, { max: 2, prepare: false, onnotice: () => {} });
-test.afterAll(async () => sql.end({ timeout: 5 }));
 
 const CLAVE = "frase para probar la recolección 2026";
 const letras = (n: number) => Array.from({ length: n }, () => "bcdfghjklmnpqrstvwxz"[Math.floor(Math.random() * 20)]).join("");
