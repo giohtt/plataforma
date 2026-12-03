@@ -351,6 +351,19 @@ export default async function CasoDiferencia({ params, searchParams }: PageProps
             </ul>
           </div>
         ) : null}
+        {c.relacionesGasto.length ? (
+          <div className="aviso aviso-info" data-testid="relaciones-gasto">
+            <strong>Decisiones de Dirección sobre pagos de turnos cerrados</strong> (no cambian importes ni cierran la diferencia):
+            <ul className="lista-simple">
+              {c.relacionesGasto.map((x, i) => (
+                <li key={i}>
+                  {x.claveDiferencia} · {x.decision === "relacionado" ? "Relacionado con" : "Sin relación con"}{" "}
+                  <Link href={`/sucursales/${codigo}/gastos/${x.claveGasto}`}>{x.claveGasto}</Link> · «{x.motivo}» · {x.por} · {hora.format(x.en)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         <p className="sub" data-testid="fuera-bolsa">
           <strong>No entran a la bolsa</strong> (no cambian el esperado): tarjeta {pesos.format(Number(f.tarjeta.importe))} ({f.tarjeta.cobros});
           transferencias verificadas {pesos.format(Number(f.transferenciaVerificada.importe))}, pendientes {pesos.format(Number(f.transferenciaPendiente.importe))} y

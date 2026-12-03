@@ -5,7 +5,7 @@ import { useActionState, useState } from "react";
 import {
   accionComprobarAnticipo, accionConfirmarAnticipo, accionConfirmarReembolso, accionCorregirGasto, accionDecidirReembolso, accionPagarReembolso, accionPresentarReembolso, accionDecidirGasto, accionEntregarAnticipo, accionPedirExcedente,
   accionRecibirCambioAnticipo, accionRegistrarComprobante, accionRegistrarGastoPagado, accionRegistrarPago, accionSolicitarGasto, type EstadoGasto,
-  accionRevisarGasto,
+  accionRevisarGasto, accionRelacionarDiferencia,
 } from "@/app/acciones-gastos";
 import {
   NOMBRE_ORIGEN, NOMBRE_RESULTADO_REVISION, REVISION_CON_MOTIVO, type AsuntoRevision, type LugarAnticipo, type OrigenPago, type OrigenReembolso, type ResultadoRevision,
@@ -518,6 +518,38 @@ export function FormularioRevision({ codigo, clave, asunto, opciones }: {
         <ErrorCampo estado={estado} campo="motivo" />
       </div>
       <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Guardando…" : "Guardar revisión"}</button>
+    </form>
+  );
+}
+
+/**
+ * Dirección decide si un faltante sugerido está relacionado con el pago de un turno cerrado (1 dic 2026). Coincidir en
+ * importe no demuestra una relación; decidir no cambia importes ni cierra la diferencia.
+ */
+export function FormularioRelacion({ codigo, clave, clase, caso, claveDiferencia }: {
+  codigo: string; clave: string; clase: string; caso: string; claveDiferencia: string;
+}) {
+  const [estado, accion, enviando] = useActionState(accionRelacionarDiferencia, null);
+  const id = `relacion-${claveDiferencia}`;
+  return (
+    <form action={accion} className="formulario" noValidate key={estado?.intento ?? 0} data-testid={`formulario-${id}`}>
+      <Aviso estado={estado} />
+      <input type="hidden" name="codigo" value={codigo} />
+      <input type="hidden" name="clave" value={clave} />
+      <input type="hidden" name="clase" value={clase} />
+      <input type="hidden" name="caso" value={caso} />
+      <fieldset className="campo campo-grupo" aria-invalid={estado?.errores?.decision ? true : undefined}>
+        <legend>¿Está relacionada {claveDiferencia} con este pago?</legend>
+        <label className="opcion-revision"><input type="radio" name="decision" value="relacionado" defaultChecked={estado?.valores?.decision === "relacionado"} /><span>Relacionado con {claveDiferencia}</span></label>
+        <label className="opcion-revision"><input type="radio" name="decision" value="sin_relacion" defaultChecked={estado?.valores?.decision === "sin_relacion"} /><span>Sin relación</span></label>
+        <ErrorCampo estado={estado} campo="decision" />
+      </fieldset>
+      <div className="campo">
+        <label htmlFor={`motivo-${id}`}>Motivo (obligatorio)</label>
+        <textarea id={`motivo-${id}`} name="motivo" maxLength={300} defaultValue={estado?.valores?.motivo ?? ""} aria-invalid={estado?.errores?.motivo ? true : undefined} />
+        <ErrorCampo estado={estado} campo="motivo" />
+      </div>
+      <button className="boton" type="submit" disabled={enviando}>{enviando ? "Guardando…" : "Guardar decisión"}</button>
     </form>
   );
 }
