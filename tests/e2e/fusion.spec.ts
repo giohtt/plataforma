@@ -49,6 +49,12 @@ async function ficha(codigo: string, datos: { nombre?: string; telefono?: string
     select ${nombre}, ${datos.telefono ?? null}, ${datos.estado ?? null}, id from sucursal where codigo = ${codigo} returning id`;
   return { id: v.id, nombre };
 }
+/** Pulsa «Unir fichas» y espera a que el servidor responda y la comparación se vuelva a mostrar con esa respuesta. */
+async function enviarYEsperar(page: Page) {
+  const antes = await page.getByTestId("comparacion").getAttribute("data-vuelta");
+  await page.getByRole("button", { name: "Unir fichas" }).click();
+  await expect(page.getByTestId("comparacion")).not.toHaveAttribute("data-vuelta", antes ?? "");
+}
 const unidaA = async (id: string) => (await sql`select fusionado_en_id from visitante where id = ${id}`)[0].fusionado_en_id as string | null;
 const lista = (page: Page) => page.waitForLoadState("networkidle");
 
@@ -94,12 +100,20 @@ test("caso permitido: Dirección de Tenango une dos fichas de la misma persona c
   await expect(previa).toContainText("Estado de México");
   await expect(previa).toContainText("Ficha 2, creada en Tenango");
 
-  // Sin motivo ni casilla no se une.
-  await page.getByRole("button", { name: "Unir fichas" }).click();
+  // Sin motivo ni casilla no se une. Cada envío espera la respuesta del servidor (el aviso del envío anterior ya está
+  // en pantalla y no sirve de señal; diagnóstico del 3 dic 2026).
+  await enviarYEsperar(page);
   await expect(page.locator("p.aviso[role=alert]")).toContainText("no se puede deshacer");
+  // Tras el error se conserva lo elegido, igual en los botones que en la vista previa (antes regresaba a la Ficha 1).
+  await expect(page.getByTestId("ficha-b").locator("input")).toBeChecked();
+  await expect(page.getByLabel("Nombre: usar el de la Ficha 1")).toBeChecked();
+  await expect(page.getByLabel("Estado de procedencia: usar el de la Ficha 1")).toBeChecked();
+  await expect(previa).toContainText("Ficha 2, creada en Tenango");
   await page.getByLabel("Motivo de la fusión").fill("Se registró dos veces por error");
-  await page.getByRole("button", { name: "Unir fichas" }).click();
+  await enviarYEsperar(page);
   await expect(page.locator("p.aviso[role=alert]")).toContainText("no se puede deshacer");
+  await expect(page.getByTestId("ficha-b").locator("input")).toBeChecked();
+  await expect(page.getByLabel("Motivo de la fusión")).toHaveValue("Se registró dos veces por error");
   expect(await unidaA(a.id)).toBeNull();
 
   await page.getByLabel(/Entiendo que la fusión no se puede deshacer/).check();
