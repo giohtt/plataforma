@@ -153,7 +153,7 @@ describe.skipIf(!URL_ADMIN)("reporte de gastos y gastos en caja", () => {
     for (const v of VISTAS) expect(suma(r.vistas[v])).toBe("1050.00");
     expect(r.vistas.estado).toEqual([
       { etiqueta: "Pagado sin autorización previa o no comprobada", n: 4, importe: "450.00" },
-      { etiqueta: "Pagado y comprobado", n: 2, importe: "600.00" },
+      { etiqueta: "Pagado · comprobante declarado · sin archivo", n: 2, importe: "600.00" },
     ]);
     expect(por[claves.b]).toMatchObject({ grupo: "sin_autorizacion", autorizacionPrevia: "no_comprobada", comprobacion: "por_comprobar" });
     expect(por[claves.b].pendientes).toEqual(["Autorización previa no comprobada · por revisar · Dirección", "Por comprobar"]);

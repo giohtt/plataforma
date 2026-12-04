@@ -34,7 +34,7 @@ export const NOMBRE_GRUPO: Record<GrupoEstado, string> = {
   sin_autorizacion: "Pagado sin autorización previa o no comprobada",
   reembolso: "Pagado · reembolso pendiente",
   comprobante: "Pagado · por comprobar o sin comprobante",
-  comprobado: "Pagado y comprobado",
+  comprobado: "Pagado · comprobante declarado · sin archivo",
 };
 export type Vista = "estado" | "sucursal" | "lugar" | "autorizo" | "origen" | "categoria";
 export const NOMBRE_VISTA: Record<Vista, string> = {
