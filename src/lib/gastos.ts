@@ -176,19 +176,22 @@ async function sucursalDe(db: Sql | Tx, usuarioId: string, codigo: string) {
 
 /**
  * Atajos del inicio (aprobados el 4 dic 2026): sucursales donde la persona puede solicitar un gasto o registrar uno ya
- * pagado, con las mismas condiciones que la pantalla de gastos de cada sucursal. No cambia permisos ni reglas.
+ * pagado, con las mismas condiciones que la pantalla de gastos de cada sucursal. No cambia permisos ni reglas. Las sucursales inactivas se
+ * incluyen (acordado el 4 dic 2026: en ellas se solicitan y registran gastos con los mismos permisos y reglas), con la
+ * etiqueta «Inactiva».
  */
-export async function atajosGasto(sql: Sql, usuarioId: string): Promise<{ solicitar: SucursalOpcion[]; yaPagado: SucursalOpcion[] }> {
-  const filas = await sql<(SucursalOpcion & { solicitar: boolean; yaPagado: boolean })[]>`
-    select id, codigo, nombre, solicitar, ya_pagado as "yaPagado" from (
-      select s.id, s.codigo, s.nombre,
+export type SucursalAtajo = SucursalOpcion & { inactiva: boolean };
+export async function atajosGasto(sql: Sql, usuarioId: string): Promise<{ solicitar: SucursalAtajo[]; yaPagado: SucursalAtajo[] }> {
+  const filas = await sql<(SucursalAtajo & { solicitar: boolean; yaPagado: boolean })[]>`
+    select id, codigo, nombre, inactiva, solicitar, ya_pagado as "yaPagado" from (
+      select s.id, s.codigo, s.nombre, s.estado_operativo = 'inactiva' as inactiva,
              tiene_permiso(${usuarioId}, 'gasto.solicitar', s.id) as solicitar,
              tiene_permiso(${usuarioId}, 'gasto.consultar', s.id) as consultar,
              tiene_permiso(${usuarioId}, 'gasto.registrar_pagado', s.id) as ya_pagado
       from sucursal s where tiene_permiso(${usuarioId}, 'sucursal.consultar', s.id)) x
     where solicitar or (ya_pagado and consultar)
     order by nombre limit 300`;
-  const de = (f: (x: (typeof filas)[number]) => boolean) => filas.filter(f).map(({ id, codigo, nombre }) => ({ id, codigo, nombre }));
+  const de = (f: (x: (typeof filas)[number]) => boolean) => filas.filter(f).map(({ id, codigo, nombre, inactiva }) => ({ id, codigo, nombre, inactiva }));
   return { solicitar: de((x) => x.solicitar), yaPagado: de((x) => x.yaPagado) };
 }
 

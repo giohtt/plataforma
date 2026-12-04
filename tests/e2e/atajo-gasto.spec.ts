@@ -12,10 +12,12 @@ const CLAVE = "frase para probar los atajos de gastos 2026";
 const id = () => randomUUID().slice(0, 8);
 const codigoNuevo = (letra: string) => `${letra}${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
 
-async function sucursal(letra: string) {
+async function sucursal(letra: string, estado: "activa" | "inactiva" = "activa") {
   const codigo = codigoNuevo(letra);
   const nombre = `Atajos ${codigo}`;
-  const [s] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${nombre}, ${codigo}) returning id`;
+  const [s] = await sql<{ id: string }[]>`
+    insert into sucursal (nombre, codigo, estado_operativo, desactivada_en)
+    values (${nombre}, ${codigo}, ${estado}, ${estado === "inactiva" ? new Date() : null}) returning id`;
   return { id: s.id, codigo, nombre };
 }
 async function cuenta(nombre: string, asignaciones: [string, string][]) {
@@ -64,8 +66,9 @@ test("una sucursal: los atajos abren directo el formulario; Recepción solo ve �
 test("varias sucursales: primero se elige la sucursal y luego se abre su formulario", async ({ page }) => {
   const s1 = await sucursal("B");
   const s2 = await sucursal("B");
+  const inactiva = await sucursal("B", "inactiva");
   const otra = await sucursal("B");
-  const enc = await cuenta(`Encargado ${id()}`, [["encargado", s1.id], ["encargado", s2.id]]);
+  const enc = await cuenta(`Encargado ${id()}`, [["encargado", s1.id], ["encargado", s2.id], ["encargado", inactiva.id]]);
 
   await entrar(page, enc.correo);
   await page.getByTestId("atajo-solicitar").click();
@@ -74,6 +77,9 @@ test("varias sucursales: primero se elige la sucursal y luego se abre su formula
   await expect(lista.getByRole("link", { name: s1.nombre })).toBeVisible();
   await expect(lista.getByRole("link", { name: s2.nombre })).toBeVisible();
   await expect(lista.getByRole("link", { name: otra.nombre })).toHaveCount(0);
+  // Acordado el 4 dic 2026: las inactivas se incluyen, con la etiqueta «Inactiva»; las activas, sin ella.
+  await expect(lista.getByRole("link", { name: inactiva.nombre }).getByTestId("sucursal-inactiva")).toHaveText("Inactiva");
+  await expect(lista.getByRole("link", { name: s1.nombre }).getByTestId("sucursal-inactiva")).toHaveCount(0);
   await lista.getByRole("link", { name: s2.nombre }).click();
   await expect(page).toHaveURL(new RegExp(`/sucursales/${s2.codigo}/gastos\\?abrir=solicitud`));
   await expect(page.getByTestId("solicitar-gasto")).toHaveAttribute("open", "");
@@ -82,6 +88,13 @@ test("varias sucursales: primero se elige la sucursal y luego se abre su formula
   await page.getByTestId("atajo-ya-pagado").click();
   await expect(page).toHaveURL(/\/gastos\/nuevo\?tipo=ya-pagado/);
   await page.getByTestId("elegir-sucursal-gasto").getByRole("link", { name: s1.nombre }).click();
+  await expect(page.getByTestId("registrar-ya-pagado")).toHaveAttribute("open", "");
+
+  // En la inactiva también se registra un gasto ya pagado, con los mismos permisos y reglas.
+  await page.goto("/gastos/nuevo?tipo=ya-pagado");
+  await expect(page.getByTestId("elegir-sucursal-gasto").getByRole("link", { name: inactiva.nombre }).getByTestId("sucursal-inactiva")).toHaveText("Inactiva");
+  await page.getByTestId("elegir-sucursal-gasto").getByRole("link", { name: inactiva.nombre }).click();
+  await expect(page).toHaveURL(new RegExp(`/sucursales/${inactiva.codigo}/gastos\\?abrir=ya-pagado`));
   await expect(page.getByTestId("registrar-ya-pagado")).toHaveAttribute("open", "");
 });
 

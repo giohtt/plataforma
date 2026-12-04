@@ -30,7 +30,7 @@ export default async function ElegirSucursalGasto({ searchParams }: PageProps<"/
         {sucursales.map((s) => (
           <li key={s.id}>
             <Link className="tarjeta-sucursal" href={rutaFormularioGasto(tipo, s.codigo)} data-codigo={s.codigo}>
-              <span className="tarjeta-sucursal-texto"><strong>{s.nombre}</strong></span>
+              <span className="tarjeta-sucursal-texto"><strong>{s.nombre}</strong>{s.inactiva ? <span className="sub" data-testid="sucursal-inactiva">Inactiva</span> : null}</span>
             </Link>
           </li>
         ))}
