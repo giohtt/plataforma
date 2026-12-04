@@ -19,7 +19,7 @@ const fechaHora = new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_C
 export default async function Gastos({ params, searchParams }: PageProps<"/sucursales/[codigo]/gastos">) {
   const sesion = await requerirSesion();
   const { codigo } = await params;
-  const { paga } = await searchParams;
+  const { paga, abrir } = await searchParams;
   const p = await pantallaGastos(obtenerBaseDatos()!, sesion.usuarioId, codigo, typeof paga === "string" ? paga.slice(0, 40) : "");
   if (!p) notFound();
   return (
@@ -29,14 +29,14 @@ export default async function Gastos({ params, searchParams }: PageProps<"/sucur
       <p className="sub">Solo datos ficticios. Solicitar no mueve dinero ni autoriza el gasto.</p>
 
       {p.puedeSolicitar ? (
-        <details className="tarjeta" data-testid="solicitar-gasto">
+        <details className="tarjeta" data-testid="solicitar-gasto" id="solicitar-gasto" open={abrir === "solicitud" || undefined}>
           <summary className="titulo-seccion" data-testid="abrir-solicitud">Solicitar gasto</summary>
           <FormularioSolicitud codigo={p.sucursal.codigo} sucursalId={p.sucursal.id} categorias={p.categorias} sucursales={p.sucursalesPaga} compras={p.compras} />
         </details>
       ) : null}
 
       {p.yaPagado ? (
-        <details className="tarjeta" data-testid="registrar-ya-pagado" id="ya-pagado" open={typeof paga === "string" || undefined}>
+        <details className="tarjeta" data-testid="registrar-ya-pagado" id="ya-pagado" open={typeof paga === "string" || abrir === "ya-pagado" || undefined}>
           <summary className="titulo-seccion" data-testid="abrir-ya-pagado">Registrar un gasto ya pagado</summary>
           <FormularioGastoPagado codigo={p.sucursal.codigo} sucursalId={p.sucursal.id} categorias={p.categorias} opciones={p.yaPagado} />
         </details>
