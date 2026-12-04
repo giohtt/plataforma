@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { CabeceraMarca } from "@/components/CabeceraMarca";
 import { obtenerBaseDatos } from "@/lib/db";
-import { nuevosParaTi } from "@/lib/gastos";
+import { atajosGasto, nuevosParaTi, rutaAtajoGasto } from "@/lib/gastos";
 import { NOMBRE_PERFIL, resumenAccesos, sucursalesAccesibles, tienePermiso } from "@/lib/permisos";
 import { requerirSesion } from "@/lib/sesion-servidor";
 import { facultadesAdministrar } from "@/lib/usuarios";
@@ -21,7 +21,7 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
     sql<{ n: number }[]>`select count(*)::int as n from sucursal where tiene_permiso(${sesion.usuarioId}, 'reporte.caja', id)`,
     sql<{ n: number }[]>`select count(*)::int as n from sucursal where tiene_permiso(${sesion.usuarioId}, 'gasto.consultar', id)`,
   ]);
-  const nuevos = gastos.n ? await nuevosParaTi(sql, sesion.usuarioId) : 0;
+  const [nuevos, atajos] = await Promise.all([gastos.n ? nuevosParaTi(sql, sesion.usuarioId) : 0, atajosGasto(sql, sesion.usuarioId)]);
   const { aviso } = await searchParams;
 
   return (
@@ -29,6 +29,17 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
       <CabeceraMarca titulo="Plataforma administrativa" subtitulo={sesion.nombre} />
       {aviso === "creada" ? (
         <p className="aviso aviso-ok" role="status">Sucursal creada. No se asignó a nadie, por eso no aparece en tu lista.</p>
+      ) : null}
+
+      {atajos.solicitar.length || atajos.yaPagado.length ? (
+        <p className="fila-acciones" data-testid="atajos-gasto">
+          {atajos.solicitar.length ? (
+            <Link className="boton boton-principal" href={rutaAtajoGasto("solicitud", atajos.solicitar)} data-testid="atajo-solicitar">Solicitar gasto</Link>
+          ) : null}
+          {atajos.yaPagado.length ? (
+            <Link className="boton" href={rutaAtajoGasto("ya-pagado", atajos.yaPagado)} data-testid="atajo-ya-pagado">Registrar gasto ya pagado</Link>
+          ) : null}
+        </p>
       ) : null}
 
       {administra.crear || administra.editar || administra.asignar || administra.restablecer || reporteCaja.n || gastos.n ? (

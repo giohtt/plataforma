@@ -174,6 +174,34 @@ async function sucursalDe(db: Sql | Tx, usuarioId: string, codigo: string) {
   return s && (s.solicitar || s.consultar) ? s : null;
 }
 
+/**
+ * Atajos del inicio (aprobados el 4 dic 2026): sucursales donde la persona puede solicitar un gasto o registrar uno ya
+ * pagado, con las mismas condiciones que la pantalla de gastos de cada sucursal. No cambia permisos ni reglas.
+ */
+export async function atajosGasto(sql: Sql, usuarioId: string): Promise<{ solicitar: SucursalOpcion[]; yaPagado: SucursalOpcion[] }> {
+  const filas = await sql<(SucursalOpcion & { solicitar: boolean; yaPagado: boolean })[]>`
+    select id, codigo, nombre, solicitar, ya_pagado as "yaPagado" from (
+      select s.id, s.codigo, s.nombre,
+             tiene_permiso(${usuarioId}, 'gasto.solicitar', s.id) as solicitar,
+             tiene_permiso(${usuarioId}, 'gasto.consultar', s.id) as consultar,
+             tiene_permiso(${usuarioId}, 'gasto.registrar_pagado', s.id) as ya_pagado
+      from sucursal s where tiene_permiso(${usuarioId}, 'sucursal.consultar', s.id)) x
+    where solicitar or (ya_pagado and consultar)
+    order by nombre limit 300`;
+  const de = (f: (x: (typeof filas)[number]) => boolean) => filas.filter(f).map(({ id, codigo, nombre }) => ({ id, codigo, nombre }));
+  return { solicitar: de((x) => x.solicitar), yaPagado: de((x) => x.yaPagado) };
+}
+
+export type AtajoGasto = "solicitud" | "ya-pagado";
+/** Con una sucursal, directo a su formulario abierto; con varias, primero se elige la sucursal. */
+export function rutaAtajoGasto(tipo: AtajoGasto, sucursales: SucursalOpcion[]): string {
+  if (sucursales.length === 1) return rutaFormularioGasto(tipo, sucursales[0].codigo);
+  return `/gastos/nuevo?tipo=${tipo}`;
+}
+export function rutaFormularioGasto(tipo: AtajoGasto, codigo: string): string {
+  return `/sucursales/${codigo}/gastos?abrir=${tipo}#${tipo === "solicitud" ? "solicitar-gasto" : "ya-pagado"}`;
+}
+
 export type PantallaGastos = {
   sucursal: { id: string; codigo: string; nombre: string };
   puedeSolicitar: boolean; consultaTodos: boolean;
