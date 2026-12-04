@@ -70,7 +70,7 @@ test("Recepción paga de la bolsa lo autorizado con su comprobante; excedente ap
   await expect(page.getByTestId("pagado")).toHaveText("Pagado");
   await expect(page.getByTestId("origen-pago")).toHaveText("Bolsa de visitas");
   await expect(page.getByTestId("importe-pagado")).toHaveText("$180.00");
-  await expect(page.getByTestId("comprobacion")).toHaveText("Comprobado");
+  await expect(page.getByTestId("comprobacion")).toHaveText("Comprobante declarado · sin archivo");
   await expect(page.getByTestId("comprobantes")).toContainText("Ticket · folio T-001");
   await capturar(page, "pago-registrado");
   await page.goto(`/sucursales/${codigo}/turno`);

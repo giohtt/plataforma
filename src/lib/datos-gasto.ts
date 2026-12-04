@@ -34,7 +34,9 @@ export const NOMBRE_REEMBOLSO: Record<EstadoReembolso, string> = {
 export type OrigenReembolso = "bolsa_visitas" | "cajon_mensualidades" | "transferencia";
 export type Comprobacion = "por_comprobar" | "comprobado" | "sin_comprobante";
 export const NOMBRE_COMPROBACION: Record<Comprobacion, string> = {
-  por_comprobar: "Por comprobar", comprobado: "Comprobado", sin_comprobante: "Sin comprobante · por revisar · Dirección",
+  // «Comprobado» solo con tipo y folio escritos se muestra como declarado (aprobado el 4 dic 2026): sin archivo no está
+  // verificado. Cuando haya fotos se distinguirán «Comprobante adjunto» y «Revisado por Dirección».
+  por_comprobar: "Por comprobar", comprobado: "Comprobante declarado · sin archivo", sin_comprobante: "Sin comprobante · por revisar · Dirección",
 };
 
 /** Texto para quien no puede decidir un gasto, y a quién le llega. */

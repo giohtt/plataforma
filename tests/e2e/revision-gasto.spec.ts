@@ -87,7 +87,7 @@ test("Dirección revisa: observación pendiente y luego atendida; pide el compro
   await page.getByTestId("abrir-comprobante").click();
   await page.getByTestId("formulario-comprobante").getByLabel("Tipo de comprobante").selectOption("ticket");
   await page.getByTestId("formulario-comprobante").getByRole("button", { name: "Guardar comprobante" }).click();
-  await expect(page.getByTestId("comprobacion")).toHaveText("Comprobado");
+  await expect(page.getByTestId("comprobacion")).toHaveText("Comprobante declarado · sin archivo");
   await expect(page.getByTestId("revisiones")).toContainText("Comprobante pedido · sigue pendiente");
   await expect(page.getByTestId("estado-gasto")).toContainText("Pagado sin autorización previa");
 });
