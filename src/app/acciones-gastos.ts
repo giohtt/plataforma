@@ -9,7 +9,7 @@ import { obtenerBaseDatos } from "@/lib/db";
 import { leerEntorno } from "@/lib/entorno";
 import {
   registrarGastoPagado, comprobarAnticipo, confirmarAnticipo, confirmarReembolso, corregirGasto, decidirGasto, decidirReembolso, entregarAnticipo, pagarReembolso, pedirExcedente,
-  presentarReembolso, recibirCambioAnticipo, registrarComprobante, registrarPago, relacionarDiferencia, revisarGasto, solicitarGasto, TEXTO_IMPEDIMENTO, type ErrorGasto,
+  presentarReembolso, recibirCambioAnticipo, registrarComprobante, registrarPago, relacionarDiferencia, resolverCompraDividida, revisarGasto, solicitarGasto, TEXTO_IMPEDIMENTO, type ErrorGasto,
 } from "@/lib/gastos";
 import { obtenerSesionActual } from "@/lib/sesion-servidor";
 
@@ -31,6 +31,9 @@ const MENSAJES: Record<ErrorGasto, string> = {
   repetida: "Esta solicitud ya se envió. Recarga la página.",
   bloqueado_produccion: "Los gastos están desactivados fuera del entorno de pruebas.",
   decision: "Elige autorizar o rechazar.",
+  compra_dividida: "Primero hay que resolver la posible compra dividida (misma compra o compras independientes). Rechazar sí se puede.",
+  no_resuelve_compra: "La resuelve quien tenga facultad suficiente para el total y en todas las sucursales involucradas.",
+  sin_alerta: "Ya no hay una posible compra dividida sin resolver. Recarga la página.",
   ...TEXTO_IMPEDIMENTO,
   ya_decidido: "Esta versión ya se decidió (quizá otra persona la decidió al mismo tiempo). Recarga la página.",
   no_autorizado: "Solo se paga un gasto autorizado en su versión vigente.",
@@ -284,6 +287,20 @@ export async function accionRelacionarDiferencia(previo: EstadoGasto, datos: For
   const r = await relacionarDiferencia(sql, sesion.usuarioId, codigo, { clave, ...valores }, { entorno: leerEntorno() });
   if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=relacion`);
   if (r.error === "motivo") return { error: "Revisa los campos marcados.", errores: { motivo: "Escribe el motivo (de 5 a 300 caracteres)." }, valores, intento };
+  return conError(r.error, valores, intento);
+}
+
+export async function accionCompraDividida(previo: EstadoGasto, datos: FormData): Promise<EstadoGasto> {
+  const { sesion, sql } = await inicio();
+  const leer = lector(datos);
+  const codigo = leer("codigo", 8);
+  const clave = leer("clave", 20);
+  const valores = { decision: leer("decision", 20), motivo: leer("motivo", 400) };
+  const intento = (previo?.intento ?? 0) + 1;
+  const r = await resolverCompraDividida(sql, sesion.usuarioId, codigo, { clave, ...valores }, { entorno: leerEntorno() });
+  if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=compra_dividida`);
+  if (r.error === "motivo") return { error: "Revisa los campos marcados.", errores: { motivo: "Escribe el motivo (de 5 a 300 caracteres)." }, valores, intento };
+  if (r.error === "decision") return { error: "Revisa los campos marcados.", errores: { decision: "Elige «Misma compra» o «Compras independientes»." }, valores, intento };
   return conError(r.error, valores, intento);
 }
 

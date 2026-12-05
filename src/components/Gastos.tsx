@@ -5,7 +5,7 @@ import { useActionState, useState } from "react";
 import {
   accionComprobarAnticipo, accionConfirmarAnticipo, accionConfirmarReembolso, accionCorregirGasto, accionDecidirReembolso, accionPagarReembolso, accionPresentarReembolso, accionDecidirGasto, accionEntregarAnticipo, accionPedirExcedente,
   accionRecibirCambioAnticipo, accionRegistrarComprobante, accionRegistrarGastoPagado, accionRegistrarPago, accionSolicitarGasto, type EstadoGasto,
-  accionRevisarGasto, accionRelacionarDiferencia,
+  accionRevisarGasto, accionRelacionarDiferencia, accionCompraDividida,
 } from "@/app/acciones-gastos";
 import {
   NOMBRE_ORIGEN, NOMBRE_RESULTADO_REVISION, REVISION_CON_MOTIVO, type AsuntoRevision, type LugarAnticipo, type OrigenPago, type OrigenReembolso, type ResultadoRevision,
@@ -138,7 +138,7 @@ export function FormularioCorreccion({ codigo, clave, version, categorias, actua
 }
 
 /** Autorizar o rechazar la versión vigente, desde la cuenta de quien decide. Rechazar exige motivo. */
-export function FormularioDecision({ codigo, clave, version, importe }: { codigo: string; clave: string; version: number; importe: string }) {
+export function FormularioDecision({ codigo, clave, version, importe, sinAutorizar }: { codigo: string; clave: string; version: number; importe: string; sinAutorizar?: string }) {
   const [estado, accion, enviando] = useActionState(accionDecidirGasto, null);
   return (
     <form action={accion} className="formulario" noValidate key={estado?.intento ?? 0} data-testid="formulario-decision">
@@ -153,8 +153,9 @@ export function FormularioDecision({ codigo, clave, version, importe }: { codigo
         <ErrorCampo estado={estado} campo="motivo" />
       </div>
       <p className="sub">Se registra con tu cuenta, la fecha y la hora. Autorizar no mueve dinero: el pago se registra aparte.</p>
+      {sinAutorizar ? <p className="aviso aviso-info" data-testid="autorizar-bloqueado">{sinAutorizar}</p> : null}
       <p className="fila-acciones">
-        <button className="boton boton-principal" type="submit" name="decision" value="autorizado" disabled={enviando}>Autorizar</button>
+        <button className="boton boton-principal" type="submit" name="decision" value="autorizado" disabled={enviando || Boolean(sinAutorizar)}>Autorizar</button>
         <button className="boton" type="submit" name="decision" value="rechazado" disabled={enviando}>Rechazar</button>
       </p>
     </form>
@@ -549,6 +550,33 @@ export function FormularioRelacion({ codigo, clave, clase, caso, claveDiferencia
         <textarea id={`motivo-${id}`} name="motivo" maxLength={300} defaultValue={estado?.valores?.motivo ?? ""} aria-invalid={estado?.errores?.motivo ? true : undefined} />
         <ErrorCampo estado={estado} campo="motivo" />
       </div>
+      <button className="boton" type="submit" disabled={enviando}>{enviando ? "Guardando…" : "Guardar decisión"}</button>
+    </form>
+  );
+}
+
+/** Posible compra dividida (5 dic 2026): quien tiene facultad suficiente para el total decide, con motivo. */
+export function FormularioCompraDividida({ codigo, clave, total }: { codigo: string; clave: string; total: string }) {
+  const [estado, accion, enviando] = useActionState(accionCompraDividida, null);
+  return (
+    <form action={accion} className="formulario" noValidate key={estado?.intento ?? 0} data-testid="formulario-compra-dividida" data-intento={estado?.intento ?? 0}>
+      <Aviso estado={estado} />
+      <input type="hidden" name="codigo" value={codigo} />
+      <input type="hidden" name="clave" value={clave} />
+      <fieldset className="campo campo-grupo" aria-invalid={estado?.errores?.decision ? true : undefined}>
+        <legend>¿Son una misma compra?</legend>
+        <label className="opcion-revision"><input type="radio" name="decision" value="misma" defaultChecked={estado?.valores?.decision === "misma"} />
+          <span>Misma compra<br /><span className="sub">El límite por compra se aplica al total ({total}). No cambia lo ya autorizado ni pagado.</span></span></label>
+        <label className="opcion-revision"><input type="radio" name="decision" value="independientes" defaultChecked={estado?.valores?.decision === "independientes"} />
+          <span>Compras independientes<br /><span className="sub">Cada solicitud se revisa sola; la explicación queda en el historial de todas.</span></span></label>
+        <ErrorCampo estado={estado} campo="decision" />
+      </fieldset>
+      <div className="campo">
+        <label htmlFor="motivo-compra">Motivo (obligatorio)</label>
+        <textarea id="motivo-compra" name="motivo" maxLength={300} defaultValue={estado?.valores?.motivo ?? ""} aria-invalid={estado?.errores?.motivo ? true : undefined} />
+        <ErrorCampo estado={estado} campo="motivo" />
+      </div>
+      <p className="sub">Vale para las versiones que ves: si después cambia el importe o el proveedor de alguna, se vuelve a revisar.</p>
       <button className="boton" type="submit" disabled={enviando}>{enviando ? "Guardando…" : "Guardar decisión"}</button>
     </form>
   );
