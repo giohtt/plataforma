@@ -402,7 +402,7 @@ export type ErrorUsuarios =
   | "sin_permiso" | "no_encontrada" | "nombre" | "correo" | "correo_repetido" | "puesto" | "motivo" | "propia" | "sin_canal"
   | "ultimo_administrador" | "rol" | "permiso" | "alcance" | "sucursales" | "limite" | "sin_limite" | "hasta" | "ya_tiene"
   | "no_vigente" | "no_direccion" | "ya_autorizada" | "sin_cambio" | "bloqueado_produccion" | "sin_consulta" | "sin_consulta_gastos"
-  | "diario" | "sin_limite_montos" | "ya_tiene_gasto" | "usar_facultad_gasto" | "desde";
+  | "diario" | "sin_limite_montos" | "ya_tiene_gasto" | "usar_facultad_gasto" | "desde" | "solo_direccion_otorga";
 
 const motivoValido = (m: string) => m.trim().length >= 5 && m.trim().length <= 300;
 /** ¿Hay otra facultad de gastos de esa persona, sin revocar, en esos lugares y con periodo que se cruce? */
@@ -548,6 +548,18 @@ export type CambioAcceso =
   | { tipo: "terminar_autorrevision"; id: string; motivo: string }
   | { tipo: "autorresolucion"; alcance: Alcance; hasta: string; motivo: string }
   | { tipo: "terminar_autorresolucion"; id: string; motivo: string };
+
+/**
+ * Solo Dirección otorga y revoca facultades para autorizar gastos, permanentes y delegaciones (5 dic 2026): quien hace
+ * el cambio necesita perfil Dirección vigente en cada sucursal afectada, o alcance general si es «todas». El permiso de
+ * asignar roles no basta. La base lo respalda (0063).
+ */
+async function actorEsDireccion(tx: Tx, actor: string, todas: boolean, ids: (string | null)[]): Promise<boolean> {
+  const [d] = await tx<{ ok: boolean }[]>`
+    select case when ${todas} then direccion_vigente_en(${actor}, true, null)
+                else not exists (select 1 from unnest(${ids as string[]}::uuid[]) x where not direccion_vigente_en(${actor}, false, x)) end as ok`;
+  return d.ok;
+}
 
 class Deshacer extends Error {
   constructor(public resultado: unknown) { super("deshacer"); }
@@ -695,6 +707,7 @@ async function aplicar(tx: Tx, actor: string, personaId: string, c: CambioAcceso
         if (!diario || Number(diario) < Number(limite)) return { ok: false, error: "diario" };
       }
       const ids = s.map((x) => x.id);
+      if (!(await actorEsDireccion(tx, actor, c.alcance.todas, ids))) return { ok: false, error: "solo_direccion_otorga" };
       // Una sola facultad de gastos por lugar y periodo: para cambiar los límites se quita la anterior (queda en el historial).
       const [p] = await tx<{ hasta: Date | null }[]>`select ${h.valor ? finDelDia(tx, h.valor) : null}::timestamptz as hasta`;
       if (await traslapaGasto(tx, personaId, c.alcance, ids, new Date(), p.hasta)) return { ok: false, error: "ya_tiene_gasto" };
@@ -737,6 +750,7 @@ async function aplicar(tx: Tx, actor: string, personaId: string, c: CambioAcceso
       if (!p.desde_ok) return { ok: false, error: "desde" };
       if (!p.hasta_ok) return { ok: false, error: "hasta" };
       const ids = s.map((x) => x.id);
+      if (!(await actorEsDireccion(tx, actor, c.alcance.todas, ids))) return { ok: false, error: "solo_direccion_otorga" };
       if (await traslapaGasto(tx, personaId, c.alcance, ids, p.desde, p.hasta)) return { ok: false, error: "ya_tiene_gasto" };
       for (const l of c.alcance.todas ? [null] : ids) {
         await tx`insert into facultad_otorgada (usuario_id, permiso, sucursal_id, todas_las_sucursales, limite_monto, limite_diario, es_delegacion,
@@ -751,6 +765,10 @@ async function aplicar(tx: Tx, actor: string, personaId: string, c: CambioAcceso
     }
     case "quitar_permiso": {
       if (!esIdentificadorValido(c.id)) return { ok: false, error: "no_vigente" };
+      const [g] = await tx<{ todas: boolean; sucursal: string | null }[]>`
+        select todas_las_sucursales as todas, sucursal_id as sucursal from facultad_otorgada
+        where id = ${c.id} and usuario_id = ${personaId} and revocada_en is null and permiso = 'autorizacion.gasto'`;
+      if (g && !(await actorEsDireccion(tx, actor, g.todas, [g.sucursal]))) return { ok: false, error: "solo_direccion_otorga" };
       const [f] = await tx<{ descripcion: string; sucursal: string | null }[]>`
         update facultad_otorgada f set revocada_en = now(), revocada_por = ${actor} from permiso p
         where f.id = ${c.id} and f.usuario_id = ${personaId} and f.revocada_en is null and p.clave = f.permiso
