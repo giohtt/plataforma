@@ -67,11 +67,12 @@ const MENSAJES_USUARIOS: Record<ErrorUsuarios, string> = {
   ya_tiene_gasto: "Ya tiene una facultad de gastos vigente ahí (o en todas). Para cambiar sus límites, quítala primero; la anterior queda en el historial.",
   usar_facultad_gasto: "Para autorizar gastos usa «Autorizar gastos»: lleva límite por gasto y acumulado diario.",
   desde: "Elige la fecha de inicio: hoy o después.",
+  solo_direccion_otorga: "Solo Dirección, con su perfil vigente en esas sucursales (en todas, si eliges todas), da o quita facultades para autorizar gastos y delegaciones. El permiso de asignar roles no basta.",
 };
 const CAMPO: Partial<Record<ErrorUsuarios, string>> = {
   nombre: "nombre", correo: "correo", correo_repetido: "correo", puesto: "puesto", motivo: "motivo", rol: "rol", permiso: "permiso",
   alcance: "alcance", sucursales: "alcance", sin_consulta: "alcance", sin_consulta_gastos: "alcance", limite: "limite", sin_limite: "limite", hasta: "hasta", no_direccion: "alcance",
-  diario: "diario", sin_limite_montos: "limite", ya_tiene_gasto: "alcance", usar_facultad_gasto: "permiso", desde: "desde",
+  diario: "diario", sin_limite_montos: "limite", ya_tiene_gasto: "alcance", usar_facultad_gasto: "permiso", desde: "desde", solo_direccion_otorga: "alcance",
 };
 function conError(error: ErrorUsuarios, valores: Record<string, string>, intento: number): EstadoUsuarios {
   const campo = CAMPO[error];
