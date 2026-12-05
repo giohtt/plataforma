@@ -74,10 +74,18 @@ test("faltante sugerido desde el pago de un turno cerrado: Dirección lo relacio
   await page.getByTestId(`formulario-relacion-${claveDif}`).getByRole("button", { name: "Guardar decisión" }).click();
   await expect(page.locator("p.aviso[role=status]")).toContainText("No cambia importes ni cierra la diferencia");
   await expect(page.getByTestId("decision-relacion")).toContainText("Relacionado con este pago");
+  // 4 dic 2026: también en el historial del gasto, una sola vez, con cuenta y motivo.
+  const filaHistorial = page.getByTestId("relacion-historial");
+  await expect(filaHistorial).toHaveCount(1);
+  await expect(filaHistorial).toContainText(`Decisión de Dirección · Relacionado con ${claveDif} · «Prueba: la recepcionista confirmó el pago de garrafones»`);
+  await expect(filaHistorial).toContainText(dir.nombre);
 
   // En el caso de la diferencia: la decisión, sin cambiar su importe.
   await page.goto(`/sucursales/${codigo}/diferencias/${r.entregaId}`);
   await expect(page.getByTestId("relaciones-gasto")).toContainText(`${claveDif} · Relacionado con ${g.clave}`);
+  const historialCaso = page.getByTestId("historial-caso").getByRole("row").filter({ hasText: `Decisión de Dirección · ${claveDif} relacionado con ${g.clave}` });
+  await expect(historialCaso).toHaveCount(1);
+  await expect(historialCaso).toContainText(dir.nombre);
   const [{ importe }] = await sql<{ importe: string }[]>`select importe::text from diferencia_efectivo where entrega_id = ${r.entregaId} and tipo = 'contra_esperado'`;
   expect(importe).toBe("-50.00");
 });

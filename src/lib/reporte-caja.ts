@@ -913,7 +913,7 @@ async function armarDetalle(tx: Tx, usuarioId: string, sucursalId: string, caja:
       if (x.entregada_en) eventos.push(ev(x.entregada_en, `Devolución entregada a ${x.visitante}: ${dinero(x.importe)} · salida de la bolsa (no cambia el ingreso)`, x.entrego));
     }
     const k = await eventosClave(tx, [{ clase: "turno", id }], ev);
-    eventos.push(...k.eventos);
+    eventos.push(...k.eventos, ...(await eventosRelacion(tx, [{ clase: "turno", id }], ev)));
     // Si la diferencia ya no está en la lista al corte (anterior al periodo y cerrada), su estado se calcula igual.
     const estado = d?.estado ?? (await estadoDiferenciaAlCorte(tx, id, corte));
     return {
@@ -983,9 +983,9 @@ async function armarDetalle(tx: Tx, usuarioId: string, sucursalId: string, caja:
     from resolucion_retiro x join usuario u on u.id = x.resuelta_por where x.retiro_id = ${id}`) {
     eventos.push(ev(x.en, `Dirección resolvió el faltante: Lo absorbe la sucursal${x.propia ? ` · ${MARCA_RESUELTA}` : ""} · «${x.motivo}»`, x.por));
   }
-  const k = await eventosClave(tx, [{ clase: "retiro_importe", id },
-    ...(await tx<{ id: string }[]>`select id from diferencia_retiro where retiro_id = ${id}`).map((x) => ({ clase: "retiro_esperado", id: x.id }))], ev);
-  eventos.push(...k.eventos);
+  const esperadas = (await tx<{ id: string }[]>`select id from diferencia_retiro where retiro_id = ${id}`).map((x) => ({ clase: "retiro_esperado", id: x.id }));
+  const k = await eventosClave(tx, [{ clase: "retiro_importe", id }, ...esperadas], ev);
+  eventos.push(...k.eventos, ...(await eventosRelacion(tx, esperadas, ev)));
   const deps = await tx<{ id: string; importe: string; en: Date; referencia: string; por: string; corrige: string | null }[]>`
     select d.id, d.importe::text as importe, d.en, d.referencia, u.nombre as por, d.corrige_id as corrige
     from deposito_retiro d join usuario u on u.id = d.registrado_por where d.retiro_id = ${id} order by d.en`;
@@ -1026,6 +1026,21 @@ async function eventosClave(tx: Tx, casos: { clase: string; id: string }[], ev: 
       : `Clave asignada: ${k.clave}`));
   }
   return { eventos, claves };
+}
+
+/**
+ * Decisiones de Dirección que relacionan un faltante con el pago de un turno cerrado (1 dic 2026), en el historial del
+ * caso. Una fila por decisión; lo posterior al corte queda marcado (en la descarga se omite). No cambian importes.
+ */
+async function eventosRelacion(tx: Tx, casos: { clase: string; id: string }[], ev: (en: Date, texto: string, persona?: string | null) => Evento) {
+  if (!casos.length) return [];
+  const filas = await tx<{ en: Date; decision: string; motivo: string; por: string; diferencia: string; gasto: string }[]>`
+    select x.en, x.decision, x.motivo, u.nombre as por, k.clave as diferencia, g.clave as gasto
+    from relacion_gasto_diferencia x join usuario u on u.id = x.por join pago_gasto p on p.id = x.pago_id join gasto g on g.id = p.gasto_id
+    join clave_diferencia k on k.clase = x.clase and k.caso_id = x.caso_id
+    where (x.clase, x.caso_id) in (select c.clase, c.id from unnest(${casos.map((c) => c.clase)}::text[], ${casos.map((c) => c.id)}::uuid[]) as c(clase, id))
+    order by x.en`;
+  return filas.map((x) => ev(x.en, `Decisión de Dirección: ${x.diferencia} ${x.decision === "relacionado" ? "relacionado con" : "sin relación con"} ${x.gasto} · «${x.motivo}» · no cambia importes ni cierra la diferencia`, x.por));
 }
 
 const DECISION: Record<string, string> = { absorbe_sucursal: "Lo absorbe la sucursal", queda_en_bolsa: "Queda en la bolsa", origen_identificado: "Origen identificado",
