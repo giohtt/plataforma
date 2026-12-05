@@ -475,6 +475,10 @@ async function historial(tx: Tx, claves: string[], corte: Date): Promise<EventoG
              u.nombre, null, 15 as o
       from g join pago_gasto p on p.gasto_id = g.id join relacion_gasto_diferencia x on x.pago_id = p.id
       join clave_diferencia k on k.clase = x.clase and k.caso_id = x.caso_id join usuario u on u.id = x.por
+      union all
+      -- Posible compra dividida (5 dic 2026): la detección y la decisión posterior, por separado.
+      select g.clave, e.en, e.texto, coalesce(u.nombre, 'La plataforma'), null, 16 + e.orden as o
+      from g cross join lateral eventos_compra_dividida(g.id) e left join usuario u on u.id = e.por
     ) e where e.en <= ${c}::text::timestamptz order by e.clave, e.en, e.o`)].map((x) => ({ clave: x.clave, en: x.en, evento: x.evento, persona: x.persona, importe: x.importe }));
 }
 

@@ -35,6 +35,7 @@ export type ErrorGasto =
   | "sin_permiso" | "no_encontrada" | "concepto" | "categoria" | "importe" | "proveedor" | "nota" | "sucursal_paga"
   | "compra" | "motivo" | "version" | "sin_cambio" | "repetida" | "bloqueado_produccion"
   | "decision" | "ya_decidido" | "propio" | "de_direccion" | "sin_facultad" | "limite" | "diario"
+  | "compra_dividida" | "no_resuelve_compra" | "sin_alerta"
   | "no_autorizado" | "ya_pagado" | "origen" | "excede" | "fecha" | "cuenta" | "referencia" | "a_quien" | "autorizo"
   | "sin_turno" | "no_responsable" | "entrega_en_curso" | "comprobante" | "folio" | "no_excede"
   | "con_anticipo" | "lugar" | "recibe" | "no_recibe" | "anticipo_estado" | "cambio" | "devuelve" | "excedente_anticipo"
@@ -307,6 +308,20 @@ export type DetalleGasto = {
    */
   faltantes: FaltanteSugerido[];
   puedeRelacionar: boolean;
+  /**
+   * Posible compra dividida (5 dic 2026): solicitudes del mismo día, proveedor y alguna sucursal en común que no están
+   * ya en la misma compra. Solo alerta; mientras haya alguna sin resolver no se autoriza. null: no hay ninguna.
+   */
+  compraDividida: CompraDividida | null;
+  /** Detecciones y decisiones de compra dividida, para el historial. */
+  eventosCompra: { en: Date; texto: string; por: string | null }[];
+};
+export type CompraDividida = {
+  pendiente: boolean;
+  /** Total revisado: cada solicitud una vez, en su versión vigente, sin rechazadas (la compra de esta y de las posibles partes sin resolver). */
+  total: string;
+  miembros: { clave: string; importe: string; proveedor: string | null; estado: EstadoGasto; pagado: boolean; estaSolicitud: boolean; pendiente: boolean; decision: "misma" | "independientes" | null }[];
+  puedeResolver: boolean;
 };
 export type FaltanteSugerido = {
   clase: "turno" | "retiro_esperado"; casoId: string; clave: string; importe: string; registrado: Date;
@@ -477,11 +492,14 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
   const [{ relaciona }] = await sql<{ relaciona: boolean }[]>`
     select exists (select 1 from perfiles_en_sucursal(${usuarioId}, ${g.pagaId}) r where r = 'direccion')
            and tiene_permiso(${usuarioId}, 'gasto.consultar', ${g.pagaId}) as relaciona`;
+  const compraDividida = await detalleCompraDividida(sql, usuarioId, g.id);
+  const eventosCompra = await sql<DetalleGasto["eventosCompra"]>`
+    select e.en, e.texto, u.nombre as por from eventos_compra_dividida(${g.id}) e left join usuario u on u.id = e.por order by e.en, e.orden`;
   const { sucursalId, pagaId, ...resto } = g;
   void pagaId;
   void sucursalId;
   return {
-    revisiones: [...revisiones], revisar, faltantes, puedeRelacionar: relaciona && faltantes.length > 0,
+    revisiones: [...revisiones], revisar, faltantes, puedeRelacionar: relaciona && faltantes.length > 0, compraDividida, eventosCompra: [...eventosCompra],
     gasto: { ...resto, partes: [...partes], totalCompra: total }, versiones: [...versiones], decisiones: [...decisiones], puedenDecidir,
     puedeCorregir: g.propia && !pago && !anticipoFila && !op.deAnticipo, categorias: [...categorias],
     pago: pago ?? null, yaPagado: yaPagado ?? null, comprobantes: [...comprobantes], sinComprobante: sinComprobante ?? null,
@@ -553,6 +571,77 @@ export async function revisarGasto(
     await tx`insert into revision_gasto (gasto_id, asunto, resultado, motivo, por) values (${g.id}, ${asunto}, ${resultado}, ${motivo || null}, ${usuarioId})`;
     return { ok: true as const };
   });
+}
+
+async function detalleCompraDividida(db: Sql | Tx, usuarioId: string, gastoId: string): Promise<CompraDividida | null> {
+  const posibles = await db<{ otro: string; decision: "misma" | "independientes" | null }[]>`
+    select otro_id as otro, decision from posible_compra_dividida(${gastoId})`;
+  if (!posibles.length) return null;
+  const pendientes = new Set(posibles.filter((p) => p.decision === null).map((p) => p.otro));
+  const decididas = new Map(posibles.map((p) => [p.otro, p.decision]));
+  // La compra de esta solicitud y la de cada posible parte: cada gasto una sola vez.
+  const miembros = await db<{ id: string; clave: string; importe: string; proveedor: string | null; estado: EstadoGasto; pagado: boolean; propia: boolean }[]>`
+    with ids as (
+      select gastos_de_la_compra(${gastoId}) as id
+      union select gastos_de_la_compra(p.otro_id) from posible_compra_dividida(${gastoId}) p
+    )
+    select g.id, g.clave, v.importe::text as importe, v.proveedor,
+           case when exists (select 1 from gasto_ya_pagado y where y.gasto_id = g.id) then 'sin_autorizacion_previa'
+                else coalesce((select d.decision from decision_gasto d where d.gasto_id = g.id and d.version = v.version), 'por_autorizar') end as estado,
+           exists (select 1 from pago_gasto p where p.gasto_id = g.id) as pagado, g.id = ${gastoId} as propia
+    from ids join gasto g on g.id = ids.id
+    join lateral (select version, importe, proveedor from gasto_version x where x.gasto_id = g.id order by x.version desc limit 1) v on true
+    order by g.solicitado_en, g.clave`;
+  const [r] = await db<{ total: string; puede: boolean }[]>`
+    select (select total::text from revision_compra_dividida(${gastoId})) as total,
+           puede_resolver_compra_dividida(${usuarioId}, ${gastoId}) as puede`;
+  const total = pendientes.size ? r.total
+    : (miembros.filter((m) => m.estado !== "rechazado").reduce((n, m) => n + Math.round(Number(m.importe) * 100), 0) / 100).toFixed(2);
+  return {
+    pendiente: pendientes.size > 0, total,
+    miembros: miembros.map((m) => ({ clave: m.clave, importe: m.importe, proveedor: m.proveedor, estado: m.estado, pagado: m.pagado, estaSolicitud: m.propia,
+                                     pendiente: pendientes.has(m.id), decision: decididas.get(m.id) ?? null })),
+    puedeResolver: r.puede,
+  };
+}
+
+/**
+ * Resolver la posible compra dividida (5 dic 2026): «Misma compra» o «Compras independientes», con motivo, para todas
+ * las posibles partes sin resolver a la vez (un lote). Solo quien tiene facultad suficiente para el total y en todas
+ * las sucursales involucradas. Vale para las versiones revisadas; no toca autorizaciones ni pagos anteriores.
+ */
+export async function resolverCompraDividida(
+  sql: Sql, usuarioId: string, codigo: string, d: { clave: string; decision: string; motivo: string }, { entorno }: { entorno: Entorno },
+): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  if (!CODIGO.test(codigo) || !CLAVE.test(d.clave)) return { ok: false, error: "no_encontrada" };
+  if (d.decision !== "misma" && d.decision !== "independientes") return { ok: false, error: "decision" };
+  const motivo = d.motivo.trim();
+  if (motivo.length < 5 || motivo.length > 300) return { ok: false, error: "motivo" };
+  try {
+    return await sql.begin(async (tx) => {
+      const s = await sucursalDe(tx, usuarioId, codigo);
+      if (!s) return { ok: false as const, error: "no_encontrada" as const };
+      const [g] = await tx<{ id: string }[]>`
+        select id from gasto where clave = ${d.clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) for update`;
+      if (!g) return { ok: false as const, error: "no_encontrada" as const };
+      const pend = await tx<{ otro: string }[]>`select otro_id as otro from posible_compra_dividida(${g.id}) where decision_id is null`;
+      if (!pend.length) return { ok: false as const, error: "sin_alerta" as const };
+      const [{ puede }] = await tx<{ puede: boolean }[]>`select puede_resolver_compra_dividida(${usuarioId}, ${g.id}) as puede`;
+      if (!puede) return { ok: false as const, error: "no_resuelve_compra" as const };
+      const [{ total }] = await tx<{ total: string }[]>`select total::text from revision_compra_dividida(${g.id})`;
+      const [{ lote }] = await tx<{ lote: string }[]>`select gen_random_uuid() as lote`;
+      for (const p of pend) {
+        await tx`insert into compra_dividida_decision (lote, gasto_id, gasto_version, otro_id, otro_version, decision, motivo, total, por)
+                 values (${lote}, ${g.id}, (select version from version_vigente_gasto(${g.id})), ${p.otro},
+                         (select version from version_vigente_gasto(${p.otro})), ${d.decision}, ${motivo}, ${total}, ${usuarioId})`;
+      }
+      return { ok: true as const };
+    });
+  } catch (e) {
+    if (e instanceof Error && "code" in e && (e.code === "40001" || e.code === "23514")) return { ok: false, error: "version" };
+    throw e;
+  }
 }
 
 async function faltantesDelPago(db: Sql | Tx, gastoId: string): Promise<FaltanteSugerido[]> {
@@ -708,6 +797,10 @@ export async function decidirGasto(
         select impedimento_decision_gasto(${usuarioId}, ${g.id}) as impedimento`;
       if (impedimento === "no_encontrado") return { ok: false as const, error: "no_encontrada" as const };
       if (impedimento) return { ok: false as const, error: impedimento };
+      if (d.decision === "autorizado") {
+        const [{ pendiente }] = await tx<{ pendiente: boolean }[]>`select compra_dividida_pendiente(${g.id}) as pendiente`;
+        if (pendiente) return { ok: false as const, error: "compra_dividida" as const };
+      }
       const [f] = await tx<{ facultad_id: string; sin_limite: boolean; limite_monto: string | null; limite_diario: string | null }[]>`
         select facultad_id, sin_limite, limite_monto, limite_diario from facultad_gasto(${usuarioId}, ${g.sucursal_id})`;
       await tx`insert into decision_gasto (gasto_id, version, decision, importe, por, motivo, facultad_id, sin_limite, limite_monto, limite_diario)

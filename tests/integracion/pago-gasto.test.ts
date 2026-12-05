@@ -30,7 +30,7 @@ async function cuenta(nombre: string, rol: string | null, general = false) {
 }
 async function autorizado(importe: string, por = enc, solicita = rec) {
   const r = await solicitarGasto(sql, solicita, codigo, { concepto: `Compra ficticia ${importe}`, categoria: "prueba_limpieza", importe,
-    proveedor: "Proveedor ficticio A", nota: "", pagaId: "", compraDe: "", envio: randomUUID() }, PRUEBAS);
+    proveedor: `Proveedor ficticio A ${randomUUID().slice(0, 6)}`, /* uno por solicitud: no es posible compra dividida (5 dic 2026) */ nota: "", pagaId: "", compraDe: "", envio: randomUUID() }, PRUEBAS);
   if (!r.ok) throw new Error(r.error);
   const d = await decidirGasto(sql, por, codigo, { clave: r.clave, version: 1, decision: "autorizado", motivo: "" }, PRUEBAS);
   if (!d.ok) throw new Error(d.error);
