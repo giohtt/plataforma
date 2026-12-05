@@ -366,6 +366,14 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
                 <tr><td data-etiqueta="Fecha y hora">{fechaHora.format(d.reembolsoDetalle.recibidoEn)}</td>
                   <td data-etiqueta="Qué pasó">Confirmó que recibió el reembolso</td><td data-etiqueta="Cuenta">{d.reembolsoDetalle.beneficiario}</td></tr>
               ) : null}
+              {d.faltantes.filter((f) => f.decision).map((f) => (
+                <tr key={`rel-${f.clase}-${f.casoId}`} data-testid="relacion-historial">
+                  <td data-etiqueta="Fecha y hora">{fechaHora.format(f.decision!.en)}</td>
+                  <td data-etiqueta="Qué pasó">Decisión de Dirección · {f.decision!.decision === "relacionado" ? `Relacionado con ${f.clave}` : `Sin relación con ${f.clave}`} · «{f.decision!.motivo}»
+                    <br /><span className="sub">No cambia importes ni cierra la diferencia.</span></td>
+                  <td data-etiqueta="Cuenta">{f.decision!.por}</td>
+                </tr>
+              ))}
               {d.anticipo?.cambios.map((c, i) => (
                 <tr key={`k${i}`}><td data-etiqueta="Fecha y hora">{fechaHora.format(c.en)}</td>
                   <td data-etiqueta="Qué pasó">Cambio del anticipo recibido en caja · {pesos.format(Number(c.importe))}</td>

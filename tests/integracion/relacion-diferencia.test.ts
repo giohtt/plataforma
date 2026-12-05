@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { detalleDiferencias } from "@/lib/diferencias";
 import { entregaEnCurso, recibirTurno, registrarEntrega } from "@/lib/entregas";
 import { detalleGasto, registrarGastoPagado, relacionarDiferencia } from "@/lib/gastos";
+import { detalleCaja, prepararDescarga } from "@/lib/reporte-caja";
 import { prepararDescargaGastos } from "@/lib/reporte-gastos";
 import { abrirTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
@@ -78,6 +79,8 @@ describe.skipIf(!URL_ADMIN)("diferencias relacionadas con el pago de un turno ce
     expect(await decidir(e.dir, "relacionado", "Prueba: otro caso", randomUUID())).toEqual({ ok: false, error: "relacion_no_aplica" });
     const [antes] = await sql`select importe::text from diferencia_efectivo where id = ${e.dif}`;
     const revAntes = (await sql`select count(*)::int as n from revision_diferencia where diferencia_id = ${e.dif}`)[0].n;
+    const antesDeDecidir = (await sql<{ t: Date }[]>`select clock_timestamp() as t`)[0].t.toISOString();
+    await new Promise((r) => setTimeout(r, 5));
     expect(await decidir(e.dir, "relacionado", "Prueba: la recepcionista confirmó que pagó los garrafones")).toEqual({ ok: true });
     expect(await decidir(e.dir, "sin_relacion", "Prueba: cambio de opinión")).toEqual({ ok: false, error: "ya_relacionado" });
     // No cambia importes ni la revisión de la diferencia.
@@ -92,6 +95,28 @@ describe.skipIf(!URL_ADMIN)("diferencias relacionadas con el pago de un turno ce
     const x = await prepararDescargaGastos(sql, e.dir, { codigo: e.codigo, desde: hoy(), hasta: hoy(), formato: "xlsx", contenido: "detalle" }, PRUEBAS);
     if (!x.ok) throw new Error(x.error);
     expect(x.archivo.historial!.map((h) => h.evento)).toContain(`Relacionado con ${e.claveDif} · «Prueba: la recepcionista confirmó que pagó los garrafones»`);
+    // 4 dic 2026: la decisión queda también en el historial del caso, una sola vez, con cuenta, motivo, fecha y hora.
+    const textoCaso = `Decisión de Dirección · ${e.claveDif} relacionado con ${e.clave}. Motivo: «Prueba: la recepcionista confirmó que pagó los garrafones» · no cambia importes ni cierra la diferencia`;
+    expect(c.historial.filter((h) => h.que === textoCaso)).toEqual([expect.objectContaining({ cuenta: "Dirección RD" })]);
+    // Detalle de caja con corte: antes de decidir queda como posterior al corte (en gris); después, una sola vez.
+    await sql`insert into facultad_otorgada (usuario_id, permiso, sucursal_id, motivo) values (${e.dir}, 'reporte.caja', ${e.s}, 'Prueba'), (${e.dir}, 'reporte.caja_descargar', ${e.s}, 'Prueba')`;
+    const textoCaja = `Decisión de Dirección: ${e.claveDif} relacionado con ${e.clave} · «Prueba: la recepcionista confirmó que pagó los garrafones» · no cambia importes ni cierra la diferencia`;
+    const conCorte = (await detalleCaja(sql, e.dir, { codigo: e.codigo, tipo: "diferencia", id: e.dif, corte: antesDeDecidir }))!.detalle;
+    expect(conCorte.eventos.filter((x) => x.texto === textoCaja).map((x) => x.despues)).toEqual([true]);
+    const ahora = (await detalleCaja(sql, e.dir, { codigo: e.codigo, tipo: "diferencia", id: e.dif }))!.detalle;
+    expect(ahora.eventos.filter((x) => x.texto === textoCaja)).toEqual([expect.objectContaining({ persona: "Dirección RD", despues: false })]);
+    // Descargas con detalle: con un corte anterior a la decisión no aparece; con el corte actual, una sola fila.
+    const eventosCaja = async (corte?: string) => {
+      const a = await prepararDescarga(sql, e.dir, { codigo: e.codigo, corte, formato: "xlsx", contenido: "detalle" }, PRUEBAS);
+      if (!a.ok) throw new Error(a.error);
+      return [...a.archivo.detalles.values()].flat().flatMap((d) => d.eventos).filter((x) => x.texto === textoCaja);
+    };
+    expect(await eventosCaja(antesDeDecidir)).toHaveLength(0);
+    expect(await eventosCaja()).toHaveLength(1);
+    const xg = await prepararDescargaGastos(sql, e.dir, { codigo: e.codigo, desde: hoy(), hasta: hoy(), corte: antesDeDecidir, formato: "xlsx", contenido: "detalle" }, PRUEBAS);
+    if (!xg.ok) throw new Error(xg.error);
+    expect(xg.archivo.historial!.filter((h) => h.evento.startsWith("Relacionado con"))).toHaveLength(0);
+    expect(x.archivo.historial!.filter((h) => h.evento.startsWith("Relacionado con"))).toHaveLength(1);
     // La base: sin editar ni borrar, y solo Dirección.
     await expect(sql`update relacion_gasto_diferencia set motivo = 'cambiado'`).rejects.toThrow();
     await expect(sql`delete from relacion_gasto_diferencia`).rejects.toThrow();
