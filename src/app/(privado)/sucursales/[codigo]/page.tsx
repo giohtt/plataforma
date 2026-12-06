@@ -239,6 +239,9 @@ export default async function PaginaSucursal({ params, searchParams }: PageProps
                 {puedeConsultarGastos ? "Gastos de la sucursal" : "Solicitar gasto"}
               </Link>
             ) : null}
+            {puedeConsultarGastos ? (
+              <Link className="boton" href={`/sucursales/${sucursal.codigo}/plazos-anticipos`} data-testid="ir-plazos-anticipos">Plazos de anticipos</Link>
+            ) : null}
           </Grupo>
           <Grupo clave="autorizaciones" titulo="Autorizaciones y accesos">
             {puedeAutorizarAcceso || puedeRevisarAccesos ? (

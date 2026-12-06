@@ -9,6 +9,7 @@ import { reporteVisitas } from "@/lib/reporte-visitas";
 import { abrirTurno, estadoTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
 import { crearBaseTemporal, URL_ADMIN } from "./bd-temporal";
+import { plazosDePrueba } from "./plazos-prueba";
 
 /**
  * Bloque 6, PR 6 (acordado el 27 nov 2026; solo datos ficticios; límites ficticios solo para la prueba): anticipos para
@@ -56,6 +57,7 @@ describe.skipIf(!URL_ADMIN)("anticipos para compras", () => {
     await cargarDatosPrueba(sql, { entorno: "pruebas" });
     codigo = `A${randomUUID().replace(/[^0-9]/g, "").slice(0, 3)}`;
     [{ id: sucursal }] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${"Anticipos " + codigo}, ${codigo}) returning id`;
+    await plazosDePrueba(sql, sucursal);
     rec = await cuenta("Recepción A", "recepcion");
     enc = await cuenta("Encargado A", "encargado");
     adm = await cuenta("Administración A", "administracion");

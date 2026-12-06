@@ -9,6 +9,7 @@ import { reporteVisitas } from "@/lib/reporte-visitas";
 import { abrirTurno, estadoTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
 import { crearBaseTemporal, URL_ADMIN } from "./bd-temporal";
+import { plazosDePrueba } from "./plazos-prueba";
 
 /**
  * Bloque 6, PR 8 (acordado el 27 nov 2026; precisiones de las 22:22; solo datos ficticios; facultades ficticias solo
@@ -51,8 +52,10 @@ describe.skipIf(!URL_ADMIN)("gastos ya pagados y pagos de turnos cerrados", () =
     await cargarDatosPrueba(sql, { entorno: "pruebas" });
     codigo = `Y${randomUUID().replace(/[^0-9]/g, "").slice(0, 3)}`;
     [{ id: sucursal }] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${"Ya pagados " + codigo}, ${codigo}) returning id`;
+    await plazosDePrueba(sql, sucursal);
     codigo2 = `Z${randomUUID().replace(/[^0-9]/g, "").slice(0, 3)}`;
     [{ id: sucursal2 }] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${"Paga " + codigo2}, ${codigo2}) returning id`;
+    await plazosDePrueba(sql, sucursal2);
     rec = await cuenta("Recepción Y", "recepcion");
     rec2 = await cuenta("Recepción Y2", "recepcion");
     enc = await cuenta("Encargado Y", "encargado");
