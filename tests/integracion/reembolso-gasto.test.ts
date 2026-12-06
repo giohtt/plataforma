@@ -8,6 +8,7 @@ import {
 import { abrirTurno, estadoTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
 import { crearBaseTemporal, URL_ADMIN } from "./bd-temporal";
+import { plazosDePrueba } from "./plazos-prueba";
 
 /**
  * Bloque 6, PR 7 (acordado el 27 nov 2026; solo datos ficticios; facultades ficticias solo dentro de la prueba):
@@ -55,6 +56,7 @@ describe.skipIf(!URL_ADMIN)("reembolsos", () => {
     await cargarDatosPrueba(sql, { entorno: "pruebas" });
     codigo = `R${randomUUID().replace(/[^0-9]/g, "").slice(0, 3)}`;
     [{ id: sucursal }] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${"Reembolsos " + codigo}, ${codigo}) returning id`;
+    await plazosDePrueba(sql, sucursal);
     rec = await cuenta("Recepción R", "recepcion");
     enc = await cuenta("Encargado R", "encargado");
     adm = await cuenta("Administración R", "administracion");

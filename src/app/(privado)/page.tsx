@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { CabeceraMarca } from "@/components/CabeceraMarca";
 import { obtenerBaseDatos } from "@/lib/db";
-import { atajosGasto, nuevosParaTi, rutaAtajoGasto } from "@/lib/gastos";
+import { anticiposVencidosParaAviso, atajosGasto, nuevosParaTi, rutaAtajoGasto } from "@/lib/gastos";
 import { NOMBRE_PERFIL, resumenAccesos, sucursalesAccesibles, tienePermiso } from "@/lib/permisos";
 import { requerirSesion } from "@/lib/sesion-servidor";
 import { facultadesAdministrar } from "@/lib/usuarios";
@@ -21,7 +21,8 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
     sql<{ n: number }[]>`select count(*)::int as n from sucursal where tiene_permiso(${sesion.usuarioId}, 'reporte.caja', id)`,
     sql<{ n: number }[]>`select count(*)::int as n from sucursal where tiene_permiso(${sesion.usuarioId}, 'gasto.consultar', id)`,
   ]);
-  const [nuevos, atajos] = await Promise.all([gastos.n ? nuevosParaTi(sql, sesion.usuarioId) : 0, atajosGasto(sql, sesion.usuarioId)]);
+  const [nuevos, atajos, vencidos] = await Promise.all([gastos.n ? nuevosParaTi(sql, sesion.usuarioId) : 0, atajosGasto(sql, sesion.usuarioId),
+    anticiposVencidosParaAviso(sql, sesion.usuarioId)]);
   const { aviso } = await searchParams;
 
   return (
@@ -29,6 +30,17 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
       <CabeceraMarca titulo="Plataforma administrativa" subtitulo={sesion.nombre} />
       {aviso === "creada" ? (
         <p className="aviso aviso-ok" role="status">Sucursal creada. No se asignó a nadie, por eso no aparece en tu lista.</p>
+      ) : null}
+
+      {vencidos.length ? (
+        <div className="aviso aviso-error" data-testid="anticipos-vencidos">
+          <p><strong>Anticipos vencidos ({vencidos.length})</strong>. No se cobra ni se descuenta nada automáticamente.</p>
+          <ul className="lista-simple">
+            {vencidos.map((v) => (
+              <li key={v.clave}><Link href={`/sucursales/${v.codigo}/gastos/${v.clave}`}>{v.clave}</Link> · Vencido · {v.que}{v.aCargo ? " · a tu cargo" : ""}</li>
+            ))}
+          </ul>
+        </div>
       ) : null}
 
       {atajos.solicitar.length || atajos.yaPagado.length ? (

@@ -5,7 +5,7 @@ import { useActionState, useState } from "react";
 import {
   accionComprobarAnticipo, accionConfirmarAnticipo, accionConfirmarReembolso, accionCorregirGasto, accionDecidirReembolso, accionPagarReembolso, accionPresentarReembolso, accionDecidirGasto, accionEntregarAnticipo, accionPedirExcedente,
   accionRecibirCambioAnticipo, accionRegistrarComprobante, accionRegistrarGastoPagado, accionRegistrarPago, accionSolicitarGasto, type EstadoGasto,
-  accionRevisarGasto, accionRelacionarDiferencia, accionCompraDividida,
+  accionRevisarGasto, accionRelacionarDiferencia, accionCompraDividida, accionAmpliarPlazo,
 } from "@/app/acciones-gastos";
 import {
   NOMBRE_ORIGEN, NOMBRE_RESULTADO_REVISION, REVISION_CON_MOTIVO, type AsuntoRevision, type LugarAnticipo, type OrigenPago, type OrigenReembolso, type ResultadoRevision,
@@ -332,8 +332,9 @@ export function FormularioExcedente({ codigo, clave, autorizado }: { codigo: str
 const pesosMx = (v: string) => new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(Number(v));
 
 /** La responsable vigente entrega un anticipo, por lo autorizado, a otra persona de la sucursal que paga. */
-export function FormularioEntregarAnticipo({ codigo, clave, version, autorizado, lugares, personas }: {
-  codigo: string; clave: string; version: number; autorizado: string; lugares: LugarAnticipo[]; personas: { id: string; nombre: string }[];
+export function FormularioEntregarAnticipo({ codigo, clave, version, autorizado, lugares, personas, plazo }: {
+  codigo: string; clave: string; version: number; autorizado: string; lugares: LugarAnticipo[];
+  personas: { id: string; nombre: string; vencido: string | null }[]; plazo: { horasComprobar: number; horasCambio: number };
 }) {
   const [estado, accion, enviando] = useActionState(accionEntregarAnticipo, null);
   const [abierto, setAbierto] = useState(false);
@@ -359,13 +360,53 @@ export function FormularioEntregarAnticipo({ codigo, clave, version, autorizado,
         <label htmlFor="recibe">Quién lo recibe para comprar</label>
         <select id="recibe" name="recibe" defaultValue={estado?.valores?.recibe ?? ""} aria-invalid={estado?.errores?.recibe ? true : undefined}>
           <option value="">Elige a la persona…</option>
-          {personas.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+          {personas.map((p) => <option key={p.id} value={p.id} disabled={Boolean(p.vencido)}>{p.nombre}{p.vencido ? ` · tiene vencido ${p.vencido}` : ""}</option>)}
         </select>
-        <span className="sub">Lo confirma desde su cuenta y queda a su cargo hasta comprobarlo.</span>
+        <span className="sub">Lo confirma desde su cuenta y queda a su cargo hasta comprobarlo. A quien tiene un anticipo vencido no se le entrega otro.</span>
         <ErrorCampo estado={estado} campo="recibe" />
       </div>
       <p className="sub">Sale de caja al entregarse y baja el esperado una sola vez. El anticipo es por lo autorizado.</p>
+      <p className="aviso aviso-info" data-testid="plazo-al-entregar">Plazos de esta sucursal: <strong>{plazo.horasComprobar} h</strong> para comprobar la compra desde que se entrega
+        y <strong>{plazo.horasCambio} h</strong> para devolver el cambio desde que se comprueba. Al entregar se muestran la fecha y la hora exactas.</p>
       <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Registrando…" : "Entregar anticipo"}</button>
+    </form>
+  );
+}
+
+/** Dirección amplía el plazo vigente de un anticipo, con motivo. El vencimiento anterior se conserva. */
+export function FormularioAmpliarPlazo({ codigo, clave, plazos }: { codigo: string; clave: string; plazos: ("comprobar" | "cambio")[] }) {
+  const [estado, accion, enviando] = useActionState(accionAmpliarPlazo, null);
+  const [abierto, setAbierto] = useState(false);
+  if (!abierto && !estado) return <button className="boton" type="button" onClick={() => setAbierto(true)} data-testid="abrir-ampliar-plazo">Ampliar plazo</button>;
+  return (
+    <form action={accion} className="formulario" noValidate key={estado?.intento ?? 0} data-testid="formulario-ampliar-plazo" data-intento={estado?.intento ?? 0}>
+      <Aviso estado={estado} />
+      <input type="hidden" name="codigo" value={codigo} />
+      <input type="hidden" name="clave" value={clave} />
+      <div className="campo">
+        <label htmlFor="plazo-ampliar">Plazo</label>
+        <select id="plazo-ampliar" name="plazo" defaultValue={estado?.valores?.plazo ?? plazos[0]}>
+          {plazos.map((p) => <option key={p} value={p}>{p === "comprobar" ? "Para comprobar la compra" : "Para devolver el cambio"}</option>)}
+        </select>
+      </div>
+      <div className="fila-campos">
+        <div className="campo">
+          <label htmlFor="fecha-ampliar">Nueva fecha</label>
+          <input id="fecha-ampliar" name="fecha" type="date" defaultValue={estado?.valores?.fecha ?? ""} aria-invalid={estado?.errores?.fecha ? true : undefined} />
+        </div>
+        <div className="campo">
+          <label htmlFor="hora-ampliar">Nueva hora</label>
+          <input id="hora-ampliar" name="hora" type="time" defaultValue={estado?.valores?.hora ?? ""} />
+        </div>
+      </div>
+      <ErrorCampo estado={estado} campo="fecha" />
+      <div className="campo">
+        <label htmlFor="motivo-ampliar">Motivo (obligatorio)</label>
+        <textarea id="motivo-ampliar" name="motivo" maxLength={300} defaultValue={estado?.valores?.motivo ?? ""} aria-invalid={estado?.errores?.motivo ? true : undefined} />
+        <ErrorCampo estado={estado} campo="motivo" />
+      </div>
+      <p className="sub">Solo hacia adelante. Si ya estaba vencido, el vencimiento queda en el historial junto con la ampliación.</p>
+      <button className="boton" type="submit" disabled={enviando}>{enviando ? "Guardando…" : "Guardar plazo nuevo"}</button>
     </form>
   );
 }

@@ -127,6 +127,9 @@ export default async function ReporteGastosPagina({ searchParams }: PageProps<"/
           {TIPOS_APARTE.map((t) => (
             <li key={t} data-testid={APARTE[t].testid}>
               <span>{APARTE[t].etiqueta(r.aparte[t].n)}</span><span className="renglon-importe sin-corte">{$(r.aparte[t].importe)}</span>
+              {(t === "anticiposPorComprobar" || t === "cambioPorDevolver") && r.aparteVencidos[t].n ? (
+                <span className="sub" data-testid={`vencidos-${APARTE[t].testid}`}>De estos, vencidos: {r.aparteVencidos[t].n} · {$(r.aparteVencidos[t].importe)} (ya incluidos; no se suman otra vez)</span>
+              ) : null}
             </li>
           ))}
         </ul>
