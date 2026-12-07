@@ -91,11 +91,11 @@ export const FACULTADES_PRUEBA = [
  * «de prueba» en el nombre y en el catálogo.
  */
 export const CATEGORIAS_PRUEBA = [
-  { clave: "prueba_limpieza", nombre: "Limpieza (de prueba)", orden: 1 },
-  { clave: "prueba_agua", nombre: "Agua (de prueba)", orden: 2 },
-  { clave: "prueba_mantenimiento", nombre: "Mantenimiento (de prueba)", orden: 3 },
-  { clave: "prueba_papeleria", nombre: "Papelería (de prueba)", orden: 4 },
-  { clave: "prueba_otros", nombre: "Otros (de prueba)", orden: 5 },
+  { clave: "prueba_limpieza", nombre: "Limpieza (de prueba)", orden: 1, codigo: "00.01.01" },
+  { clave: "prueba_agua", nombre: "Agua (de prueba)", orden: 2, codigo: "00.01.02" },
+  { clave: "prueba_mantenimiento", nombre: "Mantenimiento (de prueba)", orden: 3, codigo: "00.01.03" },
+  { clave: "prueba_papeleria", nombre: "Papelería (de prueba)", orden: 4, codigo: "00.01.04" },
+  { clave: "prueba_otros", nombre: "Otros (de prueba)", orden: 5, codigo: "00.01.05" },
 ];
 
 /**
@@ -240,10 +240,18 @@ export async function cargarDatosPrueba(sql, { entorno }) {
         returning id`;
       distintos += filas.length;
     }
+    // Catálogo de egresos: las categorías de prueba van en el grupo 00 «Categorías de prueba», identificadas como tales.
+    await tx`insert into catalogo_grupo (codigo, nombre, tipo, de_prueba) values ('00', 'Categorías de prueba', 'prueba', true)
+             on conflict do nothing`;
+    await tx`insert into catalogo_cuenta (grupo_id, codigo, nombre)
+             select id, '00.01', 'Categorías de prueba' from catalogo_grupo where codigo = '00'
+             on conflict do nothing`;
+    const [{ id: cuentaPrueba }] = await tx`select id from catalogo_cuenta where codigo = '00.01'`;
     let categorias = 0;
     for (const c of CATEGORIAS_PRUEBA) {
       const filas = await tx`
-        insert into categoria_gasto (clave, nombre, de_prueba, orden) values (${c.clave}, ${c.nombre}, true, ${c.orden})
+        insert into categoria_gasto (clave, nombre, de_prueba, orden, cuenta_id, codigo)
+        values (${c.clave}, ${c.nombre}, true, ${c.orden}, ${cuentaPrueba}, ${c.codigo})
         on conflict do nothing returning clave`;
       categorias += filas.length;
     }

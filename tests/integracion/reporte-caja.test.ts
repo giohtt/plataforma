@@ -956,8 +956,9 @@ describe.skipIf(!URL_ADMIN)("claves fijas para los casos que ya existían", () =
     sql = postgresCliente(url.toString(), { max: 6, prepare: false, onnotice: () => {} });
     previas = await mkdtemp(path.join(tmpdir(), "migraciones-"));
     // Antes de las claves (0044) y de lo que depende de ellas (0045). Las de gastos que no dependen de ellas (0046 a
-    // 0048) se aplican desde el principio para que el código actual de accesos funcione con estos datos.
-    const independientes = ["0046", "0047", "0048"];
+    // 0048, y la estructura del catálogo de egresos, 0066, que los datos de prueba actuales necesitan) se aplican desde el
+    // principio para que el código actual de accesos funcione con estos datos.
+    const independientes = ["0046", "0047", "0048", "0066"];
     for (const a of (await readdir(DIRECTORIO_MIGRACIONES)).filter((a) => a < "0044" || independientes.some((x) => a.startsWith(x)))) {
       await copyFile(path.join(DIRECTORIO_MIGRACIONES, a), path.join(previas, a));
     }
