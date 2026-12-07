@@ -4,6 +4,7 @@ import { sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { confirmarAnticipo, decidirGasto, entregarAnticipo, solicitarGasto } from "../../src/lib/gastos";
 import { abrirTurno } from "../../src/lib/turnos";
+import { plazosDePrueba } from "../integracion/plazos-prueba";
 
 /**
  * Bloque 6, PR 6 (27 nov 2026; solo datos ficticios; límites ficticios solo para la prueba): Recepción entrega un
@@ -36,6 +37,7 @@ test("anticipo de la bolsa: entrega, confirmación, comprobación, cambio en par
   test.setTimeout(150_000);
   const codigo = `N${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
   const [s] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${"Anticipos " + codigo}, ${codigo}) returning id`;
+  await plazosDePrueba(sql, s.id); // sin plazos no se entregan anticipos (5 dic 2026)
   const rec = await cuenta(`Recepción ${id()}`, "recepcion", s.id);
   const enc = await cuenta(`Encargado ${id()}`, "encargado", s.id);
   const adm = await cuenta(`Administración ${id()}`, "administracion", s.id);

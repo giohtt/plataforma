@@ -41,7 +41,12 @@ function hojas(a: ArchivoGastos): Hoja[] {
   const aparte: Tabla = {
     titulo: "Aparte al corte (no se suman al total)",
     columnas: [{ titulo: "Concepto", ancho: 50, pdf: 320 }, { titulo: "Cuántos", ancho: 10, pdf: 60, derecha: true }, { titulo: "Importe", ancho: 16, pdf: 100, derecha: true }],
-    filas: TIPOS_APARTE.map((t) => ({ celdas: [NOMBRE_APARTE[t], { n: r.aparte[t].n }, c$(r.aparte[t].importe)] })),
+    filas: TIPOS_APARTE.flatMap((t) => [
+      { celdas: [NOMBRE_APARTE[t], { n: r.aparte[t].n }, c$(r.aparte[t].importe)] as Celda[] },
+      ...(t === "anticiposPorComprobar" || t === "cambioPorDevolver"
+        ? [{ celdas: ["   De estos, vencidos (desglose: ya incluidos arriba)", { n: r.aparteVencidos[t].n }, c$(r.aparteVencidos[t].importe)] as Celda[] }] : []),
+    ]),
+    nota: "«Vencidos» es un desglose de los anticipos pendientes: ya están sumados en su renglón y no se suman otra vez.",
   };
   const aparteDetalle: Tabla = {
     titulo: "Aparte al corte, por clave (no se suman al total)",
