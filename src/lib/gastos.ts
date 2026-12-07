@@ -104,7 +104,7 @@ async function validar(db: Sql | Tx, c: CamposGasto): Promise<{ ok: false; error
 }
 
 const RESUMEN = (db: Sql | Tx, usuarioId: string) => db`
-  select g.id, g.clave, v.concepto, c.nombre as categoria, v.importe::text as importe, v.version,
+  select g.id, g.clave, v.concepto, nombre_subcuenta_al(v.categoria, v.en) as categoria, v.importe::text as importe, v.version,
          b.nombre as beneficiada, p.nombre as paga, g.sucursal_paga_id <> g.sucursal_id as "pagaOtra",
          o.clave as "compraDe", u.nombre as "solicitadoPor", g.solicitado_en as "solicitadoEn",
          g.solicitado_por = ${usuarioId} as propia,
@@ -422,7 +422,7 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
   const ve = g.propia || paraPagar || (await puedeConsultar(sql, usuarioId, g.sucursalId)) || (await puedeConsultar(sql, usuarioId, g.pagaId));
   if (!ve) return null;
   const versiones = await sql<VersionGasto[]>`
-    select v.version, v.concepto, c.nombre as categoria, v.importe::text as importe, v.proveedor, v.nota, v.motivo,
+    select v.version, v.concepto, nombre_subcuenta_al(v.categoria, v.en) as categoria, v.importe::text as importe, v.proveedor, v.nota, v.motivo,
            u.nombre as "registradaPor", v.en
     from gasto_version v join categoria_gasto c on c.clave = v.categoria join usuario u on u.id = v.registrada_por
     where v.gasto_id = ${g.id} order by v.version`;

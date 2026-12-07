@@ -199,7 +199,7 @@ async function ventanaGastos(tx: Tx, filtros: { desde?: string; hasta?: string; 
 async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: Date, desde: string, hasta: string): Promise<Omit<ReporteGastos, "sucursales" | "codigo" | "desde" | "hasta" | "periodoInvalido" | "corte" | "corteInvalido" | "inicio" | "generadoEn" | "descargables">> {
   const c = hastaElCorte(corte);
   const filasBd = await tx<(Omit<FilaGasto, "grupo" | "pendientes" | "revisado" | "anticipo"> & { anticipoEntregado: Date | null; anticipoComprobado: Date | null })[]>`
-    select g.id, g.clave, b.codigo, v.concepto, cat.nombre as categoria, b.nombre as beneficiada, pa.nombre as paga, g.sucursal_paga_id <> g.sucursal_id as "pagaOtra",
+    select g.id, g.clave, b.codigo, v.concepto, nombre_subcuenta_al(v.categoria, v.en) as categoria, b.nombre as beneficiada, pa.nombre as paga, g.sucursal_paga_id <> g.sucursal_id as "pagaOtra",
            o.clave as "compraDe", p.origen,
            case when p.origen in ('bolsa_visitas', 'cajon_mensualidades') then p.origen when p.origen = 'anticipo' then a.lugar end as lugar,
            p.turno_cerrado_id is not null as "turnoCerrado",
