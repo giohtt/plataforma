@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { sql } from "./bd";
+import { alterarAlEnviar } from "./alterar";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /**
@@ -99,11 +100,8 @@ test("Dirección de Tenango no cambia Santiago aunque altere el identificador oc
 
   // Edición: el formulario es de Tenango, pero se envía con el identificador y la versión de Santiago.
   await page.goto("/sucursales/TEN/editar");
-  await page.evaluate(({ id, version }) => {
-    // Solo los formularios del catálogo; el de «Cerrar sesión» no lleva identificador.
-    for (const campo of document.querySelectorAll<HTMLInputElement>("form input[name=id]")) campo.value = id;
-    for (const campo of document.querySelectorAll<HTMLInputElement>("form input[name=version]")) campo.value = String(version);
-  }, stg);
+  // Solo los formularios del catálogo llevan identificador; el de «Cerrar sesión», no.
+  await alterarAlEnviar(page, { id: stg.id, version: String(stg.version) });
   await page.getByLabel("Nombre", { exact: true }).fill("Santiago alterado");
   await page.locator("#motivo").fill("Intento con identificador ajeno");
   await page.getByRole("button", { name: "Guardar cambios" }).click();
@@ -111,11 +109,8 @@ test("Dirección de Tenango no cambia Santiago aunque altere el identificador oc
 
   // Desactivación, igual.
   await page.goto("/sucursales/TEN/editar");
-  await page.evaluate(({ id, version }) => {
-    // Solo los formularios del catálogo; el de «Cerrar sesión» no lleva identificador.
-    for (const campo of document.querySelectorAll<HTMLInputElement>("form input[name=id]")) campo.value = id;
-    for (const campo of document.querySelectorAll<HTMLInputElement>("form input[name=version]")) campo.value = String(version);
-  }, stg);
+  // Solo los formularios del catálogo llevan identificador; el de «Cerrar sesión», no.
+  await alterarAlEnviar(page, { id: stg.id, version: String(stg.version) });
   await page.getByLabel(/Confirmo que quiero desactivar/).check();
   await page.locator("#actividad-motivo").fill("Intento con identificador ajeno");
   await page.getByRole("button", { name: "Desactivar sucursal" }).click();

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { sql } from "./bd";
+import { alterarAlEnviar } from "./alterar";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /** Bloque 2: corrección de expedientes. Solo datos ficticios; cada prueba crea sus propios expedientes. */
@@ -147,10 +148,7 @@ test("envío directo: Encargado de Tenango cambia el identificador oculto por un
   await entrar(page, (await crearCuenta([["encargado", "TEN"]])).correo);
   await page.goto(`/sucursales/TEN/visitantes/${propio.id}/corregir`);
   await lista(page);
-  await page.evaluate(({ id, version }) => {
-    document.querySelector<HTMLInputElement>("form input[name=id]")!.value = id;
-    document.querySelector<HTMLInputElement>("form input[name=version]")!.value = String(version);
-  }, { id: ajeno.id, version: antes.version });
+  await alterarAlEnviar(page, { id: ajeno.id, version: String(antes.version) });
   await page.getByLabel("Nombre completo").fill(nombreUnico());
   await page.getByLabel("Motivo de la corrección").fill("Intento con otro expediente");
   await page.getByRole("button", { name: "Guardar corrección" }).click();

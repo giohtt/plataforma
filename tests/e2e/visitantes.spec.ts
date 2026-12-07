@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { sql } from "./bd";
+import { alterarAlEnviar } from "./alterar";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /** Bloque 2, primer flujo: buscar, elegir entre coincidencias y crear un expediente. Solo datos ficticios. */
@@ -236,18 +237,14 @@ test("envío directo: sin permiso, buscar y crear se rechazan; cambiar la sucurs
   await usarSesionDe(browser, page, await crearCuenta([["recepcion", "TEN"]]));
   await page.goto("/sucursales/TEN/visitantes");
   await lista(page);
-  await page.evaluate(() => {
-    for (const c of document.querySelectorAll<HTMLInputElement>("form input[name=codigo]")) c.value = "STG";
-  });
+  await alterarAlEnviar(page, { codigo: "STG" });
   await page.getByLabel("Nombre completo o teléfono").fill(nombre);
   await page.getByRole("button", { name: "Buscar" }).click();
   await expect(aviso(page)).toHaveText("No encontrada.");
 
   await buscar(page, nombre);
   await page.getByTestId("crear-visitante").click();
-  await page.evaluate(() => {
-    for (const c of document.querySelectorAll<HTMLInputElement>("form input[name=codigo]")) c.value = "STG";
-  });
+  await alterarAlEnviar(page, { codigo: "STG" });
   await page.getByRole("button", { name: "Crear expediente" }).click();
   await expect(aviso(page)).toHaveText("No encontrada.");
 
