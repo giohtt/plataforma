@@ -22,6 +22,7 @@ const MENSAJES: Record<ErrorCatalogo, string> = {
   sin_cambio: "Ese ya es el nombre actual.",
   inactivo: "Está desactivado: no se le agregan cuentas ni subcuentas.",
   ya_inactivo: "Ya está desactivado.",
+  ya_activo: "Ya está activo.",
   sin_codigos: "Ya no quedan códigos libres en ese lugar del catálogo.",
   codigo_cambio: "Algo cambió desde la vista previa (el catálogo o lo que escribiste): revisa la vista previa actualizada y confirma de nuevo.",
 };

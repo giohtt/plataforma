@@ -1,6 +1,6 @@
 # Catálogo operativo de egresos (decisión 9 del bloque 6)
 
-Estado: **Propuesta**, revisada por Dirección el 7 dic 2026 (11:46, 11:50, 12:20, 12:41 y 13:49). Dirección aprobó como base la estructura y los ajustes del 7 dic. Las reglas marcadas **Acordado** ya no requieren otra aprobación. **No se ha programado ni cargado nada.** Mientras tanto siguen las cinco categorías «(de prueba)».
+Estado: **Propuesta**, revisada por Dirección el 7 dic 2026 (11:46, 11:50, 12:20, 12:41, 13:49 y 14:39). Dirección aprobó como base la estructura y los ajustes del 7 dic. Las reglas marcadas **Acordado** ya no requieren otra aprobación. **No se ha programado ni cargado nada.** Mientras tanto siguen las cinco categorías «(de prueba)».
 
 Este es el **catálogo operativo de egresos**: clasifica las salidas de dinero para operar y comparar sucursales. **No es contabilidad.** No genera asientos, cargos ni abonos, no calcula utilidad y no decide cómo se contabiliza nada. Más adelante se vinculará con el catálogo contable completo; esa correspondencia se diseña aparte.
 
@@ -96,6 +96,7 @@ Anticipos, cambio devuelto, reembolsos, retiros, depósitos bancarios y transfer
 - **Cada partida conserva el código, el nombre y la ruta con que se registró.** Renombrar no reescribe operaciones anteriores. Consultar con la clasificación actual sería una vista distinta y claramente identificada («Con la clasificación de hoy»).
 - **Las subcuentas no se mueven:** se crea una nueva en el lugar correcto y se desactiva la anterior.
 - **Desactivar** un grupo o una cuenta impide nuevas selecciones en todo lo que tiene debajo, sin borrar registros.
+- **Reactivar (acordado el 7 dic 2026, 14:39):** solo Dirección general reactiva grupos, cuentas principales y subcuentas, con vista previa, motivo e historial. Se conserva el código y no cambia ningún registro anterior. Una subcuenta solo queda disponible si su cuenta y su grupo también están activos. Reactivar un grupo o una cuenta no reactiva lo que se desactivó aparte debajo.
 
 **Acordado (12:20): una solicitud pendiente cuya subcuenta se desactiva.** Se comporta como hoy con las categorías:
 - La solicitud conserva su subcuenta tal como se registró y puede autorizarse, rechazarse, pagarse y comprobarse sin cambios.
@@ -223,7 +224,7 @@ Siguen pendientes:
 1. Si un egreso restringido puede pagarse con anticipo.
 2. Quién hace la revisión posterior de un «Cambio en lo comprado» ya pagado (sección 6).
 3. La clave aparte para lo restringido: no aprobada; se conservan las claves TEN-G.
-4. **Reactivar** un grupo, cuenta o subcuenta desactivado: no está acordado. Por ahora la pantalla y la base lo rechazan y, para volver a usar un concepto, se crea uno nuevo.
+4. ~~Reactivar~~: acordado el 7 dic 2026, 14:39 (sección 3).
 
 ## 11. Orden de PR (cada uno abierto hasta su revisión; después de #96, #97 y #98)
 
@@ -233,7 +234,7 @@ Siguen pendientes:
    - Las cinco categorías de prueba pasan al grupo 00, utilizables.
    - Sin cargar el catálogo real.
    - Sin la marca de restringida ni la de periodo: cada una llega con el PR que la hace cumplir (4 y 5), para que no exista una marca que todavía no proteja nada.
-3. **Pantalla «Catálogo de egresos»** para Dirección general: crear, renombrar y desactivar con vista previa, motivo e historial.
+3. **Pantalla «Catálogo de egresos»** para Dirección general: crear, renombrar y desactivar con vista previa, motivo e historial (unido en el PR #102; la estructura, en el #101). **Reactivar**, en su propio PR.
 4. **Acceso restringido**: el permiso que otorga Dirección general, las cuentas marcadas, la prohibición de mezclar y el ocultamiento en todas las salidas, con pruebas por cada salida. Va antes de que exista cualquier partida restringida. El pago en efectivo con el renglón agregado en caja va en su propio PR, después del desglose al pagar (6), y solo después de que Dirección revise la propuesta de cuadre.
 5. **Partidas en la solicitud**, con código, nombre y ruta conservados y el periodo que cubre. Los gastos existentes quedan como una partida.
 6. **Desglose real** al pagar y al comprobar anticipos.
