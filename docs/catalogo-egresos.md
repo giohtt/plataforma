@@ -1,6 +1,6 @@
 # Catálogo operativo de egresos (decisión 9 del bloque 6)
 
-Estado: **Propuesta**, revisada por Dirección el 7 dic 2026 (11:46, 11:50, 12:20 y 12:41). Dirección aprobó como base la estructura y los ajustes del 7 dic. Las reglas marcadas **Acordado** ya no requieren otra aprobación. **No se ha programado ni cargado nada.** Mientras tanto siguen las cinco categorías «(de prueba)».
+Estado: **Propuesta**, revisada por Dirección el 7 dic 2026 (11:46, 11:50, 12:20, 12:41 y 13:49). Dirección aprobó como base la estructura y los ajustes del 7 dic. Las reglas marcadas **Acordado** ya no requieren otra aprobación. **No se ha programado ni cargado nada.** Mientras tanto siguen las cinco categorías «(de prueba)».
 
 Este es el **catálogo operativo de egresos**: clasifica las salidas de dinero para operar y comparar sucursales. **No es contabilidad.** No genera asientos, cargos ni abonos, no calcula utilidad y no decide cómo se contabiliza nada. Más adelante se vinculará con el catálogo contable completo; esa correspondencia se diseña aparte.
 
@@ -125,7 +125,7 @@ Anticipos, cambio devuelto, reembolsos, retiros, depósitos bancarios y transfer
 - El conteo a ciegas, las diferencias y el cierre no cambian. Una diferencia relacionada se muestra como «Relacionada con una salida restringida».
 - **Se conservan las claves existentes** (TEN-G…). Una clave aparte para lo restringido **no está aprobada**.
 
-**Propuesta: un gasto que se vuelve restringido después de registrado** (por reclasificación o porque Dirección general marca su cuenta):
+**Acordado (13:49): un gasto que se vuelve restringido después de registrado** (por reclasificación o porque Dirección general marca su cuenta):
 - **No se crea otro gasto ni otro pago.** Conserva su clave, sus versiones, su autorización, su pago y sus comprobantes, tal como están.
 - La vista previa muestra cuántos gastos y partidas quedan restringidos, de qué sucursales, y qué personas dejan de verlos. También advierte que lo descargado antes no se puede recuperar.
 - **Desde ese momento**, para quien no tiene el permiso:
@@ -134,9 +134,12 @@ Anticipos, cambio devuelto, reembolsos, retiros, depósitos bancarios y transfer
   - En la caja, su salida pasa al renglón agregado «Salidas restringidas», y el cuadre del turno no cambia.
   - Los archivos nuevos (Excel y PDF), **aunque el corte sea anterior**, ya no lo detallan; llevan la leyenda «No incluye egresos de acceso restringido».
   - El acceso se evalúa al consultar; la clasificación, al corte.
-- Quien tiene el permiso sigue viendo todo, incluido el historial de cuándo y por qué quedó restringido.
+- Quien tiene el permiso sigue viendo todo, incluido el historial de cuándo y por qué quedó restringido. **Ocultar no es borrar:** el historial completo se conserva.
+- **Los permisos vigentes protegen también las consultas y descargas con corte anterior**: lo que hoy está restringido no se detalla a quien no tiene el permiso, aunque el corte sea de antes de la restricción.
 - **Hacia afuera** (quitar la restricción o reclasificar fuera de ella) exige confirmación expresa y muestra lo que quedará visible.
 - Como las claves se conservan, puede notarse un hueco en la numeración TEN-G; no revela el concepto ni el importe.
+
+**Acordado (13:49): acceso de Dirección general.** La cuenta Dirección (prueba) tiene Dirección en todas las sucursales (registrado el 19 nov 2026). No se crea otra cuenta ni se cambian sus perfiles. Cuando exista el permiso, Dirección general se lo otorga expresamente a sí misma con la guía paso a paso.
 
 **Falta decidir:** si un egreso restringido puede pagarse con **anticipo**. No está aprobado prohibirlo. Si se permite, habría que mostrar «Fuera de caja» y el aviso de anticipo vencido sin revelar el detalle.
 
@@ -218,9 +221,9 @@ Resueltos el 7 dic a las 12:41: el alcance del permiso (sin otorgamiento automá
 
 Siguen pendientes:
 1. Si un egreso restringido puede pagarse con anticipo.
-2. La propuesta para un gasto que se vuelve restringido después de registrado (sección 4).
-3. Quién hace la revisión posterior de un «Cambio en lo comprado» ya pagado (sección 6).
-4. La clave aparte para lo restringido: no aprobada; se conservan las claves TEN-G.
+2. Quién hace la revisión posterior de un «Cambio en lo comprado» ya pagado (sección 6).
+3. La clave aparte para lo restringido: no aprobada; se conservan las claves TEN-G.
+4. **Reactivar** un grupo, cuenta o subcuenta desactivado: no está acordado. Por ahora la pantalla y la base lo rechazan y, para volver a usar un concepto, se crea uno nuevo.
 
 ## 11. Orden de PR (cada uno abierto hasta su revisión; después de #96, #97 y #98)
 
