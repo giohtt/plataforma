@@ -168,6 +168,50 @@ describe.skipIf(!URL_ADMIN)("facultad para autorizar gastos", () => {
     expect(await vigente(e2, s.TEN)).toEqual([]);
   });
 
+  // Decidido el 5 dic 2026: dar o quitar facultades de gastos (permanentes o delegaciones) exige perfil Dirección vigente
+  // en cada sucursal afectada; tener el permiso de asignar roles no basta. Con vista previa, motivo e historial.
+  it("solo Dirección (vigente en esas sucursales) da o quita facultades de gastos y delegaciones; asignar roles no basta", async () => {
+    const todas = { todas: true as const };
+    const ten = { todas: false as const, sucursales: [s.TEN] };
+    const asignar = (persona: string) => cambiar(persona, { tipo: "dar_permiso", permiso: "usuario.asignar", alcance: todas, limite: "", hasta: "", motivo: "Prueba: administra accesos" });
+    const adm = await cuenta("Administración con asignar (prueba)", "administracion", ["TEN"]);
+    const dirTen = await cuenta("Dirección local TEN (prueba)", "direccion", ["TEN"]);
+    expect(await asignar(adm)).toEqual({ ok: true });
+    expect(await asignar(dirTen)).toEqual({ ok: true });
+    const enc = await cuenta("Encargado para facultad (prueba)", "encargado", ["TEN", "STG"]);
+    const como = (actor: string, c: CambioAcceso) => aplicarCambio(sql, actor, enc, c, PRUEBAS);
+    const delegacion = (alcance: CambioAcceso extends never ? never : typeof ten | typeof todas): CambioAcceso =>
+      ({ tipo: "delegacion_gasto", alcance, limite: "200", diario: "400", desde: masDias(0), hasta: masDias(7), motivo: "Prueba: vacaciones ficticias" });
+    const cuantas = async () => (await sql<{ n: number }[]>`select count(*)::int as n from facultad_otorgada where usuario_id = ${enc} and permiso = 'autorizacion.gasto'`)[0].n;
+
+    // Con el permiso de asignar, pero sin perfil Dirección: ni facultad, ni delegación, ni en la vista previa.
+    expect(await como(adm, gasto(ten, "300", "500"))).toEqual({ ok: false, error: "solo_direccion_otorga" });
+    expect(await como(adm, delegacion(ten))).toEqual({ ok: false, error: "solo_direccion_otorga" });
+    expect(await previsualizarCambio(sql, adm, enc, gasto(ten, "300", "500"), PRUEBAS)).toEqual({ ok: false, error: "solo_direccion_otorga" });
+    // Dirección de Tenango: en Tenango sí; si incluye otra sucursal o «todas», no (y no queda nada a medias).
+    expect(await como(dirTen, gasto({ todas: false, sucursales: [s.TEN, s.STG] }, "300", "500"))).toEqual({ ok: false, error: "solo_direccion_otorga" });
+    expect(await como(dirTen, gasto(todas, "300", "500"))).toEqual({ ok: false, error: "solo_direccion_otorga" });
+    expect(await cuantas()).toBe(0);
+    expect(await como(dirTen, gasto(ten, "300", "500"))).toEqual({ ok: true });
+    const [f] = await sql<{ id: string }[]>`select id from facultad_otorgada where usuario_id = ${enc} and permiso = 'autorizacion.gasto' and revocada_en is null`;
+    // Quitarla: tampoco basta asignar roles.
+    expect(await como(adm, { tipo: "quitar_permiso", id: f.id, motivo: "Prueba: quitar facultad" })).toEqual({ ok: false, error: "solo_direccion_otorga" });
+    expect(await vigente(enc, s.TEN)).toHaveLength(1);
+    // Otros permisos los sigue manejando quien administra accesos.
+    expect(await como(adm, { tipo: "dar_permiso", permiso: "reporte.caja", alcance: ten, limite: "", hasta: "", motivo: "Prueba: otro permiso" })).toEqual({ ok: true });
+    expect(await como(dirTen, { tipo: "quitar_permiso", id: f.id, motivo: "Prueba: quitar facultad" })).toEqual({ ok: true });
+    // Dirección general: en todas, y también la delegación.
+    expect(await cambiar(enc, delegacion(ten))).toEqual({ ok: true });
+    // La base lo respalda aunque se intente directo.
+    await expect(sql`insert into facultad_otorgada (usuario_id, permiso, sucursal_id, limite_monto, limite_diario, motivo, otorgada_por)
+                     values (${enc}, 'autorizacion.gasto', ${s.STG}, 100, 200, 'Prueba directa', ${adm})`).rejects.toThrow(/Solo Dirección/);
+    const [d] = await sql<{ id: string }[]>`select id from facultad_otorgada where usuario_id = ${enc} and es_delegacion and revocada_en is null`;
+    await expect(sql`update facultad_otorgada set revocada_en = now(), revocada_por = ${adm} where id = ${d.id}`).rejects.toThrow(/Solo Dirección/);
+    // Todo con su historial y motivo.
+    const h = await sql<{ accion: string; motivo: string }[]>`select accion, motivo from historial_cambio where entidad = 'usuario' and entidad_id = ${enc} order by id`;
+    expect(h.map((x) => x.accion)).toEqual(expect.arrayContaining(["facultad_gasto", "quitar_permiso", "delegacion_gasto"]));
+  });
+
   it("solo quien administra accesos otorga la facultad", async () => {
     const e = await cuenta("Encargado sin permiso (prueba)", "encargado", ["TEN"]);
     expect(await aplicarCambio(sql, u["direccion"], e, gasto({ todas: false, sucursales: [s.TEN] }, "300", "500"), PRUEBAS))
