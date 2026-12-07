@@ -92,7 +92,7 @@ const texto = (v: string) => v.trim().replace(/\s+/g, " ");
 async function validar(db: Sql | Tx, c: CamposGasto): Promise<{ ok: false; error: ErrorGasto } | { ok: true; v: { concepto: string; categoria: string; importe: string; proveedor: string | null; nota: string | null } }> {
   const concepto = texto(c.concepto);
   if (concepto.length < 3 || concepto.length > 120) return { ok: false, error: "concepto" };
-  const [cat] = await db`select 1 from categoria_gasto where clave = ${c.categoria} and activa`;
+  const [cat] = await db`select 1 where subcuenta_seleccionable(${c.categoria})`;
   if (!cat) return { ok: false, error: "categoria" };
   const i = leerImporte(c.importe);
   if (!i.ok || Number(i.valor) <= 0) return { ok: false, error: "importe" };
@@ -225,7 +225,7 @@ export async function pantallaGastos(sql: Sql, usuarioId: string, codigo: string
   const s = await sucursalDe(sql, usuarioId, codigo);
   if (!s) return null;
   const categorias = await sql<Categoria[]>`
-    select clave, nombre, de_prueba as "dePrueba" from categoria_gasto where activa order by orden, nombre`;
+    select clave, nombre, de_prueba as "dePrueba" from categoria_gasto where subcuenta_seleccionable(clave) order by codigo`;
   const sucursalesPaga = s.solicitar ? await sql<SucursalOpcion[]>`
     select id, codigo, nombre from sucursal x
     where tiene_permiso(${usuarioId}, 'gasto.solicitar', x.id) and tiene_permiso(${usuarioId}, 'sucursal.consultar', x.id)
@@ -431,7 +431,7 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
     join lateral (select importe from gasto_version x where x.gasto_id = p.id order by x.version desc limit 1) v on true
     where p.compra_de = ${g.id} order by p.numero`;
   const categorias = g.propia ? await sql<Categoria[]>`
-    select clave, nombre, de_prueba as "dePrueba" from categoria_gasto where activa order by orden, nombre` : [];
+    select clave, nombre, de_prueba as "dePrueba" from categoria_gasto where subcuenta_seleccionable(clave) order by codigo` : [];
   const decisiones = await sql<DecisionGasto[]>`
     select d.version, d.decision, d.importe::text as importe, u.nombre as por, d.en, d.motivo, d.sin_limite as "sinLimite",
            d.limite_monto::text as limite, d.limite_diario::text as diario
