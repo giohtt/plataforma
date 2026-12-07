@@ -1,6 +1,6 @@
 # Catálogo operativo de egresos (decisión 9 del bloque 6)
 
-Estado: **Propuesta**, revisada por Dirección el 7 dic 2026 (11:46 y 11:50). Dirección aprobó como base la estructura y los ajustes del 7 dic. Las reglas marcadas **Acordado** ya no requieren otra aprobación. **No se ha programado ni cargado nada.** Mientras tanto siguen las cinco categorías «(de prueba)».
+Estado: **Propuesta**, revisada por Dirección el 7 dic 2026 (11:46, 11:50 y 12:20). Dirección aprobó como base la estructura y los ajustes del 7 dic. Las reglas marcadas **Acordado** ya no requieren otra aprobación. **No se ha programado ni cargado nada.** Mientras tanto siguen las cinco categorías «(de prueba)».
 
 Este es el **catálogo operativo de egresos**: clasifica las salidas de dinero para operar y comparar sucursales. **No es contabilidad.** No genera asientos, cargos ni abonos, no calcula utilidad y no decide cómo se contabiliza nada. Más adelante se vinculará con el catálogo contable completo; esa correspondencia se diseña aparte.
 
@@ -54,7 +54,7 @@ Las subcuentas marcadas con **[P]** piden el periodo que cubren (sección 5). La
 - **20 Protección y cumplimiento**
   - 20.01 Seguridad, salud y protección civil: 20.01.01 Botiquín · 20.01.02 Extintores · 20.01.03 Señalización · 20.01.04 Vigilancia
   - 20.02 Seguros: 20.02.01 Seguro del inmueble [P] · 20.02.02 Seguro de equipo [P] · 20.02.03 Otras coberturas [P]
-  - 20.03 Permisos, licencias y derechos: 20.03.01 Trámites y renovaciones [P]
+  - 20.03 Permisos, licencias y derechos: 20.03.01 Trámites y renovaciones
 - **21 Financiero**
   - 21.01 Comisiones y servicios bancarios: 21.01.01 Comisiones de terminal · 21.01.02 Comisiones por transferencias · 21.01.03 Manejo de cuenta · 21.01.04 Otros cargos bancarios
 
@@ -97,30 +97,55 @@ Anticipos, cambio devuelto, reembolsos, retiros, depósitos bancarios y transfer
 - **Las subcuentas no se mueven:** se crea una nueva en el lugar correcto y se desactiva la anterior.
 - **Desactivar** un grupo o una cuenta impide nuevas selecciones en todo lo que tiene debajo, sin borrar registros.
 
-**Propuesta: una solicitud pendiente cuya subcuenta se desactiva.** Se comporta como hoy con las categorías:
+**Acordado (12:20): una solicitud pendiente cuya subcuenta se desactiva.** Se comporta como hoy con las categorías:
 - La solicitud conserva su subcuenta tal como se registró y puede autorizarse, rechazarse, pagarse y comprobarse sin cambios.
 - Quien autoriza ve el aviso «Subcuenta desactivada después de la solicitud».
 - Si alguien la **corrige** (versión nueva), debe elegir una subcuenta activa.
 - Lo ya registrado nunca se reclasifica solo.
 
-## 4. Acceso restringido: remuneraciones
+## 4. Acceso restringido (remuneraciones y otras cuentas marcadas)
 
-**Propuesta**
-- Las cuentas marcadas como **restringidas** (12.01 Sueldos y remuneraciones) solo las ven **Dirección** y las personas a quienes Dirección autorice expresamente, con un permiso propio («Consultar egresos restringidos»), por sucursal, con motivo e historial. Consultar los gastos de la sucursal **no basta**.
-- Solo quien tiene ese permiso puede **solicitar, autorizar, pagar o comprobar** en una cuenta restringida. Sin él, esas subcuentas no aparecen para elegir.
-- **No se mezclan.** Una solicitud con una partida restringida solo puede llevar partidas restringidas: la plataforma rechaza la mezcla. Si se permitiera mezclar, el total menos las partidas visibles revelaría el importe restringido. Ejemplo: «Uniformes $400 + Sueldos $3,000» se rechaza con el mensaje «Las remuneraciones van en una solicitud aparte».
-- **Un gasto restringido queda oculto completo** para quien no tiene el permiso: listas, búsquedas, bandejas, «Nuevo para ti», avisos, comprobantes y fotos, historiales, alerta de compra dividida, reporte de gastos, Excel y PDF. Tampoco se ve por enlace directo: la respuesta es «No encontrada», como cualquier sucursal ajena.
-- **Totales:** quien no tiene el permiso ve sus reportes de gastos sin los movimientos restringidos, con la leyenda fija «No incluye egresos de acceso restringido». La leyenda aparece siempre, haya o no movimientos restringidos, para no revelar que existen.
-- Las pruebas comprobarán cada una de esas salidas con una cuenta sin el permiso.
+**Acordado (7 dic 2026, 12:20):**
+- **Las remuneraciones no se mezclan con otras compras.** Una solicitud con una partida restringida solo puede llevar partidas restringidas; la plataforma rechaza la mezcla con el mensaje «Las remuneraciones van en una solicitud aparte».
+- **Dirección general puede marcar otras cuentas como restringidas**, con vista previa, motivo e historial. **Quitar la restricción** también exige confirmación expresa en la vista previa, porque desde ese momento lo registrado ahí queda visible para quien consulta los gastos.
+- **Se permiten remuneraciones en efectivo**, pero solo las paga la **responsable vigente del lugar** (bolsa o cajón) que además tenga el **permiso expreso**. Ese permiso **nunca se da automáticamente**. Antes de programarlo, se presenta a Dirección cómo cuadra la caja (abajo).
+
+**Propuesta: permiso «Consultar egresos restringidos».**
+- **Quién lo otorga y lo quita:** solo **Dirección general**, la misma que administra el catálogo y marca las cuentas restringidas. Lleva vista previa, motivo e historial que no se edita. Tener el permiso de asignar roles no basta, y nadie se lo otorga a sí mismo.
+- **No viene en ningún perfil**, salvo Dirección:
+  - Dirección general ve lo restringido de todas las sucursales.
+  - Dirección de una sucursal ve lo restringido de esa sucursal.
+  - Recepción, Encargado, Administración y Gestión administrativa solo lo tienen si Dirección general se lo otorga a esa persona.
+- **Alcance de cada otorgamiento:** sucursales (una, varias o todas), cuentas restringidas que cubre (todas o algunas, por ejemplo solo 12.01) y vigencia con inicio y fin opcional. Se revoca en cualquier momento y el efecto es inmediato. Lo que alguien ya descargó antes no se puede recuperar, así que la vista previa lo advierte.
+- **Qué permite:** ver los egresos restringidos dentro de su alcance, en pantalla, búsquedas, bandejas, comprobantes, historiales, Excel y PDF.
+- **Qué no permite por sí solo:** solicitar, autorizar, pagar ni comprobar. Para eso hace falta además el permiso o la facultad normal de esa acción, y para pagar en efectivo, ser la responsable vigente del lugar.
+- **Quién tiene el permiso** se ve en la ficha de la persona y en «Tus accesos vigentes». Que alguien lo tenga no es información restringida; lo restringido son los movimientos.
+- Si nadie con el permiso tiene facultad para autorizar en esa sucursal, la solicitud queda pendiente y llega a Dirección.
+
+**Propuesta: cómo cuadra la caja sin revelar beneficiarios ni detalles salariales.**
+- El efectivo se mueve igual que cualquier gasto pagado de la bolsa: **la salida baja el esperado una sola vez**. En el cajón se registra, y su esperado sigue sin calcularse mientras falten los datos de Open Desk.
+- **Quien no tiene el permiso** ve en el turno, en el cierre, en el reporte de caja, en Excel y en PDF **un solo renglón agregado**: «Salidas restringidas · $X». No ve cuántas son, ni claves, concepto, subcuenta, periodo, persona, proveedor, nota ni comprobantes. Así puede cuadrar sin conocer ningún pago individual.
+- **Quien tiene el permiso** ve el detalle de cada salida.
+- El conteo a ciegas, las diferencias y el cierre no cambian. Si una diferencia se relaciona con una salida restringida, quien no tiene el permiso ve «Relacionada con una salida restringida».
+- Límite que hay que conocer: si en un turno hubo **una sola** salida restringida, el renglón agregado muestra su importe, aunque no a quién se le pagó ni por qué. Es inevitable si la caja tiene que cuadrar en efectivo; la alternativa es pagarla por transferencia.
+- Ejemplo ficticio. Turno de Tenango: contado al abrir $0, cobros en efectivo $3,000, gasto de limpieza $200 y un pago restringido de $1,500.
+  - Sin el permiso se ve: Entradas $3,000 · Gastos pagados $200 · **Salidas restringidas $1,500** · Esperado **$1,300**.
+  - Con el permiso, además, el detalle: «12.01.01 Sueldos · 16–30 nov · $1,500», con su clave y su comprobante.
+- **Clave aparte** para egresos restringidos (por ejemplo, `TEN-R1`), para que los huecos en la numeración de los gastos visibles (TEN-G…) no delaten que existe un pago restringido. Cambia la regla de la clave (TEN-G1) solo para lo restringido, así que necesita aprobación de Dirección.
+- Los egresos restringidos **no se pagan con anticipo**: se pagan directamente. Así se evita que el aviso de anticipo vencido o «Fuera de caja» revele algo.
+- Pruebas: cada salida (turno, cierre, reporte de caja, Excel, PDF, búsqueda, bandeja, historial, enlace directo) se comprobará con una cuenta sin el permiso y con otra que sí lo tenga.
 
 ## 5. Periodo que cubre
 
-**Acordado:** el periodo se captura con **fecha inicial y fecha final** (puede ser una quincena, un mes o un año). Es un dato separado de la fecha del pago y de la de registro. No cambia por sí solo cómo se calcula el reporte actual.
+**Acordado:**
+- El periodo se captura con **fecha inicial y fecha final** (puede ser una quincena, un mes o un año).
+- Es un dato separado de la fecha del pago y de la de registro, y no cambia por sí solo cómo se calcula el reporte actual.
+- **Es obligatorio** en renta (13.01), servicios (14.01), remuneraciones (12.01), seguros (20.02), suscripciones (16.01) e impuestos (70.01), las subcuentas marcadas [P]. En las demás es opcional (12:20).
 
 **Propuesta:**
 - Se captura por partida, porque un solo pago puede cubrir periodos distintos.
-- Es obligatorio en las subcuentas marcadas [P] y opcional en las demás. Al crear una subcuenta, Dirección indica si lo pide.
 - La fecha inicial no puede ser posterior a la final.
+- Al crear una subcuenta, Dirección general indica si pide periodo.
 
 ## 6. Partidas y pagos
 
@@ -132,10 +157,22 @@ Anticipos, cambio devuelto, reembolsos, retiros, depósitos bancarios y transfer
 - El reporte de un gasto pagado distribuye lo **pagado** según ese desglose real.
 - Ejemplo: se solicitan $800 (Limpieza $500, Papelería $300) y se pagan $750 con un ticket de Limpieza $480 y Papelería $270. El reporte muestra **$480 y $270 = $750**.
 
+**Acordado (12:20):**
+- Si se paga **el mismo importe**, el formulario propone el desglose existente y quien paga **debe confirmarlo** contra el comprobante, sin capturarlo de nuevo.
+- **Al pagar no se agregan subcuentas nuevas sin revisar el cambio.** Hay que distinguir:
+  - **Corrección de clasificación:** se compró lo mismo, pero quedó en la subcuenta equivocada. Se corrige con reclasificación de Dirección (sección 7), sin nueva autorización.
+  - **Cambio en lo que se compró:** se compró algo distinto o adicional. Puede requerir nueva autorización.
+
 **Propuesta:**
-- Si se paga exactamente lo solicitado, el formulario propone el mismo desglose y quien paga lo **confirma** contra el comprobante. Si el importe es distinto, captura el desglose real y la plataforma no lo propone.
+- Con un importe distinto, quien paga captura el desglose real del comprobante, sin que la plataforma proponga uno.
 - Con una sola partida, lo pagado va completo a esa subcuenta.
-- Al pagar solo se distribuye entre las subcuentas solicitadas. Un concepto distinto se corrige con reclasificación de Dirección.
+- **Cambio en lo comprado, antes de pagar:** quien solicitó corrige la solicitud (versión nueva) y esa versión se autoriza como cualquier otra.
+- **Cambio en lo comprado, al pagar o al comprobar un anticipo:**
+  - Se registra lo realmente comprado, marcado «Cambio en lo comprado · por autorizar».
+  - Lo resuelve, con motivo, quien tenga facultad suficiente para el gasto, nunca quien pagó o recibió el anticipo (salvo Dirección con lo propio). Puede aprobar el cambio, o bien reclasificarlo si solo fue clasificación (esto, Dirección).
+  - Mientras no se resuelva, el gasto aparece «Por revisar» y se reporta con lo realmente pagado, marcado.
+  - Si se pagó más, sigue su regla actual: el excedente se autoriza aparte.
+- Nunca se agrega una partida restringida a un gasto que no lo era: se rechaza y se pide una solicitud aparte.
 - El excedente sigue su regla actual: otra solicitud de la misma compra.
 - Los límites, el acumulado diario y la compra dividida siguen usando el total, como hoy.
 - Los gastos ya registrados quedan como una sola partida, con su categoría y su clasificación original.
@@ -164,14 +201,14 @@ Más adelante, cada subcuenta podría vincularse a una o varias cuentas del cat�
 
 ## 10. Falta decidir antes de cargar el catálogo real
 
-1. **Remuneraciones pagadas en efectivo** (bolsa o cajón). La caja necesita el importe para cuadrar, y quien paga lo ve. Opciones:
-   - **A.** No permitir efectivo para cuentas restringidas: solo transferencia o tarjeta.
-   - **B.** Permitirlo. La caja muestra «Salida restringida · $X», con la clave y sin concepto, subcuenta ni persona. Solo puede pagarla una responsable que tenga el permiso de acceso restringido.
-2. **Otras cuentas restringidas:** si, además de 12.01, Dirección puede marcar otras como restringidas (por ejemplo, 17.01.02 Asesoría legal).
-3. **Subcuentas que piden periodo:** revisar las marcadas [P].
-4. **Desglose al pagar el mismo importe:** confirmar contra el comprobante el desglose propuesto, o capturarlo siempre desde cero.
-5. **Concepto distinto al pagar:** distribuir solo entre las subcuentas solicitadas y corregir con reclasificación, o permitir agregar otra subcuenta al pagar.
-6. **Nombres y códigos finales** de la lista, en especial 60.01 (productos que realmente se venden) y 70.01 (cómo identificar cada impuesto).
+Resueltos el 7 dic a las 12:20: remuneraciones en efectivo, otras cuentas restringidas, subcuentas con periodo, desglose al pagar el mismo importe, cambios al pagar, y conservar por ahora los nombres de mercancía (60.01) e impuestos (70.01), sin cálculos contables ni fiscales.
+
+Siguen pendientes de revisión de Dirección (sección 4 y 6):
+1. El alcance del permiso «Consultar egresos restringidos» y que solo lo otorgue Dirección general.
+2. Cómo cuadra la caja con el renglón agregado «Salidas restringidas».
+3. La clave aparte para lo restringido (`TEN-R1`).
+4. Que lo restringido no se pague con anticipo.
+5. Cómo se resuelve un «Cambio en lo comprado».
 
 ## 11. Orden de PR (cada uno abierto hasta su revisión; después de #96, #97 y #98)
 
@@ -181,7 +218,7 @@ Más adelante, cada subcuenta podría vincularse a una o varias cuentas del cat�
    - Las cinco categorías de prueba pasan al grupo 00, utilizables.
    - Sin cargar el catálogo real.
 3. **Pantalla «Catálogo de egresos»** para Dirección general: crear, renombrar y desactivar con vista previa, motivo e historial.
-4. **Acceso restringido**: permiso propio, prohibición de mezclar y ocultamiento en todas las salidas, con pruebas por cada salida. Va antes de que exista cualquier partida restringida.
+4. **Acceso restringido**: el permiso que otorga Dirección general, las cuentas marcadas, la prohibición de mezclar y el ocultamiento en todas las salidas, con pruebas por cada salida. Va antes de que exista cualquier partida restringida. El pago en efectivo con el renglón agregado en caja va en su propio PR, después del desglose al pagar (6), y solo después de que Dirección revise la propuesta de cuadre.
 5. **Partidas en la solicitud**, con código, nombre y ruta conservados y el periodo que cubre. Los gastos existentes quedan como una partida.
 6. **Desglose real** al pagar y al comprobar anticipos.
 7. **Reporte jerárquico** por tipo, grupo, cuenta y subcuenta, con sucursal, periodo y corte, en pantalla, Excel y PDF, más la vista aparte «Con la clasificación de hoy».
