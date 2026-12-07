@@ -162,7 +162,18 @@ Anticipos, cambio devuelto, reembolsos, retiros, depósitos bancarios y transfer
 
 Más adelante, cada subcuenta podría vincularse a una o varias cuentas del catálogo contable, con fecha de vigencia. Ese vínculo lo definirá quien lleve la contabilidad. El tipo de egreso solo sirve como referencia para organizar esa revisión y no decide nada automáticamente.
 
-## 10. Orden de PR (cada uno abierto hasta su revisión; después de #96, #97 y #98)
+## 10. Falta decidir antes de cargar el catálogo real
+
+1. **Remuneraciones pagadas en efectivo** (bolsa o cajón). La caja necesita el importe para cuadrar, y quien paga lo ve. Opciones:
+   - **A.** No permitir efectivo para cuentas restringidas: solo transferencia o tarjeta.
+   - **B.** Permitirlo. La caja muestra «Salida restringida · $X», con la clave y sin concepto, subcuenta ni persona. Solo puede pagarla una responsable que tenga el permiso de acceso restringido.
+2. **Otras cuentas restringidas:** si, además de 12.01, Dirección puede marcar otras como restringidas (por ejemplo, 17.01.02 Asesoría legal).
+3. **Subcuentas que piden periodo:** revisar las marcadas [P].
+4. **Desglose al pagar el mismo importe:** confirmar contra el comprobante el desglose propuesto, o capturarlo siempre desde cero.
+5. **Concepto distinto al pagar:** distribuir solo entre las subcuentas solicitadas y corregir con reclasificación, o permitir agregar otra subcuenta al pagar.
+6. **Nombres y códigos finales** de la lista, en especial 60.01 (productos que realmente se venden) y 70.01 (cómo identificar cada impuesto).
+
+## 11. Orden de PR (cada uno abierto hasta su revisión; después de #96, #97 y #98)
 
 1. **Plan:** este documento (en #95).
 2. **Estructura:**
