@@ -128,10 +128,27 @@ test("API: un identificador de sucursal mal formado responde 404, nunca un error
   expect((await pedir(page, `/api/sucursales/${ten}`)).status).toBe(200);
 });
 
+/** Códigos de todas las sucursales que existen en la base en este momento. */
+async function codigosSucursales(): Promise<string[]> {
+  return (await sql<{ codigo: string }[]>`select codigo from sucursal order by codigo`).map((s) => s.codigo);
+}
+
+/**
+ * Otras pruebas crean sucursales al mismo tiempo (6 dic 2026, PR #98: la cuenta de la base ya no coincidía con la
+ * pantalla). Sin volver a cargar ni repetir: la pantalla se arma entre las dos lecturas de la base, así que debe mostrar
+ * todas las que ya existían antes de entrar, ninguna que no exista después de leerla, y cada una una sola vez.
+ */
 test("Dirección con alcance general: ve todas las sucursales", async ({ page }) => {
-  await entrar(page, await crearCuenta([["direccion", "TEN"]], { general: "direccion" }));
-  const [{ total }] = await sql<{ total: number }[]>`select count(*)::int as total from sucursal`;
-  await expect(page.getByTestId("lista-sucursales").getByRole("link")).toHaveCount(total);
+  const cuenta = await crearCuenta([["direccion", "TEN"]], { general: "direccion" });
+  const antes = await codigosSucursales();
+  await entrar(page, cuenta);
+  const enlaces = page.getByTestId("lista-sucursales").getByRole("link");
+  await expect(enlaces.first()).toBeVisible();
+  const enPantalla = await enlaces.evaluateAll((ls) => ls.map((l) => l.getAttribute("data-codigo") ?? ""));
+  const despues = await codigosSucursales();
+  expect(new Set(enPantalla).size, "cada sucursal una sola vez").toBe(enPantalla.length);
+  for (const codigo of antes) expect(enPantalla, `falta ${codigo}`).toContain(codigo);
+  for (const codigo of enPantalla) expect(despues, `${codigo} no existe en la base`).toContain(codigo);
   await expect(page.getByTestId("alcance-general")).toContainText("Dirección en todas las sucursales");
 });
 

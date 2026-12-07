@@ -44,7 +44,7 @@ test("Recepción paga de la bolsa lo autorizado con su comprobante; excedente ap
   if (!t.ok) throw new Error(t.error);
   for (const importe of ["200", "300", "80"]) {
     const r = await solicitarGasto(sql, rec.id, codigo, { concepto: `Material ficticio ${importe}`, categoria: "prueba_limpieza", importe,
-      proveedor: "Proveedor ficticio A", nota: "", pagaId: "", compraDe: "", envio: randomUUID() }, PRUEBAS);
+      proveedor: `Proveedor ficticio A ${randomUUID().slice(0, 6)}`, /* uno por solicitud: no es posible compra dividida (5 dic 2026) */ nota: "", pagaId: "", compraDe: "", envio: randomUUID() }, PRUEBAS);
     if (!r.ok) throw new Error(r.error);
     const d = await decidirGasto(sql, enc.id, codigo, { clave: r.clave, version: 1, decision: "autorizado", motivo: "" }, PRUEBAS);
     if (!d.ok) throw new Error(d.error);

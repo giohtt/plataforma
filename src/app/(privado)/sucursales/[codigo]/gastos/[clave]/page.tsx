@@ -3,10 +3,10 @@ import { notFound } from "next/navigation";
 import {
   FormularioCambioAnticipo, FormularioComprobante, FormularioComprobarAnticipo, FormularioConfirmarAnticipo, FormularioConfirmarReembolso, FormularioCorreccion,
   FormularioDecision, FormularioDecisionReembolso, FormularioEntregarAnticipo, FormularioExcedente, FormularioPago, FormularioPagoReembolso,
-  FormularioPresentarReembolso, FormularioRelacion, FormularioRevision,
+  FormularioAmpliarPlazo, FormularioCompraDividida, FormularioPresentarReembolso, FormularioRelacion, FormularioRevision,
 } from "@/components/Gastos";
 import { obtenerBaseDatos } from "@/lib/db";
-import { detalleGasto, marcarVisto, NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO } from "@/lib/gastos";
+import { detalleGasto, marcarVisto, NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ESTADO_GASTO, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO } from "@/lib/gastos";
 import { requerirSesion } from "@/lib/sesion-servidor";
 import { NOMBRE_RESULTADO_REVISION, textoComprobacion, textoEstadoGasto, textoRevisionAutorizacion } from "@/lib/datos-gasto";
 
@@ -36,6 +36,8 @@ const AVISO: Record<string, string> = {
   reembolso_recibido: "Confirmaste que recibiste el reembolso: queda liquidado.",
   cambio_parcial: "Devolución parcial recibida: entró a caja una sola vez. El anticipo sigue abierto por lo que falta.",
   relacion: "Decisión guardada. No cambia importes ni cierra la diferencia.",
+  plazo_ampliado: "Plazo ampliado con tu motivo. Si estaba vencido, el vencimiento queda en el historial.",
+  compra_dividida: "Decisión guardada con tu motivo. No cambia autorizaciones ni pagos anteriores.",
   revisado: "Revisión guardada desde tu cuenta. No cambia importes ni dinero, ni autoriza el reembolso.",
 };
 const TIPO_COMPROBANTE = { ticket: "Ticket", nota: "Nota", factura: "Factura" } as const;
@@ -106,7 +108,8 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
           </div>
         ) : null}
         {g.estado === "por_autorizar" && g.impedimento === null ? (
-          <FormularioDecision codigo={codigo} clave={g.clave} version={ultima.version} importe={pesos.format(Number(g.importe))} />
+          <FormularioDecision codigo={codigo} clave={g.clave} version={ultima.version} importe={pesos.format(Number(g.importe))}
+            sinAutorizar={d.compraDividida?.pendiente ? "Hay una posible compra dividida sin resolver: no se puede autorizar todavía. Rechazar sí se puede." : undefined} />
         ) : g.estado === "por_autorizar" && g.impedimento && g.impedimento !== "sin_facultad" ? (
           <p className="sub" data-testid="impedimento">{TEXTO_IMPEDIMENTO[g.impedimento]}</p>
         ) : null}
@@ -114,10 +117,12 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
           <FormularioPago codigo={codigo} clave={g.clave} version={ultima.version} autorizado={d.autorizado} origenes={d.puedePagar}
             proveedor={g.proveedor} hoy={hoyMx()} deAnticipo={d.excedenteDeAnticipo} />
         ) : null}
-        {d.entregarAnticipo && d.autorizado ? (
+        {d.entregarAnticipo && d.autorizado ? (d.entregarAnticipo.plazo ? (
           <FormularioEntregarAnticipo codigo={codigo} clave={g.clave} version={ultima.version} autorizado={d.autorizado}
-            lugares={d.entregarAnticipo.lugares} personas={d.entregarAnticipo.personas} />
-        ) : null}
+            lugares={d.entregarAnticipo.lugares} personas={d.entregarAnticipo.personas} plazo={d.entregarAnticipo.plazo} />
+        ) : (
+          <p className="aviso aviso-info" data-testid="sin-plazo-anticipo">La sucursal que paga no tiene plazos de anticipos configurados: no se entregan anticipos hasta que Dirección los configure.</p>
+        )) : null}
         {d.puedePedirExcedente && d.autorizado ? <FormularioExcedente codigo={codigo} clave={g.clave} autorizado={pesos.format(Number(d.autorizado))} /> : null}
         {d.puedeCorregir ? (
           <FormularioCorreccion codigo={codigo} clave={g.clave} version={ultima.version} categorias={d.categorias}
@@ -131,6 +136,18 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
             <dt>Entregado</dt><dd data-testid="anticipo-entregado">{pesos.format(Number(d.anticipo.importe))} · {NOMBRE_ORIGEN[d.anticipo.lugar]}</dd>
             <dt>Entregó</dt><dd>{d.anticipo.entregadoPor} · {fechaHora.format(d.anticipo.en)}</dd>
             <dt>A cargo de</dt><dd data-testid="anticipo-recibe">{d.anticipo.recibe}{d.anticipo.recibidoEn ? ` · confirmó ${fechaHora.format(d.anticipo.recibidoEn)}` : " · falta que confirme que lo recibió"}</dd>
+            {d.anticipo.plazo ? (
+              <>
+                <dt>Comprobar a más tardar</dt>
+                <dd data-testid="plazo-comprobar">{fechaHora.format(d.anticipo.plazo.comprobarAntes)}
+                  {d.anticipo.plazo.vencidoComprobar ? <> · <span className="chip-estado chip-revocada" data-testid="vencido-comprobar">Vencido · por comprobar</span></> : null}</dd>
+                {d.anticipo.plazo.devolverAntes ? (
+                  <><dt>Devolver el cambio a más tardar</dt>
+                    <dd data-testid="plazo-cambio">{fechaHora.format(d.anticipo.plazo.devolverAntes)}
+                      {d.anticipo.plazo.vencidoCambio ? <> · <span className="chip-estado chip-revocada" data-testid="vencido-cambio">Vencido · cambio por devolver</span></> : null}</dd></>
+                ) : null}
+              </>
+            ) : <><dt>Plazo</dt><dd data-testid="sin-plazo">Sin plazo (entregado antes de que existieran los plazos; conserva sus condiciones)</dd></>}
             {d.anticipo.comprobado ? (
               <>
                 <dt>Pagado al proveedor</dt><dd data-testid="anticipo-gastado">{pesos.format(Number(d.anticipo.comprobado.gastado))}</dd>
@@ -153,6 +170,7 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
               </>
             ) : null}
           </dl>
+          {d.anticipo.plazo?.ampliar.length ? <FormularioAmpliarPlazo codigo={codigo} clave={g.clave} plazos={d.anticipo.plazo.ampliar} /> : null}
           {d.puedeConfirmarAnticipo ? <FormularioConfirmarAnticipo codigo={codigo} clave={g.clave} importe={d.anticipo.importe} /> : null}
           {d.puedeComprobarAnticipo ? (
             <FormularioComprobarAnticipo codigo={codigo} clave={g.clave} entregado={d.anticipo.importe} proveedor={g.proveedor} desde={hoyDe(d.anticipo.en)} hoy={hoyMx()} />
@@ -192,6 +210,33 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
           {d.sinComprobante ? <p className="sub" data-testid="sin-comprobante">Sin comprobante: «{d.sinComprobante.motivo}» · {d.sinComprobante.registradoPor} · {fechaHora.format(d.sinComprobante.en)}</p> : null}
           <p className="sub">Las fotos de los comprobantes se agregarán cuando se active el almacenamiento.</p>
           {d.puedeComprobar ? <FormularioComprobante codigo={codigo} clave={g.clave} /> : null}
+        </section>
+      ) : null}
+      {d.compraDividida ? (
+        <section className="tarjeta" aria-labelledby="t-compra-dividida" data-testid="compra-dividida">
+          <h2 id="t-compra-dividida" className="titulo-seccion">{d.compraDividida.pendiente ? "Posible compra dividida" : "Compra dividida: revisada"}</h2>
+          <p className="sub">Solicitudes del mismo día, con el mismo proveedor y alguna sucursal en común. Es solo una alerta: nada se liga solo.
+            {d.compraDividida.pendiente ? " Mientras no se resuelva, esta solicitud no se puede autorizar." : ""}</p>
+          <table className="tabla-simple">
+            <thead><tr><th>Clave</th><th>Proveedor</th><th>Importe</th><th>Estado</th><th>Revisión</th></tr></thead>
+            <tbody>
+              {d.compraDividida.miembros.map((m) => (
+                <tr key={m.clave} data-testid="miembro-compra">
+                  <td>{m.clave}{m.estaSolicitud ? " (esta)" : ""}</td>
+                  <td>{m.proveedor ?? "—"}</td>
+                  <td className="num">{pesos.format(Number(m.importe))}</td>
+                  <td>{NOMBRE_ESTADO_GASTO[m.estado]}{m.pagado ? " · pagado" : ""}</td>
+                  <td>{m.estaSolicitud ? "—" : m.pendiente ? "Sin resolver" : m.decision === "misma" ? "Misma compra" : m.decision === "independientes" ? "Compra independiente" : "Ya en la misma compra"}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot><tr><td colSpan={2}>Total revisado (cada solicitud una vez, sin rechazadas)</td><td className="num" data-testid="total-compra-dividida">{pesos.format(Number(d.compraDividida.total))}</td><td colSpan={2} /></tr></tfoot>
+          </table>
+          {d.compraDividida.pendiente && d.compraDividida.puedeResolver ? (
+            <FormularioCompraDividida codigo={codigo} clave={g.clave} total={pesos.format(Number(d.compraDividida.total))} />
+          ) : d.compraDividida.pendiente ? (
+            <p className="sub" data-testid="quien-resuelve-compra">La resuelve quien tenga facultad suficiente para el total ({pesos.format(Number(d.compraDividida.total))}) y en todas las sucursales involucradas.</p>
+          ) : null}
         </section>
       ) : null}
       {d.pago?.turnoCerrado ? (
@@ -366,6 +411,27 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
                 <tr><td data-etiqueta="Fecha y hora">{fechaHora.format(d.reembolsoDetalle.recibidoEn)}</td>
                   <td data-etiqueta="Qué pasó">Confirmó que recibió el reembolso</td><td data-etiqueta="Cuenta">{d.reembolsoDetalle.beneficiario}</td></tr>
               ) : null}
+              {(d.anticipo?.plazo?.vencimientos ?? []).map((v, i) => (
+                <tr key={`venc-${i}`} data-testid="plazo-historial">
+                  <td data-etiqueta="Fecha y hora">{fechaHora.format(v.en)}</td>
+                  <td data-etiqueta="Qué pasó">Venció el plazo {v.plazo === "comprobar" ? "para comprobar la compra" : "para devolver el cambio"} · no se cobra ni se descuenta nada</td>
+                  <td data-etiqueta="Cuenta">La plataforma</td>
+                </tr>
+              ))}
+              {(d.anticipo?.plazo?.ampliaciones ?? []).map((a, i) => (
+                <tr key={`ampl-${i}`} data-testid="plazo-historial">
+                  <td data-etiqueta="Fecha y hora">{fechaHora.format(a.en)}</td>
+                  <td data-etiqueta="Qué pasó">Amplió el plazo {a.plazo === "comprobar" ? "para comprobar" : "para devolver el cambio"}: de {fechaHora.format(a.anterior)} a {fechaHora.format(a.nuevo)} · «{a.motivo}»</td>
+                  <td data-etiqueta="Cuenta">{a.por}</td>
+                </tr>
+              ))}
+              {d.eventosCompra.map((e, i) => (
+                <tr key={`compra-${i}`} data-testid="compra-historial">
+                  <td data-etiqueta="Fecha y hora">{fechaHora.format(e.en)}</td>
+                  <td data-etiqueta="Qué pasó">{e.texto}</td>
+                  <td data-etiqueta="Cuenta">{e.por ?? "La plataforma"}</td>
+                </tr>
+              ))}
               {d.faltantes.filter((f) => f.decision).map((f) => (
                 <tr key={`rel-${f.clase}-${f.casoId}`} data-testid="relacion-historial">
                   <td data-etiqueta="Fecha y hora">{fechaHora.format(f.decision!.en)}</td>

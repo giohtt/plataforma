@@ -9,6 +9,7 @@ import { reporteVisitas } from "@/lib/reporte-visitas";
 import { abrirTurno, estadoTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
 import { crearBaseTemporal, URL_ADMIN } from "./bd-temporal";
+import { plazosDePrueba } from "./plazos-prueba";
 
 /**
  * Bloque 6, PR 6 (acordado el 27 nov 2026; solo datos ficticios; límites ficticios solo para la prueba): anticipos para
@@ -32,7 +33,7 @@ async function cuenta(nombre: string, rol: string) {
 }
 async function autorizado(importe: string, compraDe = "") {
   const r = await solicitarGasto(sql, rec, codigo, { concepto: `Compra ficticia ${importe}`, categoria: "prueba_limpieza", importe,
-    proveedor: "Ferretería ficticia", nota: "", pagaId: "", compraDe, envio: randomUUID() }, PRUEBAS);
+    proveedor: `Ferretería ficticia ${randomUUID().slice(0, 6)}`, /* uno por solicitud: no es posible compra dividida (5 dic 2026) */ nota: "", pagaId: "", compraDe, envio: randomUUID() }, PRUEBAS);
   if (!r.ok) throw new Error(r.error);
   const d = await decidirGasto(sql, enc, codigo, { clave: r.clave, version: 1, decision: "autorizado", motivo: "" }, PRUEBAS);
   if (!d.ok) throw new Error(d.error);
@@ -56,6 +57,7 @@ describe.skipIf(!URL_ADMIN)("anticipos para compras", () => {
     await cargarDatosPrueba(sql, { entorno: "pruebas" });
     codigo = `A${randomUUID().replace(/[^0-9]/g, "").slice(0, 3)}`;
     [{ id: sucursal }] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${"Anticipos " + codigo}, ${codigo}) returning id`;
+    await plazosDePrueba(sql, sucursal);
     rec = await cuenta("Recepción A", "recepcion");
     enc = await cuenta("Encargado A", "encargado");
     adm = await cuenta("Administración A", "administracion");

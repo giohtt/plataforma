@@ -27,6 +27,7 @@ type Tx = postgres.TransactionSql;
 
 const cent = (v: string | null | undefined) => (v === null || v === undefined ? 0 : Math.round(Number(v) * 100));
 const pesos = (c: number) => (c / 100).toFixed(2);
+const fechaCorta = (d: Date) => new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_City", dateStyle: "medium", timeStyle: "short" }).format(d);
 
 /** Grupo del resumen por estado: un gasto en uno solo (el primero que le aplica), aunque tenga varios pendientes. */
 export type GrupoEstado = "sin_autorizacion" | "reembolso" | "comprobante" | "comprobado";
@@ -82,6 +83,8 @@ export const TIPOS_APARTE = Object.keys(NOMBRE_APARTE) as TipoAparte[];
 /** Una partida de «Aparte» al corte: no se suma al total gastado. `paso` dice quién hizo el último paso y cuándo. */
 export type FilaAparte = {
   tipo: TipoAparte; clave: string; codigo: string; concepto: string; beneficiada: string; importe: string; estado: string;
+  /** Anticipo con su plazo vencido al corte (5 dic 2026). Desglose: ya está sumado en su tipo; no se suma otra vez. */
+  vencido?: boolean;
   paso: { que: string; por: string; en: Date };
 };
 export type FilaAnticipo = {
@@ -117,6 +120,8 @@ export type ReporteGastos = {
   total: Aparte;
   vistas: Record<Vista, Renglon[]>;
   aparte: Record<TipoAparte, Aparte>;
+  /** De los anticipos pendientes, los vencidos al corte: desglose incluido en `aparte`, no se vuelve a sumar. */
+  aparteVencidos: { anticiposPorComprobar: Aparte; cambioPorDevolver: Aparte };
   /** Cada partida de «Aparte», por tipo y en orden de registro (misma suma que `aparte`). */
   aparteDetalle: FilaAparte[];
   anticipos: FilaAnticipo[];
@@ -260,12 +265,15 @@ async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: D
   const anticiposAparte = await tx<{
     clave: string; codigo: string; concepto: string; beneficiada: string; importe: string; entregado_en: Date; recibe: string;
     confirmado: boolean; comprobado_en: Date | null; cambio: string; devuelto: string;
+    comprobar_antes: Date | null; devolver_antes: Date | null; vencido_comprobar: boolean; vencido_cambio: boolean;
   }[]>`
     select g.clave, b.codigo, v.concepto, b.nombre as beneficiada, a.importe::text as importe, a.en as entregado_en, ur.nombre as recibe,
            exists (select 1 from anticipo_recibido r where r.anticipo_id = a.id and r.en <= ${c}::text::timestamptz) as confirmado,
            k.en as comprobado_en, coalesce(k.cambio, 0)::text as cambio,
-           (select coalesce(sum(x.importe), 0) from anticipo_cambio x where x.anticipo_id = a.id and x.en <= ${c}::text::timestamptz)::numeric(12, 2)::text as devuelto
+           (select coalesce(sum(x.importe), 0) from anticipo_cambio x where x.anticipo_id = a.id and x.en <= ${c}::text::timestamptz)::numeric(12, 2)::text as devuelto,
+           p.comprobar_antes, p.devolver_antes, coalesce(p.vencido_comprobar, false) as vencido_comprobar, coalesce(p.vencido_cambio, false) as vencido_cambio
     from anticipo_gasto a join gasto g on g.id = a.gasto_id join sucursal b on b.id = g.sucursal_id
+    cross join lateral plazo_anticipo_al(a.id, ${c}::text::timestamptz) p
     join gasto_version v on v.gasto_id = g.id and v.version = a.version
     join usuario ur on ur.id = a.recibe
     left join anticipo_comprobado k on k.anticipo_id = a.id and k.en <= ${c}::text::timestamptz
@@ -286,12 +294,14 @@ async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: D
   for (const x of anticiposAparte) {
     const base = { clave: x.clave, codigo: x.codigo, concepto: x.concepto, beneficiada: x.beneficiada };
     if (!x.comprobado_en) {
-      aparteDetalle.push({ ...base, tipo: "anticiposPorComprobar", importe: x.importe,
-        estado: x.confirmado ? "Anticipo por comprobar" : "Anticipo entregado, falta que lo confirme quien lo recibe",
+      const plazo = x.comprobar_antes ? ` · ${x.vencido_comprobar ? "Vencido el" : "comprobar a más tardar el"} ${fechaCorta(x.comprobar_antes)}` : " · sin plazo";
+      aparteDetalle.push({ ...base, tipo: "anticiposPorComprobar", importe: x.importe, vencido: x.vencido_comprobar,
+        estado: (x.confirmado ? "Anticipo por comprobar" : "Anticipo entregado, falta que lo confirme quien lo recibe") + plazo,
         paso: { que: "Recibe", por: x.recibe, en: x.entregado_en } });
     } else if (cent(x.cambio) > cent(x.devuelto)) {
-      aparteDetalle.push({ ...base, tipo: "cambioPorDevolver", importe: pesos(cent(x.cambio) - cent(x.devuelto)),
-        estado: `Cambio por devolver (de ${pesos(cent(x.cambio))}; devuelto ${pesos(cent(x.devuelto))})`,
+      const plazo = x.devolver_antes ? ` · ${x.vencido_cambio ? "Vencido el" : "devolver a más tardar el"} ${fechaCorta(x.devolver_antes)}` : x.comprobar_antes ? "" : " · sin plazo";
+      aparteDetalle.push({ ...base, tipo: "cambioPorDevolver", importe: pesos(cent(x.cambio) - cent(x.devuelto)), vencido: x.vencido_cambio,
+        estado: `Cambio por devolver (de ${pesos(cent(x.cambio))}; devuelto ${pesos(cent(x.devuelto))})${plazo}`,
         paso: { que: "Comprobó", por: x.recibe, en: x.comprobado_en } });
     }
   }
@@ -301,6 +311,11 @@ async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: D
     const de = aparteDetalle.filter((x) => x.tipo === t);
     return [t, { n: de.length, importe: pesos(de.reduce((n, x) => n + cent(x.importe), 0)) }];
   })) as Record<TipoAparte, Aparte>;
+  const vencidosDe = (t: TipoAparte) => {
+    const de = aparteDetalle.filter((x) => x.tipo === t && x.vencido);
+    return { n: de.length, importe: pesos(de.reduce((n, x) => n + cent(x.importe), 0)) };
+  };
+  const aparteVencidos = { anticiposPorComprobar: vencidosDe("anticiposPorComprobar"), cambioPorDevolver: vencidosDe("cambioPorDevolver") };
 
   // Anticipos: entregados en el periodo, comprobados en el periodo o abiertos al corte. Entrega y comprobación aparte.
   const anticiposBd = await tx<(Omit<FilaAnticipo, "comprobado" | "excedente" | "estado" | "porDevolver"> & {
@@ -377,7 +392,7 @@ async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: D
     pago: r.r_origen ? { origen: r.r_origen, por: r.r_por!, en: r.r_en! } : null,
     recibidoEn: r.recibidoEn, estado: r.estado,
   }));
-  return { filas, total, vistas, aparte, aparteDetalle, anticipos, reembolsos };
+  return { filas, total, vistas, aparte, aparteVencidos, aparteDetalle, anticipos, reembolsos };
 }
 
 /**
@@ -475,6 +490,19 @@ async function historial(tx: Tx, claves: string[], corte: Date): Promise<EventoG
              u.nombre, null, 15 as o
       from g join pago_gasto p on p.gasto_id = g.id join relacion_gasto_diferencia x on x.pago_id = p.id
       join clave_diferencia k on k.clase = x.clase and k.caso_id = x.caso_id join usuario u on u.id = x.por
+      union all
+      -- Plazos de anticipos (5 dic 2026): ampliaciones y vencimientos, que se conservan aunque se amplíe.
+      select g.clave, x.en, 'Amplió el plazo ' || case when x.plazo = 'comprobar' then 'para comprobar' else 'para devolver el cambio' end
+                            || ' · «' || x.motivo || '»', u.nombre, null, 18 as o
+      from g join anticipo_gasto a on a.gasto_id = g.id join ampliacion_plazo_anticipo x on x.anticipo_id = a.id join usuario u on u.id = x.por
+      union all
+      select g.clave, z.en, 'Venció el plazo ' || case when z.plazo = 'comprobar' then 'para comprobar la compra' else 'para devolver el cambio' end
+                            || ' · no se cobra ni se descuenta nada', 'La plataforma', null, 19 as o
+      from g join anticipo_gasto a on a.gasto_id = g.id cross join lateral vencimientos_anticipo(a.id) z
+      union all
+      -- Posible compra dividida (5 dic 2026): la detección y la decisión posterior, por separado.
+      select g.clave, e.en, e.texto, coalesce(u.nombre, 'La plataforma'), null, 16 + e.orden as o
+      from g cross join lateral eventos_compra_dividida(g.id) e left join usuario u on u.id = e.por
     ) e where e.en <= ${c}::text::timestamptz order by e.clave, e.en, e.o`)].map((x) => ({ clave: x.clave, en: x.en, evento: x.evento, persona: x.persona, importe: x.importe }));
 }
 

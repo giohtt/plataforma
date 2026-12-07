@@ -59,7 +59,7 @@ describe.skipIf(!URL_ADMIN)("reporte de usuarios y asignaciones por sucursal", (
               values (${gabi}, 'autorizacion.gasto', ${ids.STG}, 300, 600, 'Prueba')`;
     const hugo = await usuario("Hugo Facultad Local"); // facultad de RPT con límite
     await sql`insert into facultad_otorgada (usuario_id, permiso, sucursal_id, limite_monto, limite_diario, motivo, otorgada_por)
-              values (${hugo}, 'autorizacion.gasto', ${ids.RPT}, 250, 500, 'Prueba', ${otorgante})`;
+              values (${hugo}, 'autorizacion.gasto', ${ids.RPT}, 250, 500, 'Prueba', ${await de("direccion.general")})`; // solo Dirección otorga (5 dic 2026)
   });
   afterAll(async () => cerrar?.());
 
@@ -121,7 +121,8 @@ describe.skipIf(!URL_ADMIN)("reporte de usuarios y asignaciones por sucursal", (
     expect(por["Ana Vigente"]).toBe("Otorgante Dirección");
     expect(por["Beto Dos Vías"]).toBeNull();
     expect(r.locales.find((a) => a.nombre === "Dani Revocada")).toMatchObject({ revocadoPor: "Otorgante Dirección" });
-    expect(r.facultades.find((f) => f.nombre === "Hugo Facultad Local")?.otorgadoPor).toBe("Otorgante Dirección");
+    // La facultad de gastos solo la otorga Dirección (5 dic 2026).
+    expect(r.facultades.find((f) => f.nombre === "Hugo Facultad Local")?.otorgadoPor).toBe("Dirección general (prueba)");
   });
 
   it("«Incluir anteriores» agrega vencidas, revocadas, programadas y de cuentas desactivadas, sin cambiar el total", async () => {

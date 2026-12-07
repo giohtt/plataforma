@@ -13,6 +13,7 @@ import { abrirTurno } from "@/lib/turnos";
 import { aplicarCambio } from "@/lib/usuarios";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
 import { crearBaseTemporal, URL_ADMIN } from "./bd-temporal";
+import { plazosDePrueba } from "./plazos-prueba";
 
 /**
  * Bloque 6, PR 9 (acordado el 28 nov 2026; solo datos ficticios; facultades ficticias solo dentro de la prueba): reporte
@@ -37,6 +38,7 @@ let t1: Date;
 async function sucursal(nombre: string) {
   const codigo = `${nombre[0]}${randomUUID().replace(/[^0-9]/g, "").slice(0, 3)}`;
   const [{ id }] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${`${nombre} ${codigo}`}, ${codigo}) returning id`;
+  await plazosDePrueba(sql, id);
   return { id, codigo };
 }
 async function cuenta(nombre: string, rol: string | null, sucursalId?: string) {
@@ -343,7 +345,7 @@ describe.skipIf(!URL_ADMIN)("reporte de gastos y gastos en caja", () => {
     const fila = (clave: string) => r.aparteDetalle.find((x) => x.clave === clave);
     expect(fila(claves.f)).toMatchObject({ tipo: "porAutorizar", concepto: "Papel ficticio", importe: "80.00", estado: "Por autorizar", paso: { que: "Solicitó", por: "Recepción RG" } });
     expect(fila(claves.g)).toMatchObject({ tipo: "rechazados", importe: "60.00", estado: "Rechazado · «Prueba: no procede»", paso: { que: "Rechazó", por: "Encargado RG" } });
-    expect(fila(claves.e)).toMatchObject({ tipo: "anticiposPorComprobar", importe: "100.00", estado: "Anticipo entregado, falta que lo confirme quien lo recibe", paso: { que: "Recibe", por: "Administración RG" } });
+    expect(fila(claves.e)).toMatchObject({ tipo: "anticiposPorComprobar", importe: "100.00", estado: expect.stringMatching(/^Anticipo entregado, falta que lo confirme quien lo recibe · comprobar a más tardar el /), vencido: false, paso: { que: "Recibe", por: "Administración RG" } });
     expect(r.aparteDetalle).toHaveLength(3);
     // Las partidas de «Aparte» no son gastos del total; por tipo, suman exactamente lo de «Aparte».
     for (const x of r.aparteDetalle) expect(r.filas.map((f) => f.clave)).not.toContain(x.clave);
@@ -377,7 +379,7 @@ describe.skipIf(!URL_ADMIN)("reporte de gastos y gastos en caja", () => {
     expect(await recibirCambioAnticipo(sql, rec2, S3.codigo, { clave: y, importe: "20" }, PRUEBAS)).toEqual({ ok: true, pendiente: "30.00" });
     const r2 = (await reporteGastos(sql, dir, { codigo: S3.codigo, desde: hoy(), hasta: hoy() }))!;
     expect(r2.aparteDetalle.find((z) => z.clave === x)).toMatchObject({ tipo: "autorizadosSinPagar", importe: "120.00", estado: "Autorizado sin pagar", paso: { que: "Autorizó", por: "Dirección RG" } });
-    expect(r2.aparteDetalle.find((z) => z.clave === y)).toMatchObject({ tipo: "cambioPorDevolver", importe: "30.00", estado: "Cambio por devolver (de 50.00; devuelto 20.00)" });
+    expect(r2.aparteDetalle.find((z) => z.clave === y)).toMatchObject({ tipo: "cambioPorDevolver", importe: "30.00", estado: expect.stringMatching(/^Cambio por devolver \(de 50.00; devuelto 20.00\) · devolver a más tardar el /) });
     expect(r2.aparte.autorizadosSinPagar).toEqual({ n: 1, importe: "120.00" });
     expect(r2.aparte.cambioPorDevolver).toEqual({ n: 1, importe: "30.00" });
 

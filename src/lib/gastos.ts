@@ -35,6 +35,7 @@ export type ErrorGasto =
   | "sin_permiso" | "no_encontrada" | "concepto" | "categoria" | "importe" | "proveedor" | "nota" | "sucursal_paga"
   | "compra" | "motivo" | "version" | "sin_cambio" | "repetida" | "bloqueado_produccion"
   | "decision" | "ya_decidido" | "propio" | "de_direccion" | "sin_facultad" | "limite" | "diario"
+  | "compra_dividida" | "no_resuelve_compra" | "sin_alerta" | "sin_plazo_anticipo" | "anticipo_vencido" | "plazo" | "no_amplia"
   | "no_autorizado" | "ya_pagado" | "origen" | "excede" | "fecha" | "cuenta" | "referencia" | "a_quien" | "autorizo"
   | "sin_turno" | "no_responsable" | "entrega_en_curso" | "comprobante" | "folio" | "no_excede"
   | "con_anticipo" | "lugar" | "recibe" | "no_recibe" | "anticipo_estado" | "cambio" | "devuelve" | "excedente_anticipo"
@@ -127,7 +128,11 @@ const RESUMEN = (db: Sql | Tx, usuarioId: string) => db`
          marca_gasto(${usuarioId}, g.id) as marca,
          revision_al(g.id, 'autorizacion', now()) as "revisionAutorizacion",
          revision_al(g.id, 'comprobante', now()) as "revisionComprobante",
-         (select x.que || ' · ' || x.por from ultimo_paso_ajeno(g.id, ${usuarioId}) x) as "ultimoPasoAjeno"
+         (select case when w.en is not null and (x.en is null or w.en > x.en) then 'Venció el plazo del anticipo · La plataforma'
+                      else x.que || ' · ' || x.por end
+          from (select 1) uno left join lateral (select * from ultimo_paso_ajeno(g.id, ${usuarioId})) x on true
+          left join lateral (select max(z.en) as en from anticipo_gasto a cross join lateral vencimientos_anticipo(a.id) z where a.gasto_id = g.id) w on true
+          where x.en is not null or w.en is not null) as "ultimoPasoAjeno"
   from gasto g
   left join gasto_ya_pagado yp on yp.gasto_id = g.id
   left join pago_gasto pg on pg.gasto_id = g.id
@@ -283,7 +288,7 @@ export type DetalleGasto = {
   /** Anticipo para la compra (bloque 6, PR 6), si se entregó. */
   anticipo: Anticipo | null;
   /** A quién y de dónde puede esta persona entregar un anticipo ahora (null si no puede). */
-  entregarAnticipo: { lugares: LugarAnticipo[]; personas: { id: string; nombre: string }[] } | null;
+  entregarAnticipo: OpcionesAnticipo | null;
   puedeConfirmarAnticipo: boolean;
   puedeComprobarAnticipo: boolean;
   puedeRecibirCambio: boolean;
@@ -307,6 +312,20 @@ export type DetalleGasto = {
    */
   faltantes: FaltanteSugerido[];
   puedeRelacionar: boolean;
+  /**
+   * Posible compra dividida (5 dic 2026): solicitudes del mismo día, proveedor y alguna sucursal en común que no están
+   * ya en la misma compra. Solo alerta; mientras haya alguna sin resolver no se autoriza. null: no hay ninguna.
+   */
+  compraDividida: CompraDividida | null;
+  /** Detecciones y decisiones de compra dividida, para el historial. */
+  eventosCompra: { en: Date; texto: string; por: string | null }[];
+};
+export type CompraDividida = {
+  pendiente: boolean;
+  /** Total revisado: cada solicitud una vez, en su versión vigente, sin rechazadas (la compra de esta y de las posibles partes sin resolver). */
+  total: string;
+  miembros: { clave: string; importe: string; proveedor: string | null; estado: EstadoGasto; pagado: boolean; estaSolicitud: boolean; pendiente: boolean; decision: "misma" | "independientes" | null }[];
+  puedeResolver: boolean;
 };
 export type FaltanteSugerido = {
   clase: "turno" | "retiro_esperado"; casoId: string; clave: string; importe: string; registrado: Date;
@@ -335,6 +354,17 @@ export type Anticipo = {
   cambios: { importe: string; recibidoPor: string; en: Date }[];
   devuelto: string;
   pendiente: string;
+  /**
+   * Plazos (5 dic 2026). null: anticipo entregado antes de los plazos; conserva sus condiciones («Sin plazo»).
+   * `vencimientos` se conservan aunque después se amplíe.
+   */
+  plazo: {
+    comprobarAntes: Date; devolverAntes: Date | null; vencidoComprobar: boolean; vencidoCambio: boolean;
+    vencimientos: { plazo: "comprobar" | "cambio"; en: Date }[];
+    ampliaciones: { plazo: "comprobar" | "cambio"; anterior: Date; nuevo: Date; motivo: string; por: string; en: Date }[];
+    /** Qué plazo puede ampliar esta persona ahora (Dirección de la sucursal que paga). */
+    ampliar: ("comprobar" | "cambio")[];
+  } | null;
 };
 
 /** Con qué orígenes puede esta persona pagar el gasto ahora mismo (servidor; la base lo vuelve a comprobar). */
@@ -445,7 +475,7 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
     recibeId: anticipoFila.recibeId, en: anticipoFila.en, recibidoEn: anticipoFila.recibidoEn,
     comprobado: anticipoFila.gastado ? { gastado: anticipoFila.gastado, cambio: anticipoFila.cambioComprobado!, excedente: anticipoFila.excedente!,
                                          excedenteClave: anticipoFila.excedenteClave, en: anticipoFila.comprobadoEn! } : null,
-    cambios: [], devuelto: "0.00", pendiente: "0.00",
+    cambios: [], devuelto: "0.00", pendiente: "0.00", plazo: null,
   } : null;
   if (anticipo && anticipoFila) {
     anticipo.cambios = [...await sql<Anticipo["cambios"]>`
@@ -454,6 +484,7 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
     const devuelto = anticipo.cambios.reduce((n, c) => n + Math.round(Number(c.importe) * 100), 0);
     anticipo.devuelto = (devuelto / 100).toFixed(2);
     anticipo.pendiente = anticipo.comprobado ? ((Math.round(Number(anticipo.comprobado.cambio) * 100) - devuelto) / 100).toFixed(2) : "0.00";
+    anticipo.plazo = await plazoDeAnticipo(sql, usuarioId, anticipoFila.id);
   }
   const entregar = anticipo ? null : await opcionesAnticipo(sql, usuarioId, g.id);
   const lugarCambio = anticipo && Number(anticipo.pendiente) > 0 && anticipo.recibeId !== usuarioId
@@ -477,11 +508,14 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
   const [{ relaciona }] = await sql<{ relaciona: boolean }[]>`
     select exists (select 1 from perfiles_en_sucursal(${usuarioId}, ${g.pagaId}) r where r = 'direccion')
            and tiene_permiso(${usuarioId}, 'gasto.consultar', ${g.pagaId}) as relaciona`;
+  const compraDividida = await detalleCompraDividida(sql, usuarioId, g.id);
+  const eventosCompra = await sql<DetalleGasto["eventosCompra"]>`
+    select e.en, e.texto, u.nombre as por from eventos_compra_dividida(${g.id}) e left join usuario u on u.id = e.por order by e.en, e.orden`;
   const { sucursalId, pagaId, ...resto } = g;
   void pagaId;
   void sucursalId;
   return {
-    revisiones: [...revisiones], revisar, faltantes, puedeRelacionar: relaciona && faltantes.length > 0,
+    revisiones: [...revisiones], revisar, faltantes, puedeRelacionar: relaciona && faltantes.length > 0, compraDividida, eventosCompra: [...eventosCompra],
     gasto: { ...resto, partes: [...partes], totalCompra: total }, versiones: [...versiones], decisiones: [...decisiones], puedenDecidir,
     puedeCorregir: g.propia && !pago && !anticipoFila && !op.deAnticipo, categorias: [...categorias],
     pago: pago ?? null, yaPagado: yaPagado ?? null, comprobantes: [...comprobantes], sinComprobante: sinComprobante ?? null,
@@ -553,6 +587,146 @@ export async function revisarGasto(
     await tx`insert into revision_gasto (gasto_id, asunto, resultado, motivo, por) values (${g.id}, ${asunto}, ${resultado}, ${motivo || null}, ${usuarioId})`;
     return { ok: true as const };
   });
+}
+
+/**
+ * Anticipos vencidos de los que se avisa a esta persona (5 dic 2026): los que recibió, los que autorizó y, si es
+ * Dirección de la sucursal que paga, todos los de esa sucursal. Nada se cobra ni se descuenta.
+ */
+export async function anticiposVencidosParaAviso(sql: Sql, usuarioId: string): Promise<{ clave: string; codigo: string; aCargo: boolean; que: string }[]> {
+  return [...await sql<{ clave: string; codigo: string; aCargo: boolean; que: string }[]>`
+    select g.clave, s.codigo, a.recibe = ${usuarioId} as "aCargo",
+           case when p.vencido_comprobar then 'por comprobar' else 'cambio por devolver' end as que
+    from anticipo_gasto a join gasto g on g.id = a.gasto_id join sucursal s on s.id = g.sucursal_paga_id
+    cross join lateral plazo_anticipo_al(a.id, now()) p
+    where (p.vencido_comprobar or p.vencido_cambio)
+      and (a.recibe = ${usuarioId}
+           or exists (select 1 from decision_gasto d where d.gasto_id = a.gasto_id and d.version = a.version and d.decision = 'autorizado' and d.por = ${usuarioId})
+           or direccion_vigente_en(${usuarioId}, false, g.sucursal_paga_id))
+    order by a.recibe = ${usuarioId} desc, g.clave
+    limit 50`];
+}
+
+async function plazoDeAnticipo(db: Sql | Tx, usuarioId: string, anticipoId: string): Promise<Anticipo["plazo"]> {
+  const [p] = await db<{ comprobar: Date | null; devolver: Date | null; por_comprobar: boolean; por_devolver: string; vc: boolean; vd: boolean; direccion: boolean }[]>`
+    select p.comprobar_antes as comprobar, p.devolver_antes as devolver, p.por_comprobar, p.por_devolver::text, p.vencido_comprobar as vc, p.vencido_cambio as vd,
+           direccion_vigente_en(${usuarioId}, false, (select g.sucursal_paga_id from anticipo_gasto a join gasto g on g.id = a.gasto_id where a.id = ${anticipoId})) as direccion
+    from plazo_anticipo_al(${anticipoId}, now()) p`;
+  if (!p?.comprobar) return null;
+  const vencimientos = await db<{ plazo: "comprobar" | "cambio"; en: Date }[]>`select plazo, en from vencimientos_anticipo(${anticipoId}) order by en`;
+  const ampliaciones = await db<NonNullable<Anticipo["plazo"]>["ampliaciones"]>`
+    select x.plazo, x.anterior, x.nuevo, x.motivo, u.nombre as por, x.en from ampliacion_plazo_anticipo x join usuario u on u.id = x.por
+    where x.anticipo_id = ${anticipoId} order by x.en`;
+  const ampliar: ("comprobar" | "cambio")[] = [];
+  if (p.direccion && p.por_comprobar) ampliar.push("comprobar");
+  if (p.direccion && p.devolver && Number(p.por_devolver) > 0) ampliar.push("cambio");
+  return { comprobarAntes: p.comprobar, devolverAntes: p.devolver, vencidoComprobar: p.vc, vencidoCambio: p.vd,
+           vencimientos: [...vencimientos], ampliaciones: [...ampliaciones], ampliar };
+}
+
+/**
+ * Ampliar el plazo de un anticipo (5 dic 2026): solo Dirección vigente en la sucursal que paga, hacia adelante, sobre el
+ * plazo vigente y con motivo. El vencimiento anterior, si lo hubo, se conserva en el historial.
+ */
+export async function ampliarPlazoAnticipo(
+  sql: Sql, usuarioId: string, codigo: string, d: { clave: string; plazo: string; fecha: string; hora: string; motivo: string },
+  { entorno }: { entorno: Entorno },
+): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  if (!CODIGO.test(codigo) || !CLAVE.test(d.clave)) return { ok: false, error: "no_encontrada" };
+  if (d.plazo !== "comprobar" && d.plazo !== "cambio") return { ok: false, error: "plazo" };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.fecha) || !/^\d{2}:\d{2}$/.test(d.hora)) return { ok: false, error: "fecha" };
+  const motivo = d.motivo.trim();
+  if (motivo.length < 5 || motivo.length > 300) return { ok: false, error: "motivo" };
+  return sql.begin(async (tx) => {
+    const g = await gastoParaAnticipo(tx, usuarioId, codigo, d.clave);
+    if (!g) return { ok: false as const, error: "no_encontrada" as const };
+    const [a] = await tx<{ id: string }[]>`select id from anticipo_gasto where gasto_id = ${g.id} for update`;
+    if (!a) return { ok: false as const, error: "no_encontrada" as const };
+    const plazo = await plazoDeAnticipo(tx, usuarioId, a.id);
+    const cual = d.plazo as "comprobar" | "cambio";
+    if (!plazo?.ampliar.includes(cual)) return { ok: false as const, error: "no_amplia" as const };
+    const anterior = d.plazo === "comprobar" ? plazo.comprobarAntes : plazo.devolverAntes!;
+    const [{ nuevo }] = await tx<{ nuevo: Date }[]>`
+      select (${d.fecha}::date + ${d.hora}::time) at time zone (select zona_horaria from sucursal where id = ${g.sucursal_paga_id}) as nuevo`;
+    if (nuevo.getTime() <= anterior.getTime()) return { ok: false as const, error: "plazo" as const };
+    // El plazo anterior se toma de la base (precisión completa), no del navegador.
+    await tx`insert into ampliacion_plazo_anticipo (anticipo_id, plazo, anterior, nuevo, motivo, por)
+             select ${a.id}, ${d.plazo}, case when ${d.plazo} = 'comprobar' then p.comprobar_antes else p.devolver_antes end, ${nuevo}, ${motivo}, ${usuarioId}
+             from plazo_anticipo_al(${a.id}, now()) p`;
+    return { ok: true as const };
+  });
+}
+
+async function detalleCompraDividida(db: Sql | Tx, usuarioId: string, gastoId: string): Promise<CompraDividida | null> {
+  const posibles = await db<{ otro: string; decision: "misma" | "independientes" | null }[]>`
+    select otro_id as otro, decision from posible_compra_dividida(${gastoId})`;
+  if (!posibles.length) return null;
+  const pendientes = new Set(posibles.filter((p) => p.decision === null).map((p) => p.otro));
+  const decididas = new Map(posibles.map((p) => [p.otro, p.decision]));
+  // La compra de esta solicitud y la de cada posible parte: cada gasto una sola vez.
+  const miembros = await db<{ id: string; clave: string; importe: string; proveedor: string | null; estado: EstadoGasto; pagado: boolean; propia: boolean }[]>`
+    with ids as (
+      select gastos_de_la_compra(${gastoId}) as id
+      union select gastos_de_la_compra(p.otro_id) from posible_compra_dividida(${gastoId}) p
+    )
+    select g.id, g.clave, v.importe::text as importe, v.proveedor,
+           case when exists (select 1 from gasto_ya_pagado y where y.gasto_id = g.id) then 'sin_autorizacion_previa'
+                else coalesce((select d.decision from decision_gasto d where d.gasto_id = g.id and d.version = v.version), 'por_autorizar') end as estado,
+           exists (select 1 from pago_gasto p where p.gasto_id = g.id) as pagado, g.id = ${gastoId} as propia
+    from ids join gasto g on g.id = ids.id
+    join lateral (select version, importe, proveedor from gasto_version x where x.gasto_id = g.id order by x.version desc limit 1) v on true
+    order by g.solicitado_en, g.clave`;
+  const [r] = await db<{ total: string; puede: boolean }[]>`
+    select (select total::text from revision_compra_dividida(${gastoId})) as total,
+           puede_resolver_compra_dividida(${usuarioId}, ${gastoId}) as puede`;
+  const total = pendientes.size ? r.total
+    : (miembros.filter((m) => m.estado !== "rechazado").reduce((n, m) => n + Math.round(Number(m.importe) * 100), 0) / 100).toFixed(2);
+  return {
+    pendiente: pendientes.size > 0, total,
+    miembros: miembros.map((m) => ({ clave: m.clave, importe: m.importe, proveedor: m.proveedor, estado: m.estado, pagado: m.pagado, estaSolicitud: m.propia,
+                                     pendiente: pendientes.has(m.id), decision: decididas.get(m.id) ?? null })),
+    puedeResolver: r.puede,
+  };
+}
+
+/**
+ * Resolver la posible compra dividida (5 dic 2026): «Misma compra» o «Compras independientes», con motivo, para todas
+ * las posibles partes sin resolver a la vez (un lote). Solo quien tiene facultad suficiente para el total y en todas
+ * las sucursales involucradas. Vale para las versiones revisadas; no toca autorizaciones ni pagos anteriores.
+ */
+export async function resolverCompraDividida(
+  sql: Sql, usuarioId: string, codigo: string, d: { clave: string; decision: string; motivo: string }, { entorno }: { entorno: Entorno },
+): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  if (!CODIGO.test(codigo) || !CLAVE.test(d.clave)) return { ok: false, error: "no_encontrada" };
+  if (d.decision !== "misma" && d.decision !== "independientes") return { ok: false, error: "decision" };
+  const motivo = d.motivo.trim();
+  if (motivo.length < 5 || motivo.length > 300) return { ok: false, error: "motivo" };
+  try {
+    return await sql.begin(async (tx) => {
+      const s = await sucursalDe(tx, usuarioId, codigo);
+      if (!s) return { ok: false as const, error: "no_encontrada" as const };
+      const [g] = await tx<{ id: string }[]>`
+        select id from gasto where clave = ${d.clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) for update`;
+      if (!g) return { ok: false as const, error: "no_encontrada" as const };
+      const pend = await tx<{ otro: string }[]>`select otro_id as otro from posible_compra_dividida(${g.id}) where decision_id is null`;
+      if (!pend.length) return { ok: false as const, error: "sin_alerta" as const };
+      const [{ puede }] = await tx<{ puede: boolean }[]>`select puede_resolver_compra_dividida(${usuarioId}, ${g.id}) as puede`;
+      if (!puede) return { ok: false as const, error: "no_resuelve_compra" as const };
+      const [{ total }] = await tx<{ total: string }[]>`select total::text from revision_compra_dividida(${g.id})`;
+      const [{ lote }] = await tx<{ lote: string }[]>`select gen_random_uuid() as lote`;
+      for (const p of pend) {
+        await tx`insert into compra_dividida_decision (lote, gasto_id, gasto_version, otro_id, otro_version, decision, motivo, total, por)
+                 values (${lote}, ${g.id}, (select version from version_vigente_gasto(${g.id})), ${p.otro},
+                         (select version from version_vigente_gasto(${p.otro})), ${d.decision}, ${motivo}, ${total}, ${usuarioId})`;
+      }
+      return { ok: true as const };
+    });
+  } catch (e) {
+    if (e instanceof Error && "code" in e && (e.code === "40001" || e.code === "23514")) return { ok: false, error: "version" };
+    throw e;
+  }
 }
 
 async function faltantesDelPago(db: Sql | Tx, gastoId: string): Promise<FaltanteSugerido[]> {
@@ -708,6 +882,10 @@ export async function decidirGasto(
         select impedimento_decision_gasto(${usuarioId}, ${g.id}) as impedimento`;
       if (impedimento === "no_encontrado") return { ok: false as const, error: "no_encontrada" as const };
       if (impedimento) return { ok: false as const, error: impedimento };
+      if (d.decision === "autorizado") {
+        const [{ pendiente }] = await tx<{ pendiente: boolean }[]>`select compra_dividida_pendiente(${g.id}) as pendiente`;
+        if (pendiente) return { ok: false as const, error: "compra_dividida" as const };
+      }
       const [f] = await tx<{ facultad_id: string; sin_limite: boolean; limite_monto: string | null; limite_diario: string | null }[]>`
         select facultad_id, sin_limite, limite_monto, limite_diario from facultad_gasto(${usuarioId}, ${g.sucursal_id})`;
       await tx`insert into decision_gasto (gasto_id, version, decision, importe, por, motivo, facultad_id, sin_limite, limite_monto, limite_diario)
@@ -1027,7 +1205,14 @@ async function responsableVigente(db: Sql | Tx, usuarioId: string, sucursalId: s
 }
 
 /** De qué lugares y a quién puede esta persona entregar un anticipo ahora (null si no puede). */
-async function opcionesAnticipo(db: Sql | Tx, usuarioId: string, gastoId: string): Promise<{ lugares: LugarAnticipo[]; personas: { id: string; nombre: string }[] } | null> {
+export type OpcionesAnticipo = {
+  lugares: LugarAnticipo[];
+  /** `vencido`: clave del anticipo vencido a su cargo (no se le entrega otro). */
+  personas: { id: string; nombre: string; vencido: string | null }[];
+  /** Plazos vigentes de la sucursal que paga; null: sin configurar (no se entregan anticipos). */
+  plazo: { horasComprobar: number; horasCambio: number } | null;
+};
+async function opcionesAnticipo(db: Sql | Tx, usuarioId: string, gastoId: string): Promise<OpcionesAnticipo | null> {
   const [g] = await db<{ paga: string; autorizado: string | null; por: string | null; libre: boolean }[]>`
     select g.sucursal_paga_id as paga, d.importe::text as autorizado, d.por,
            not exists (select 1 from pago_gasto p where p.gasto_id = g.id) and not exists (select 1 from anticipo_gasto a where a.gasto_id = g.id) as libre
@@ -1041,12 +1226,16 @@ async function opcionesAnticipo(db: Sql | Tx, usuarioId: string, gastoId: string
   const lugares: LugarAnticipo[] = [];
   for (const l of LUGARES) if (await responsableVigente(db, usuarioId, g.paga, l)) lugares.push(l);
   if (!lugares.length) return null;
-  const personas = await db<{ id: string; nombre: string }[]>`
-    select u.id, u.nombre from usuario u
+  const personas = await db<{ id: string; nombre: string; vencido: string | null }[]>`
+    select u.id, u.nombre,
+           (select g2.clave from anticipos_vencidos_de(u.id) x(id) join anticipo_gasto a on a.id = x.id join gasto g2 on g2.id = a.gasto_id
+            order by g2.clave limit 1) as vencido
+    from usuario u
     where u.id <> ${usuarioId} and u.activo and tiene_permiso(u.id, 'gasto.pagar', ${g.paga})
       and (u.id <> ${g.por} or exists (select 1 from perfiles_en_sucursal(u.id, ${g.paga}) r where r = 'direccion'))
     order by u.nombre`;
-  return personas.length ? { lugares, personas: [...personas] } : null;
+  const [p] = await db<{ horas_comprobar: number; horas_cambio: number }[]>`select horas_comprobar, horas_cambio from plazo_anticipo_vigente(${g.paga})`;
+  return personas.length ? { lugares, personas: [...personas], plazo: p ? { horasComprobar: p.horas_comprobar, horasCambio: p.horas_cambio } : null } : null;
 }
 
 async function gastoParaAnticipo(tx: Tx, usuarioId: string, codigo: string, clave: string) {
@@ -1083,6 +1272,9 @@ export async function entregarAnticipo(
       if (!r) return { ok: false as const, error: "no_responsable" as const };
       const op = await opcionesAnticipo(tx, usuarioId, g.id);
       if (!op?.personas.some((p) => p.id === d.recibe)) return { ok: false as const, error: "recibe" as const };
+      // Plazos (5 dic 2026): sin plazos en la sucursal no se entrega; a quien tiene uno vencido, tampoco.
+      if (!op.plazo) return { ok: false as const, error: "sin_plazo_anticipo" as const };
+      if (op.personas.find((p) => p.id === d.recibe)!.vencido) return { ok: false as const, error: "anticipo_vencido" as const };
       const [n] = await tx<{ id: string }[]>`
         insert into anticipo_gasto (gasto_id, version, lugar, importe, entregado_por, recibe)
         values (${g.id}, ${v.version}, ${lugar}, ${a.importe}, ${usuarioId}, ${d.recibe}) returning id`;
