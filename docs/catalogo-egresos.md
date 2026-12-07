@@ -1,6 +1,6 @@
 # Catálogo operativo de egresos (decisión 9 del bloque 6)
 
-Estado: **Propuesta**, revisada por Dirección el 7 dic 2026 (11:46, 11:50 y 12:20). Dirección aprobó como base la estructura y los ajustes del 7 dic. Las reglas marcadas **Acordado** ya no requieren otra aprobación. **No se ha programado ni cargado nada.** Mientras tanto siguen las cinco categorías «(de prueba)».
+Estado: **Propuesta**, revisada por Dirección el 7 dic 2026 (11:46, 11:50, 12:20 y 12:41). Dirección aprobó como base la estructura y los ajustes del 7 dic. Las reglas marcadas **Acordado** ya no requieren otra aprobación. **No se ha programado ni cargado nada.** Mientras tanto siguen las cinco categorías «(de prueba)».
 
 Este es el **catálogo operativo de egresos**: clasifica las salidas de dinero para operar y comparar sucursales. **No es contabilidad.** No genera asientos, cargos ni abonos, no calcula utilidad y no decide cómo se contabiliza nada. Más adelante se vinculará con el catálogo contable completo; esa correspondencia se diseña aparte.
 
@@ -110,30 +110,37 @@ Anticipos, cambio devuelto, reembolsos, retiros, depósitos bancarios y transfer
 - **Dirección general puede marcar otras cuentas como restringidas**, con vista previa, motivo e historial. **Quitar la restricción** también exige confirmación expresa en la vista previa, porque desde ese momento lo registrado ahí queda visible para quien consulta los gastos.
 - **Se permiten remuneraciones en efectivo**, pero solo las paga la **responsable vigente del lugar** (bolsa o cajón) que además tenga el **permiso expreso**. Ese permiso **nunca se da automáticamente**. Antes de programarlo, se presenta a Dirección cómo cuadra la caja (abajo).
 
-**Propuesta: permiso «Consultar egresos restringidos».**
-- **Quién lo otorga y lo quita:** solo **Dirección general**, la misma que administra el catálogo y marca las cuentas restringidas. Lleva vista previa, motivo e historial que no se edita. Tener el permiso de asignar roles no basta, y nadie se lo otorga a sí mismo.
-- **No viene en ningún perfil**, salvo Dirección:
-  - Dirección general ve lo restringido de todas las sucursales.
-  - Dirección de una sucursal ve lo restringido de esa sucursal.
-  - Recepción, Encargado, Administración y Gestión administrativa solo lo tienen si Dirección general se lo otorga a esa persona.
-- **Alcance de cada otorgamiento:** sucursales (una, varias o todas), cuentas restringidas que cubre (todas o algunas, por ejemplo solo 12.01) y vigencia con inicio y fin opcional. Se revoca en cualquier momento y el efecto es inmediato. Lo que alguien ya descargó antes no se puede recuperar, así que la vista previa lo advierte.
-- **Qué permite:** ver los egresos restringidos dentro de su alcance, en pantalla, búsquedas, bandejas, comprobantes, historiales, Excel y PDF.
-- **Qué no permite por sí solo:** solicitar, autorizar, pagar ni comprobar. Para eso hace falta además el permiso o la facultad normal de esa acción, y para pagar en efectivo, ser la responsable vigente del lugar.
-- **Quién tiene el permiso** se ve en la ficha de la persona y en «Tus accesos vigentes». Que alguien lo tenga no es información restringida; lo restringido son los movimientos.
-- Si nadie con el permiso tiene facultad para autorizar en esa sucursal, la solicitud queda pendiente y llega a Dirección.
+**Acordado (12:41): permiso «Consultar egresos restringidos».**
+- **Ningún perfil lo recibe automáticamente, tampoco Dirección.** Dirección general lo concede **expresamente**, por cuentas restringidas (todas o algunas), sucursales (una, varias o todas) y vigencia (inicio y fin opcional). Lleva vista previa, motivo e historial que no se edita. Tener el permiso de asignar roles no basta.
+- **Dirección general puede otorgárselo a sí misma** con el mismo otorgamiento expreso. Así **Dirección general tiene acceso a todo**: todas las cuentas, todas las sucursales y sin fecha de fin, con registro de cuándo y por qué. La plataforma siempre permite a Dirección general hacer ese otorgamiento propio, de modo que nunca queda fuera.
+- Al marcar una cuenta como restringida, la vista previa avisa si quien la marca todavía no tiene acceso a ella.
+- **Consultar no permite por sí solo autorizar, pagar ni descargar.** Para eso se necesitan también la facultad o el permiso de esa acción. Excel y PDF siguen pidiendo su **permiso de descarga independiente**.
+- Se revoca en cualquier momento con efecto inmediato. Lo que alguien descargó antes no se puede recuperar, y la vista previa lo advierte.
+- Quién tiene el permiso se ve en la ficha de la persona y en «Tus accesos vigentes»; lo restringido son los movimientos, no el permiso.
 
-**Propuesta: cómo cuadra la caja sin revelar beneficiarios ni detalles salariales.**
-- El efectivo se mueve igual que cualquier gasto pagado de la bolsa: **la salida baja el esperado una sola vez**. En el cajón se registra, y su esperado sigue sin calcularse mientras falten los datos de Open Desk.
-- **Quien no tiene el permiso** ve en el turno, en el cierre, en el reporte de caja, en Excel y en PDF **un solo renglón agregado**: «Salidas restringidas · $X». No ve cuántas son, ni claves, concepto, subcuenta, periodo, persona, proveedor, nota ni comprobantes. Así puede cuadrar sin conocer ningún pago individual.
-- **Quien tiene el permiso** ve el detalle de cada salida.
-- El conteo a ciegas, las diferencias y el cierre no cambian. Si una diferencia se relaciona con una salida restringida, quien no tiene el permiso ve «Relacionada con una salida restringida».
-- Límite que hay que conocer: si en un turno hubo **una sola** salida restringida, el renglón agregado muestra su importe, aunque no a quién se le pagó ni por qué. Es inevitable si la caja tiene que cuadrar en efectivo; la alternativa es pagarla por transferencia.
-- Ejemplo ficticio. Turno de Tenango: contado al abrir $0, cobros en efectivo $3,000, gasto de limpieza $200 y un pago restringido de $1,500.
-  - Sin el permiso se ve: Entradas $3,000 · Gastos pagados $200 · **Salidas restringidas $1,500** · Esperado **$1,300**.
-  - Con el permiso, además, el detalle: «12.01.01 Sueldos · 16–30 nov · $1,500», con su clave y su comprobante.
-- **Clave aparte** para egresos restringidos (por ejemplo, `TEN-R1`), para que los huecos en la numeración de los gastos visibles (TEN-G…) no delaten que existe un pago restringido. Cambia la regla de la clave (TEN-G1) solo para lo restringido, así que necesita aprobación de Dirección.
-- Los egresos restringidos **no se pagan con anticipo**: se pagan directamente. Así se evita que el aviso de anticipo vencido o «Fuera de caja» revele algo.
-- Pruebas: cada salida (turno, cierre, reporte de caja, Excel, PDF, búsqueda, bandeja, historial, enlace directo) se comprobará con una cuenta sin el permiso y con otra que sí lo tenga.
+**Acordado (12:41): cuadre de caja.**
+- Quien no tiene el permiso ve **un solo renglón agregado, «Salidas restringidas · $X»**, sin beneficiarios, claves ni detalles, en el turno, el cierre, el reporte de caja, Excel y PDF. Quien sí lo tiene ve el detalle.
+- Dirección entiende que, si en un turno hubo una sola salida restringida, su importe puede deducirse.
+- En la **bolsa**, la salida baja el esperado una sola vez. En el **cajón** se registra sin inventar un esperado mientras falten los datos de Open Desk.
+- El conteo a ciegas, las diferencias y el cierre no cambian. Una diferencia relacionada se muestra como «Relacionada con una salida restringida».
+- **Se conservan las claves existentes** (TEN-G…). Una clave aparte para lo restringido **no está aprobada**.
+
+**Propuesta: un gasto que se vuelve restringido después de registrado** (por reclasificación o porque Dirección general marca su cuenta):
+- **No se crea otro gasto ni otro pago.** Conserva su clave, sus versiones, su autorización, su pago y sus comprobantes, tal como están.
+- La vista previa muestra cuántos gastos y partidas quedan restringidos, de qué sucursales, y qué personas dejan de verlos. También advierte que lo descargado antes no se puede recuperar.
+- **Desde ese momento**, para quien no tiene el permiso:
+  - El gasto desaparece de listas, búsquedas, bandejas, avisos y enlaces directos («No encontrada»).
+  - En su historial y en el de la caja aparece solo como restringido, sin concepto, subcuenta ni importe individual.
+  - En la caja, su salida pasa al renglón agregado «Salidas restringidas», y el cuadre del turno no cambia.
+  - Los archivos nuevos (Excel y PDF), **aunque el corte sea anterior**, ya no lo detallan; llevan la leyenda «No incluye egresos de acceso restringido».
+  - El acceso se evalúa al consultar; la clasificación, al corte.
+- Quien tiene el permiso sigue viendo todo, incluido el historial de cuándo y por qué quedó restringido.
+- **Hacia afuera** (quitar la restricción o reclasificar fuera de ella) exige confirmación expresa y muestra lo que quedará visible.
+- Como las claves se conservan, puede notarse un hueco en la numeración TEN-G; no revela el concepto ni el importe.
+
+**Falta decidir:** si un egreso restringido puede pagarse con **anticipo**. No está aprobado prohibirlo. Si se permite, habría que mostrar «Fuera de caja» y el aviso de anticipo vencido sin revelar el detalle.
+
+**Pruebas:** cada salida (turno, cierre, reporte de caja, Excel, PDF, búsqueda, bandeja, historial y enlace directo) se comprobará con una cuenta sin el permiso y con otra que sí lo tenga.
 
 ## 5. Periodo que cubre
 
@@ -166,12 +173,15 @@ Anticipos, cambio devuelto, reembolsos, retiros, depósitos bancarios y transfer
 **Propuesta:**
 - Con un importe distinto, quien paga captura el desglose real del comprobante, sin que la plataforma proponga uno.
 - Con una sola partida, lo pagado va completo a esa subcuenta.
-- **Cambio en lo comprado, antes de pagar:** quien solicitó corrige la solicitud (versión nueva) y esa versión se autoriza como cualquier otra.
-- **Cambio en lo comprado, al pagar o al comprobar un anticipo:**
-  - Se registra lo realmente comprado, marcado «Cambio en lo comprado · por autorizar».
-  - Lo resuelve, con motivo, quien tenga facultad suficiente para el gasto, nunca quien pagó o recibió el anticipo (salvo Dirección con lo propio). Puede aprobar el cambio, o bien reclasificarlo si solo fue clasificación (esto, Dirección).
-  - Mientras no se resuelva, el gasto aparece «Por revisar» y se reporta con lo realmente pagado, marcado.
-  - Si se pagó más, sigue su regla actual: el excedente se autoriza aparte.
+
+**Acordado (12:41):**
+- **Cambio real que aún no se paga:** requiere **nueva autorización antes de entregar dinero**. Quien solicitó corrige la solicitud (versión nueva) y esa versión se autoriza como cualquier otra.
+- **Cambio real ya pagado** (al pagar o al comprobar un anticipo): se registra lo que ocurrió y queda **«Cambio en lo comprado · por revisar»** para revisión posterior. **No se presenta como autorización previa** ni vuelve a descontar el dinero.
+
+**Propuesta:**
+- La revisión posterior la hace, con motivo, quien tenga facultad suficiente para el gasto, nunca quien pagó o recibió el anticipo (salvo Dirección con lo propio). Puede darlo por revisado o, si solo fue clasificación, pedir a Dirección la reclasificación.
+- Mientras tanto, se reporta con lo realmente pagado, marcado «Por revisar».
+- Si se pagó más, sigue su regla actual: el excedente se autoriza aparte.
 - Nunca se agrega una partida restringida a un gasto que no lo era: se rechaza y se pide una solicitud aparte.
 - El excedente sigue su regla actual: otra solicitud de la misma compra.
 - Los límites, el acumulado diario y la compra dividida siguen usando el total, como hoy.
@@ -189,7 +199,8 @@ Anticipos, cambio devuelto, reembolsos, retiros, depósitos bancarios y transfer
 **Propuesta:**
 - Se reclasifica por partida.
 - «Otros · por clasificar» pide explicación al registrar y aparece en una bandeja de Dirección («Por clasificar») hasta que se reclasifica o se confirma.
-- Si se reclasifica hacia una cuenta restringida, el gasto queda restringido desde ese momento. Hacia afuera de una cuenta restringida, solo con confirmación expresa en la vista previa.
+
+**Acordado (12:41):** una reclasificación que cambie el acceso a la información exige revisar también esa restricción en la misma vista previa. No debe dejar datos expuestos en historiales ni en archivos nuevos (sección 4, «Un gasto que se vuelve restringido»).
 
 ## 8. Categorías de prueba
 
@@ -203,20 +214,22 @@ Más adelante, cada subcuenta podría vincularse a una o varias cuentas del cat�
 
 Resueltos el 7 dic a las 12:20: remuneraciones en efectivo, otras cuentas restringidas, subcuentas con periodo, desglose al pagar el mismo importe, cambios al pagar, y conservar por ahora los nombres de mercancía (60.01) e impuestos (70.01), sin cálculos contables ni fiscales.
 
-Siguen pendientes de revisión de Dirección (sección 4 y 6):
-1. El alcance del permiso «Consultar egresos restringidos» y que solo lo otorgue Dirección general.
-2. Cómo cuadra la caja con el renglón agregado «Salidas restringidas».
-3. La clave aparte para lo restringido (`TEN-R1`).
-4. Que lo restringido no se pague con anticipo.
-5. Cómo se resuelve un «Cambio en lo comprado».
+Resueltos el 7 dic a las 12:41: el alcance del permiso (sin otorgamiento automático; Dirección general lo concede, incluso a sí misma), el cuadre de caja con el renglón agregado y los cambios en lo comprado.
+
+Siguen pendientes:
+1. Si un egreso restringido puede pagarse con anticipo.
+2. La propuesta para un gasto que se vuelve restringido después de registrado (sección 4).
+3. Quién hace la revisión posterior de un «Cambio en lo comprado» ya pagado (sección 6).
+4. La clave aparte para lo restringido: no aprobada; se conservan las claves TEN-G.
 
 ## 11. Orden de PR (cada uno abierto hasta su revisión; después de #96, #97 y #98)
 
 1. **Plan:** este documento (en #95).
 2. **Estructura:**
-   - Grupos, cuentas, subcuentas, tipos de egreso, códigos automáticos sin reutilizar, historial de nombres y marcas de restringida y de periodo.
+   - Grupos, cuentas principales y subcuentas (las categorías actuales), con códigos únicos que no cambian ni se borran, tipo de egreso por bloque de códigos y subcuentas que no se mueven.
    - Las cinco categorías de prueba pasan al grupo 00, utilizables.
    - Sin cargar el catálogo real.
+   - Sin la marca de restringida ni la de periodo: cada una llega con el PR que la hace cumplir (4 y 5), para que no exista una marca que todavía no proteja nada.
 3. **Pantalla «Catálogo de egresos»** para Dirección general: crear, renombrar y desactivar con vista previa, motivo e historial.
 4. **Acceso restringido**: el permiso que otorga Dirección general, las cuentas marcadas, la prohibición de mezclar y el ocultamiento en todas las salidas, con pruebas por cada salida. Va antes de que exista cualquier partida restringida. El pago en efectivo con el renglón agregado en caja va en su propio PR, después del desglose al pagar (6), y solo después de que Dirección revise la propuesta de cuadre.
 5. **Partidas en la solicitud**, con código, nombre y ruta conservados y el periodo que cubre. Los gastos existentes quedan como una partida.
