@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { sql } from "./bd";
-import { alterarAlEnviar } from "./alterar";
+import { alterarAlEnviar, capturarEnvios, sucursalesExclusivas } from "./alterar";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /** Bloque 2, primer flujo: buscar, elegir entre coincidencias y crear un expediente. Solo datos ficticios. */
@@ -233,20 +233,31 @@ test("envío directo: sin permiso, buscar y crear se rechazan; cambiar la sucurs
   await page.getByRole("button", { name: "Crear expediente" }).click();
   await expect(aviso(page)).toHaveText("No encontrada.");
 
-  // Recepción de Tenango cambia la sucursal oculta a Santiago, en la búsqueda y en el alta.
-  await usarSesionDe(browser, page, await crearCuenta([["recepcion", "TEN"]]));
-  await page.goto("/sucursales/TEN/visitantes");
+  // Recepción cambia la sucursal oculta por otra donde no tiene perfil, en la búsqueda y en el alta. Sucursales
+  // ficticias exclusivas: si la alteración no llegara al servidor, solo se afectaría la propia de esta prueba.
+  const { propia, ajena } = await sucursalesExclusivas(sql, "Visitantes");
+  const recepcion = await crearCuenta([["recepcion", propia.codigo]]);
+  expect(await sql`select 1 from asignacion a join usuario u on u.id = a.usuario_id where u.correo = ${recepcion} and a.sucursal_id = ${ajena.id}`).toHaveLength(0);
+  await usarSesionDe(browser, page, recepcion);
+  const envios = capturarEnvios(page);
+  const salioAlterado = () => {
+    expect(envios.ultimo(), "el envío lleva la sucursal ajena").toContain(ajena.codigo);
+    expect(envios.ultimo(), "y no la propia").not.toContain(propia.codigo);
+  };
+  await page.goto(`/sucursales/${propia.codigo}/visitantes`);
   await lista(page);
-  await alterarAlEnviar(page, { codigo: "STG" });
+  await alterarAlEnviar(page, { codigo: ajena.codigo });
   await page.getByLabel("Nombre completo o teléfono").fill(nombre);
   await page.getByRole("button", { name: "Buscar" }).click();
   await expect(aviso(page)).toHaveText("No encontrada.");
+  salioAlterado();
 
-  await buscar(page, nombre);
+  await buscar(page, nombre, propia.codigo);
   await page.getByTestId("crear-visitante").click();
-  await alterarAlEnviar(page, { codigo: "STG" });
+  await alterarAlEnviar(page, { codigo: ajena.codigo });
   await page.getByRole("button", { name: "Crear expediente" }).click();
   await expect(aviso(page)).toHaveText("No encontrada.");
+  salioAlterado();
 
   expect(await cuantos(nombre)).toBe(0);
 });

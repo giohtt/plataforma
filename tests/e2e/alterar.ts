@@ -20,3 +20,24 @@ export async function alterarAlEnviar(page: Page, valores: Record<string, string
     document.addEventListener("submit", (e) => aplicar(e.target as HTMLFormElement), { capture: true, once: true });
   }, valores);
 }
+
+/**
+ * Dos sucursales ficticias solo para una prueba: la propia (donde la cuenta tiene su perfil) y la ajena (a la que se
+ * intenta llegar). Si algo saliera mal, solo se afectan estas dos: nunca Tenango ni lo que usan otras pruebas.
+ */
+export async function sucursalesExclusivas(sql: import("postgres").Sql, etiqueta: string) {
+  const codigo = () => `X${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
+  const crear = async (rol: string) => {
+    const c = codigo();
+    const [s] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${`${etiqueta} ${rol} ${c}`}, ${c}) returning id`;
+    return { id: s.id, codigo: c };
+  };
+  return { propia: await crear("propia"), ajena: await crear("ajena") };
+}
+
+/** Guarda el cuerpo de cada envío (POST) de la página, para comprobar qué datos salieron realmente del navegador. */
+export function capturarEnvios(page: Page) {
+  const cuerpos: string[] = [];
+  page.on("request", (r) => { if (r.method() === "POST") cuerpos.push(r.postData() ?? ""); });
+  return { ultimo: () => cuerpos.at(-1) ?? "" };
+}
