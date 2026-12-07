@@ -1,0 +1,96 @@
+import { randomUUID } from "node:crypto";
+import { expect, test, type Page } from "@playwright/test";
+import { sql } from "./bd";
+import { cifrarContrasena } from "../../src/lib/contrasena";
+
+/**
+ * Catálogo de egresos (decisión 9, acordada el 7 dic 2026; solo datos ficticios): Dirección general crea un grupo, una
+ * cuenta principal y una subcuenta, renombra y desactiva, siempre con vista previa y motivo; el historial lo registra.
+ * Dirección de una sola sucursal no ve la pantalla.
+ */
+const CLAVE = "frase para probar el catalogo de egresos 2026";
+
+async function cuenta(nombre: string, general: boolean) {
+  const correo = `cat-${randomUUID().slice(0, 8)}@prueba.fitnessland.invalid`;
+  const [u] = await sql<{ id: string }[]>`
+    insert into usuario (nombre, correo, es_prueba, hash_contrasena) values (${nombre}, ${correo}, true, ${await cifrarContrasena(CLAVE)}) returning id`;
+  await sql`insert into asignacion (usuario_id, rol, sucursal_id, motivo) select ${u.id}, 'direccion', id, 'Prueba de navegador' from sucursal where codigo = 'TEN'`;
+  if (general) await sql`insert into alcance_general (usuario_id, rol, motivo) values (${u.id}, 'direccion', 'Prueba de navegador')`;
+  return correo;
+}
+async function entrar(page: Page, correo: string) {
+  await page.goto("/iniciar-sesion");
+  await page.getByLabel("Correo").fill(correo);
+  await page.getByLabel("Contraseña").fill(CLAVE);
+  await page.getByRole("button", { name: "Iniciar sesión" }).click();
+  await expect(page).toHaveURL(/\/$/);
+}
+/** Llena un formulario del catálogo, revisa la vista previa y confirma. Devuelve el código que mostró la vista previa. */
+async function cambiar(page: Page, accion: string, campos: { tipo?: string; destino?: string; nombre?: string }, motivo: string, revisar?: (previa: ReturnType<Page["getByTestId"]>) => Promise<void>) {
+  const f = page.getByTestId(`formulario-${accion}`);
+  if (campos.tipo) await f.getByLabel("Tipo de egreso").selectOption({ label: campos.tipo });
+  if (campos.destino) await f.locator("select[name=destino]").selectOption({ label: campos.destino });
+  if (campos.nombre) await f.locator("input[name=nombre]").fill(campos.nombre);
+  await f.getByLabel("Motivo (obligatorio)").fill(motivo);
+  await f.getByRole("button", { name: "Ver vista previa" }).click();
+  const previa = page.getByTestId(`vista-previa-${accion}`);
+  await expect(previa).toBeVisible();
+  const codigo = (await previa.getByTestId("previa-codigo").locator("strong").textContent())!.trim();
+  if (revisar) await revisar(previa);
+  await previa.getByRole("button", { name: "Confirmar y guardar" }).click();
+  await expect(page.getByTestId("aviso-catalogo")).toContainText(`Cambio guardado con tu motivo (${codigo})`);
+  return codigo;
+}
+
+test("Dirección general crea, renombra y desactiva con vista previa y motivo; todo queda en el historial", async ({ page }) => {
+  const id = randomUUID().slice(0, 6);
+  await entrar(page, await cuenta("Dirección general catálogo", true));
+  await page.getByTestId("ir-catalogo-egresos").click();
+  await expect(page.getByRole("heading", { name: "Catálogo de egresos" })).toBeVisible();
+  const arbol = page.getByTestId("catalogo-arbol");
+  await expect(arbol.locator("tr[data-codigo='00.01.01']")).toContainText("Limpieza (de prueba)");
+  await expect(arbol.locator("tr[data-codigo='00']")).toContainText("De prueba · no se modifica aquí");
+
+  const nombreGrupo = `Operación e2e ${id}`;
+  const g = await cambiar(page, "crear_grupo", { tipo: "Gastos operativos", nombre: nombreGrupo }, "Prueba ficticia de navegador",
+    async (p) => { await expect(p).toContainText("no decide cómo se contabilizan"); });
+  expect(g).toMatch(/^(1\d|[234]\d)$/);
+  await expect(arbol.locator(`tr[data-codigo='${g}']`)).toContainText(nombreGrupo);
+
+  const c = await cambiar(page, "crear_cuenta", { destino: `${g} · ${nombreGrupo}`, nombre: "Limpieza e higiene" }, "Prueba ficticia de navegador");
+  expect(c).toBe(`${g}.01`);
+  const s = await cambiar(page, "crear_subcuenta", { destino: `${c} · ${nombreGrupo} › Limpieza e higiene`, nombre: "Utensilios" }, "Prueba ficticia de navegador",
+    async (p) => { await expect(p.getByTestId("previa-ruta")).toHaveText(`Ubicación: ${g} · ${nombreGrupo} › ${c} · Limpieza e higiene › ${c}.01 · Utensilios`); });
+  expect(s).toBe(`${c}.01`);
+
+  await cambiar(page, "renombrar", { destino: `${s} · Utensilios`, nombre: "Utensilios de limpieza" }, "Nombre más claro (ficticio)",
+    async (p) => { await expect(p.getByTestId("previa-nombres")).toContainText("«Utensilios» → «Utensilios de limpieza». Lo ya registrado conserva el nombre"); });
+  await expect(arbol.locator(`tr[data-codigo='${s}']`)).toContainText("Utensilios de limpieza");
+
+  await cambiar(page, "desactivar", { destino: `${c} · Limpieza e higiene` }, "Ya no se usa (ficticio)",
+    async (p) => { await expect(p.getByTestId("previa-efecto")).toContainText("Dejan de poder elegirse 1 subcuenta(s) activa(s). 0 gasto(s)"); });
+  await expect(arbol.locator(`tr[data-codigo='${c}']`)).toContainText("Desactivada");
+  await expect(arbol.locator(`tr[data-codigo='${s}']`)).toContainText("No se puede elegir: su cuenta o grupo está desactivado");
+
+  const h = page.getByTestId("historial-catalogo");
+  await expect(h).toContainText(`Creó grupo ${g} «${nombreGrupo}»`);
+  await expect(h).toContainText(`Renombró subcuenta ${s}: «Utensilios» → «Utensilios de limpieza»`);
+  await expect(h).toContainText(`Desactivó cuenta principal ${c}`);
+  await expect(h).toContainText("Ya no se usa (ficticio)");
+});
+
+test("sin motivo no hay vista previa; Dirección de una sola sucursal no ve el catálogo", async ({ page }) => {
+  await entrar(page, await cuenta("Dirección general catálogo dos", true));
+  await page.goto("/catalogo-egresos");
+  const f = page.getByTestId("formulario-crear_grupo");
+  await f.getByLabel("Tipo de egreso").selectOption({ label: "Mercancía para venta" });
+  await f.locator("input[name=nombre]").fill(`Sin motivo ${randomUUID().slice(0, 6)}`);
+  await f.getByRole("button", { name: "Ver vista previa" }).click();
+  await expect(page.getByTestId("formulario-crear_grupo").getByText("Escribe el motivo (de 5 a 300 caracteres).")).toBeVisible();
+  await expect(page.getByTestId("vista-previa-crear_grupo")).toHaveCount(0);
+
+  await page.context().clearCookies();
+  await entrar(page, await cuenta("Dirección Tenango catálogo", false));
+  await expect(page.getByTestId("ir-catalogo-egresos")).toHaveCount(0);
+  expect((await page.goto("/catalogo-egresos"))?.status()).toBe(404);
+});

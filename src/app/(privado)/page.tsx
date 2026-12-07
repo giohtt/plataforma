@@ -4,6 +4,7 @@ import { obtenerBaseDatos } from "@/lib/db";
 import { anticiposVencidosParaAviso, atajosGasto, nuevosParaTi, rutaAtajoGasto } from "@/lib/gastos";
 import { NOMBRE_PERFIL, resumenAccesos, sucursalesAccesibles, tienePermiso } from "@/lib/permisos";
 import { requerirSesion } from "@/lib/sesion-servidor";
+import { esDireccionGeneral } from "@/lib/catalogo-egresos";
 import { facultadesAdministrar } from "@/lib/usuarios";
 
 const ESTADO: Record<string, string> = { activa: "Activa", proxima: "Próxima apertura", inactiva: "Inactiva" };
@@ -13,13 +14,14 @@ const pesos = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN
 export default async function Inicio({ searchParams }: PageProps<"/">) {
   const sesion = await requerirSesion();
   const sql = obtenerBaseDatos()!;
-  const [sucursales, accesos, puedeCrear, administra, [reporteCaja], [gastos]] = await Promise.all([
+  const [sucursales, accesos, puedeCrear, administra, [reporteCaja], [gastos], catalogo] = await Promise.all([
     sucursalesAccesibles(sql, sesion.usuarioId),
     resumenAccesos(sql, sesion.usuarioId),
     tienePermiso(sql, sesion.usuarioId, "sucursal.crear"),
     facultadesAdministrar(sql, sesion.usuarioId),
     sql<{ n: number }[]>`select count(*)::int as n from sucursal where tiene_permiso(${sesion.usuarioId}, 'reporte.caja', id)`,
     sql<{ n: number }[]>`select count(*)::int as n from sucursal where tiene_permiso(${sesion.usuarioId}, 'gasto.consultar', id)`,
+    esDireccionGeneral(sql, sesion.usuarioId),
   ]);
   const [nuevos, atajos, vencidos] = await Promise.all([gastos.n ? nuevosParaTi(sql, sesion.usuarioId) : 0, atajosGasto(sql, sesion.usuarioId),
     anticiposVencidosParaAviso(sql, sesion.usuarioId)]);
@@ -54,7 +56,7 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
         </p>
       ) : null}
 
-      {administra.crear || administra.editar || administra.asignar || administra.restablecer || reporteCaja.n || gastos.n ? (
+      {administra.crear || administra.editar || administra.asignar || administra.restablecer || reporteCaja.n || gastos.n || catalogo ? (
         <p className="fila-acciones">
           {administra.crear || administra.editar || administra.asignar || administra.restablecer
             ? <Link className="boton" href="/usuarios" data-testid="ir-usuarios">Usuarios, roles y permisos</Link> : null}
@@ -65,6 +67,7 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
             </Link>
           ) : null}
           {gastos.n ? <Link className="boton" href="/reportes/gastos" data-testid="ir-reporte-gastos">Reporte de gastos</Link> : null}
+          {catalogo ? <Link className="boton" href="/catalogo-egresos" data-testid="ir-catalogo-egresos">Catálogo de egresos</Link> : null}
         </p>
       ) : null}
 
