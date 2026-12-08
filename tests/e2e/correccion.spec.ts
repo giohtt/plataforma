@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { sql } from "./bd";
+import { alterarAlEnviar, capturarEnvios, sucursalesExclusivas } from "./alterar";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /** Bloque 2: corrección de expedientes. Solo datos ficticios; cada prueba crea sus propios expedientes. */
@@ -140,22 +141,29 @@ test("envío directo del formulario: Recepción y cuentas sin permiso en la sucu
   expect(await sql`select 1 from visitante_cambio where visitante_id = ${v.id}`).toHaveLength(0);
 });
 
-test("envío directo: Encargado de Tenango cambia el identificador oculto por uno de Santiago y no se guarda", async ({ page }) => {
-  const propio = await expediente("TEN");
-  const ajeno = await expediente("STG");
-  const antes = await fila(ajeno.id);
-  await entrar(page, (await crearCuenta([["encargado", "TEN"]])).correo);
-  await page.goto(`/sucursales/TEN/visitantes/${propio.id}/corregir`);
+test("envío directo: Encargado cambia el identificador oculto por el de un expediente de otra sucursal y no se guarda", async ({ page }) => {
+  // Sucursales ficticias exclusivas: si la alteración no llegara al servidor, solo se afectaría lo de esta prueba.
+  const { propia, ajena } = await sucursalesExclusivas(sql, "Corrección");
+  const mio = await expediente(propia.codigo);
+  const otro = await expediente(ajena.codigo);
+  const antesMio = await fila(mio.id);
+  const antes = await fila(otro.id);
+  const cuenta = await crearCuenta([["encargado", propia.codigo]]);
+  // La cuenta no tiene perfil en la sucursal del otro expediente: el rechazo solo puede venir del permiso.
+  expect(await sql`select 1 from asignacion a join usuario u on u.id = a.usuario_id where u.correo = ${cuenta.correo} and a.sucursal_id = ${ajena.id}`).toHaveLength(0);
+  await entrar(page, cuenta.correo);
+  const envios = capturarEnvios(page);
+  await page.goto(`/sucursales/${propia.codigo}/visitantes/${mio.id}/corregir`);
   await lista(page);
-  await page.evaluate(({ id, version }) => {
-    document.querySelector<HTMLInputElement>("form input[name=id]")!.value = id;
-    document.querySelector<HTMLInputElement>("form input[name=version]")!.value = String(version);
-  }, { id: ajeno.id, version: antes.version });
+  await alterarAlEnviar(page, { id: otro.id, version: String(antes.version) });
   await page.getByLabel("Nombre completo").fill(nombreUnico());
   await page.getByLabel("Motivo de la corrección").fill("Intento con otro expediente");
   await page.getByRole("button", { name: "Guardar corrección" }).click();
   await expect(aviso(page)).toHaveText("Tu cuenta no tiene permiso para corregir este expediente.");
-  expect(await fila(ajeno.id)).toEqual(antes);
+  expect(envios.ultimo(), "el envío lleva el identificador del otro expediente").toContain(otro.id);
+  expect(envios.ultimo(), "y no el propio").not.toContain(mio.id);
+  expect(await fila(otro.id)).toEqual(antes);
+  expect(await fila(mio.id)).toEqual(antesMio);
 });
 
 test("si la corrección produce coincidencias, avisa y al confirmar guarda con las fichas separadas", async ({ page }) => {
