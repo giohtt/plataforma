@@ -74,6 +74,12 @@ export type FilaGasto = {
   /** Revisiones de Dirección ya cerradas (la marca «sin autorización previa» se conserva en el grupo). */
   revisado: string[];
   fotos: number;
+  /**
+   * Excedente de un anticipo que quien lo recibió declaró haber pagado con dinero personal al comprobarlo (8 dic 2026,
+   * 17:38): ya está gastado y se cuenta desde la comprobación, por lo declarado y con la fecha del pago al proveedor,
+   * aunque falten su autorización y el registro de su pago. Al registrarse el pago, esa fila lo sustituye (una sola vez).
+   */
+  declarado: boolean;
 };
 export type Renglon = { etiqueta: string; n: number; importe: string };
 export type Aparte = { n: number; importe: string };
@@ -218,7 +224,7 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
            reembolso_estado_al(p.id, ${c}::text::timestamptz) as reembolso,
            revision_al(g.id, 'autorizacion', ${c}::text::timestamptz) as "revisionAutorizacion",
            revision_al(g.id, 'comprobante', ${c}::text::timestamptz) as "revisionComprobante",
-           0 as fotos
+           0 as fotos, false as declarado
     from pago_gasto p join gasto g on g.id = p.gasto_id
     join sucursal b on b.id = g.sucursal_id join sucursal pa on pa.id = g.sucursal_paga_id
     left join gasto o on o.id = g.compra_de
@@ -230,10 +236,35 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
     left join anticipo_comprobado k on k.pago_id = p.id
     where g.sucursal_id = any(${ids}::uuid[]) and p.en <= ${c}::text::timestamptz and p.pagado_el between ${desde}::date and ${hasta}::date
       and egreso_visible(${usuarioId}, g.id)
-    order by p.pagado_el, g.clave`;
+    union all
+    -- Excedentes declarados al comprobar un anticipo cuyo pago aún no se registra al corte: ya gastados (dinero personal).
+    select g.id, g.clave, b.codigo, v.concepto, nombre_subcuenta_al(v.categoria, v.en) as categoria, b.nombre as beneficiada, pa.nombre as paga,
+           g.sucursal_paga_id <> g.sucursal_id as "pagaOtra", o.clave as "compraDe", 'dinero_personal' as origen, null as lugar, false as "turnoCerrado",
+           du.nombre as autorizo, d.en as "autorizadoEn",
+           autorizacion_previa_al(g.id, ${c}::text::timestamptz) as "autorizacionPrevia",
+           to_char(pk.pagado_el, 'YYYY-MM-DD') as "pagadoEl", null as "horaDeclarada", k.en as "registradoEn",
+           null as "anticipoEntregado", null as "anticipoComprobado",
+           k.excedente::text as importe,
+           comprobacion_al(g.id, ${c}::text::timestamptz) as comprobacion,
+           null as reembolso,
+           revision_al(g.id, 'autorizacion', ${c}::text::timestamptz) as "revisionAutorizacion",
+           revision_al(g.id, 'comprobante', ${c}::text::timestamptz) as "revisionComprobante",
+           0 as fotos, true as declarado
+    from anticipo_comprobado k join pago_gasto pk on pk.id = k.pago_id join gasto g on g.id = k.excedente_gasto_id
+    join sucursal b on b.id = g.sucursal_id join sucursal pa on pa.id = g.sucursal_paga_id
+    left join gasto o on o.id = g.compra_de
+    join lateral (select * from gasto_version x where x.gasto_id = g.id and x.en <= ${c}::text::timestamptz order by x.version desc limit 1) v on true
+    left join decision_gasto d on d.gasto_id = g.id and d.version = v.version and d.decision = 'autorizado' and d.en <= ${c}::text::timestamptz
+    left join usuario du on du.id = d.por
+    where g.sucursal_id = any(${ids}::uuid[]) and k.en <= ${c}::text::timestamptz and pk.pagado_el between ${desde}::date and ${hasta}::date
+      and not exists (select 1 from pago_gasto x where x.gasto_id = g.id and x.en <= ${c}::text::timestamptz)
+      and egreso_visible(${usuarioId}, g.id)
+    order by "pagadoEl", clave`;
   const filas: FilaGasto[] = filasBd.map(({ anticipoEntregado, anticipoComprobado, ...f }) => {
     const base = { ...f, anticipo: anticipoEntregado && anticipoComprobado ? { entregadoEn: anticipoEntregado, comprobadoEn: anticipoComprobado } : null };
-    return { ...base, grupo: grupoDe(base), pendientes: pendientesDe(base), revisado: revisadoDe(base) };
+    const pendientes = pendientesDe(base);
+    if (f.declarado) pendientes.unshift("Declarado al comprobar el anticipo: lo cubrió con dinero personal quien lo recibió · falta registrar su pago");
+    return { ...base, grupo: grupoDe(base), pendientes, revisado: revisadoDe(base) };
   });
   const total = { n: filas.length, importe: pesos(filas.reduce((n, f) => n + cent(f.importe), 0)) };
   const vistas: Record<Vista, Renglon[]> = {
@@ -262,7 +293,9 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
       join usuario uv on uv.id = v.registrada_por
       left join decision_gasto d on d.gasto_id = g.id and d.version = v.version and d.en <= ${c}::text::timestamptz
       left join usuario ud on ud.id = d.por
-      where g.sucursal_id = any(${ids}::uuid[]) and g.solicitado_en <= ${c}::text::timestamptz and egreso_visible(${usuarioId}, g.id))
+      where g.sucursal_id = any(${ids}::uuid[]) and g.solicitado_en <= ${c}::text::timestamptz and egreso_visible(${usuarioId}, g.id)
+        -- El excedente declarado al comprobar un anticipo ya está gastado: va en «Gastos», no aparte.
+        and not exists (select 1 from anticipo_comprobado k where k.excedente_gasto_id = g.id and k.en <= ${c}::text::timestamptz))
     select clave, codigo, concepto, beneficiada, importe::text as importe, version, decision, decidido_en, decidio, motivo, pagado, con_anticipo, ya_pagado, solicito, version_en
     from g
     where (decision is null and not pagado and not ya_pagado)

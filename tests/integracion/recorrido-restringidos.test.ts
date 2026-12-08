@@ -174,15 +174,16 @@ describe.skipIf(!URL_ADMIN)("recorrido completo de egresos restringidos (sin sim
     const t1 = await total();
     expect(t1.a.comprobado).toMatchObject({ gastado: "170.00", pagadoConAnticipo: "100.00" });
     expect(t1.a.excedente).toMatchObject({ clave: ex, importe: "70.00", estado: "Por autorizar · declarado: lo cubrió con dinero personal quien recibió el anticipo" });
-    expect(t1.gastos).toEqual([[c.anticipo, "100.00"]]);
-    expect(t1.porAutorizar).toEqual([["porAutorizar", "70.00"]]);
+    // El total gastado ya incluye los $170 una vez: $100 del anticipo y $70 declarados (no se repiten «aparte»).
+    expect(t1.gastos.sort()).toEqual([[c.anticipo, "100.00"], [ex, "70.00"]].sort());
+    expect(t1.porAutorizar).toEqual([]);
     expect((await detalleGasto(sql, e.dg, e.X, ex))!.gasto.autorizacionPrevia).toBe("pendiente");
     // La autorización posterior nunca se presenta como previa.
     expect(await decidirGasto(sql, e.dg, e.X, { clave: ex, version: 1, decision: "autorizado", motivo: "" }, PRUEBAS)).toEqual({ ok: true });
     expect((await detalleGasto(sql, e.dg, e.X, ex))!.gasto.autorizacionPrevia).toBe("sin_autorizacion_previa");
     const t2 = await total();
     expect(t2.a.excedente!.estado).toBe("Autorizado después del pago (no es autorización previa) · falta que registre el pago con dinero personal");
-    expect(t2.gastos).toEqual([[c.anticipo, "100.00"]]);
+    expect(t2.gastos.sort()).toEqual([[c.anticipo, "100.00"], [ex, "70.00"]].sort());
     expect(await registrarExcedenteObligacion(sql, e.rec, o.referencia, PRUEBAS)).toEqual({ ok: true });
     const t3 = await total();
     expect(t3.gastos.sort()).toEqual([[c.anticipo, "100.00"], [ex, "70.00"]].sort());
