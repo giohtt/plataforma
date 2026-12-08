@@ -823,12 +823,10 @@ async function subcuentaSinAcceso(tx: Tx, usuarioId: string, categoria: string, 
                      and not (acceso_restringido_en(${usuarioId}, cu.id, ${sucursalId}) and acceso_restringido_en(${usuarioId}, cu.id, ${pagaId}))) as no`;
   return x.no;
 }
-/** Efectivo y anticipos de egresos restringidos: bloqueados hasta que exista su flujo (8 dic 2026). */
-async function subcuentaRestringida(tx: Tx, categoria: string) {
-  const [x] = await tx<{ si: boolean }[]>`
-    select exists (select 1 from categoria_gasto c join catalogo_cuenta cu on cu.id = c.cuenta_id where c.clave = ${categoria} and cu.restringida) as si`;
-  return x.si;
-}
+/**
+ * Entregas nuevas de dinero (pago de la bolsa o el cajón, anticipo) para egresos restringidos: bloqueadas hasta que
+ * exista su flujo (8 dic 2026). Registrar un pago en efectivo que ya se hizo no se bloquea (14:26).
+ */
 const gastoRestringido = async (tx: Tx, gastoId: string) => (await tx<{ si: boolean }[]>`select gasto_restringido(${gastoId}) as si`)[0].si;
 
 export async function solicitarGasto(
@@ -1835,7 +1833,6 @@ export async function registrarGastoPagado(
       const v = await validar(tx, d);
       if (!v.ok) return v;
       if (await subcuentaSinAcceso(tx, usuarioId, v.v.categoria, s.id, paga)) return { ok: false as const, error: "categoria" as const };
-      if (efectivo && await subcuentaRestringida(tx, v.v.categoria)) return { ok: false as const, error: "restringido_pendiente" as const };
       if (!op.origenes.includes(origen)) return { ok: false as const, error: efectivo ? "turno" as const : "origen" as const };
       if (!op.personas.some((p) => p.id === d.pagadoPor)) return { ok: false as const, error: "pagado_por" as const };
       if (d.pagadoEl > op.hoy) return { ok: false as const, error: "fecha" as const };

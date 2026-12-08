@@ -9,6 +9,7 @@ import {
   relacionarDiferencia, resolverCompraDividida, solicitarGasto,
 } from "@/lib/gastos";
 import { detalleCaja, prepararDescarga, reporteCaja } from "@/lib/reporte-caja";
+import { excelCaja } from "@/lib/archivo-caja";
 import { excelGastos } from "@/lib/archivo-gastos";
 import { LEYENDA_RESTRINGIDOS, prepararDescargaGastos, reporteGastos } from "@/lib/reporte-gastos";
 import { abrirTurno, estadoTurno } from "@/lib/turnos";
@@ -78,7 +79,7 @@ async function solicitar(u: string, categoria: string, importe: string, proveedo
 const idDe = async (clave: string) => (await sql<{ id: string }[]>`select id from gasto where clave = ${clave}`)[0].id;
 /** Texto de todo un resultado, también de los Map (las descargas guardan ahí el detalle). */
 const texto = (x: unknown) => textoSinIdentificadores(JSON.parse(JSON.stringify(x, (_k, v) => (v instanceof Map ? [...v.entries()] : v))));
-const restringidos = () => [c.abierto, c.cerrado, c.otraPaga, c.pendiente, c.compraR];
+const restringidos = () => [c.abierto, c.cerrado, c.otraPaga, c.pendiente, c.compraR, c.anticipo];
 async function textoExcel(b: Buffer) {
   const ExcelJS = (await import("exceljs")).default;
   const libro = new ExcelJS.Workbook();
@@ -136,6 +137,10 @@ describe.skipIf(!URL_ADMIN)("egresos restringidos: ocultamiento (PR 4b-1)", () =
     c.normal = await pagado(e.enc, e.X, { importe: "30", origen: "bolsa_visitas", pagadoPor: e.entra, turno: e.turno2, concepto: "Garrafones ficticios" });
     c.otraPaga = await pagado(e.general, e.X, { categoria: e.cat, importe: "80", pagaId: e.sY, concepto: "Nómina ficticia pagada por otra sucursal" });
     c.pendiente = await solicitar(e.rec2, e.cat, "300", "PRUEBA · Pendiente");
+    // Anticipo de $100 entregado de la bolsa y sin comprobar: queda fuera de caja, a cargo de Recepción dos.
+    c.anticipo = await solicitar(e.sale, e.cat, "100", "PRUEBA · Anticipo ficticio");
+    expect(await decidirGasto(sql, e.general, e.X, { clave: c.anticipo, version: 1, decision: "autorizado", motivo: "" }, PRUEBAS)).toEqual({ ok: true });
+    expect(await entregarAnticipo(sql, e.entra, e.X, { clave: c.anticipo, version: 1, lugar: "bolsa_visitas", recibe: e.rec2 }, PRUEBAS)).toEqual({ ok: true });
     // Posible compra dividida: una parte normal y una restringida, mismo proveedor, mismo día.
     c.compraN = await solicitar(e.rec2, "prueba_otros", "400", "PRUEBA · Proveedor dividido");
     c.compraR = await solicitar(e.sale, e.cat, "400", "PRUEBA · Proveedor dividido");
@@ -192,25 +197,36 @@ describe.skipIf(!URL_ADMIN)("egresos restringidos: ocultamiento (PR 4b-1)", () =
     const sin = await bolsa(e.otro);
     const con = await bolsa(e.general);
     expect(sin.esperado).toBe(con.esperado);
-    expect([sin.gastos, sin.cantidadGastos, sin.restringidos]).toEqual(["-30.00", 1, "-200.00"]);
-    expect([con.gastos, con.cantidadGastos, con.restringidos]).toEqual(["-230.00", 2, "0.00"]);
+    expect([sin.gastos, sin.cantidadGastos, sin.anticipos, sin.cantidadAnticipos, sin.restringidos]).toEqual(["-30.00", 1, "0.00", 0, "-300.00"]);
+    expect([con.gastos, con.cantidadGastos, con.anticipos, con.cantidadAnticipos, con.restringidos]).toEqual(["-230.00", 2, "-100.00", 1, "0.00"]);
     const caja = (await reporteCaja(sql, e.otro, { codigo: e.X }))!;
     const cajaCon = (await reporteCaja(sql, e.general, { codigo: e.X }))!;
     const gs = caja.filas[0].gastos;
     expect(gs.movimientos.gastos).toEqual({ n: 1, importe: "-30.00" });
-    expect(gs.restringidas).toMatchObject({ salidas: "-200.00", turnosCerrados: "50.00" });
+    expect(gs.movimientos.anticipos).toEqual({ n: 0, importe: "0.00" });
+    expect(gs.restringidas).toEqual({ salidas: "-300.00", entradas: "0.00", turnosCerrados: "50.00", fueraDeCaja: "100.00" });
     expect(gs.turnosCerrados.lista).toEqual([]);
-    expect(cajaCon.filas[0].gastos.restringidas).toMatchObject({ salidas: "0.00", turnosCerrados: "0.00" });
-    expect(cajaCon.filas[0].gastos.movimientos.gastos).toEqual({ n: 2, importe: "-230.00" });
+    // Fuera de caja (14:26): solo el importe agregado, aparte de las salidas; sin claves, personas, conceptos ni cantidad;
+    // no se suma otra vez como gasto ni como pendiente.
+    expect(gs.fueraDeCaja).toEqual({ anticipos: { n: 0, importe: "0.00" }, cambio: { n: 0, importe: "0.00" }, lista: [] });
+    expect(gs.pendientes.find((p) => p.clave === "anticipos")).toMatchObject({ n: 0, importe: "0.00", lista: [] });
+    const gc = cajaCon.filas[0].gastos;
+    expect(gc.restringidas).toEqual({ salidas: "0.00", entradas: "0.00", turnosCerrados: "0.00", fueraDeCaja: "0.00" });
+    expect(gc.movimientos.gastos).toEqual({ n: 2, importe: "-230.00" });
+    expect(gc.fueraDeCaja.anticipos).toEqual({ n: 1, importe: "100.00" });
+    expect(Number(gs.totalPendientes.importe)).toBe(Number(gc.totalPendientes.importe) - 100 - 50 - 200);
     // Los saldos de cada lugar son los mismos para las dos personas.
     expect(caja.filas[0].lugares.map((l) => l.importe)).toEqual(cajaCon.filas[0].lugares.map((l) => l.importe));
     const det = (await detalleCaja(sql, e.otro, { codigo: e.X, tipo: "lugar", id: (await sql<{ id: string }[]>`select id from lugar_efectivo where sucursal_id = ${e.sX} and tipo = 'bolsa_visitas'`)[0].id }))!.detalle!;
     expect(det.eventos.map((x) => x.texto)).toContain("Salida restringida: −$200.00");
     const desc = await prepararDescarga(sql, e.otro, { codigo: e.X, formato: "xlsx", contenido: "detalle" }, PRUEBAS);
     if (!desc.ok) throw new Error(desc.error);
-    for (const t of [texto(caja), texto(det), texto(desc.archivo)]) {
+    const excel = await textoExcel(await excelCaja(desc.archivo));
+    expect(excel).toContain("Fuera de caja: egresos restringidos que no puedes consultar | 100 | Aparte: no se suma | Sin detalle");
+    expect(excel).toContain("Salidas restringidas |  | -300 |");
+    for (const t of [texto(caja), texto(det), texto(desc.archivo), excel]) {
       for (const k of restringidos()) expect(t).not.toContain(k);
-      expect(t).not.toMatch(/Nómina ficticia|Pago de un gasto autorizado: −\$200/);
+      expect(t).not.toMatch(/Nómina ficticia|Recepción dos ER|Pago de un gasto autorizado: −\$200/);
     }
   });
 
@@ -283,16 +299,44 @@ describe.skipIf(!URL_ADMIN)("egresos restringidos: ocultamiento (PR 4b-1)", () =
       .toEqual({ ok: false, error: "restringido_pendiente" });
     expect(await entregarAnticipo(sql, e.entra, e.X, { clave: c.pendiente, version: 1, lugar: "bolsa_visitas", recibe: e.rec2 }, PRUEBAS))
       .toEqual({ ok: false, error: "restringido_pendiente" });
-    // Sin efectivo sí se registra (dinero personal), con acceso.
+    // Sin efectivo sí se paga (dinero personal), con acceso.
     expect(await pagado(e.general, e.X, { categoria: e.cat, importe: "15", concepto: "Nómina ficticia con dinero personal" })).toBeTruthy();
-    expect((await registrarGastoPagado(sql, e.general, e.X, {
-      concepto: "Nómina ficticia", categoria: e.cat, importe: "10", proveedor: "", nota: "", pagaId: "", origen: "bolsa_visitas", pagadoPor: e.entra,
-      pagadoEl: hoy(), turno: e.turno2, aQuien: "", cuenta: "", referencia: "", motivoPagado: "Prueba ficticia: urgente", tipo: "ticket", folio: "", motivoSin: "", envio: randomUUID(),
-    }, PRUEBAS))).toEqual({ ok: false, error: "restringido_pendiente" });
     expect(await movs()).toBe(antes);
     // La base lo exige aunque se salte la pantalla.
     await expect(sql`insert into anticipo_gasto (gasto_id, version, lugar, importe, entregado_por, recibe)
                      values (${await idDe(c.pendiente)}, 1, 'bolsa_visitas', 300, ${e.entra}, ${e.rec2})`).rejects.toThrow(/anticipos de egresos restringidos/);
+    await expect(sql`insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por)
+                     values (${await idDe(c.pendiente)}, 1, 'bolsa_visitas', 300, current_date, ${e.entra}, ${e.entra})`).rejects.toThrow(/pago en efectivo de egresos restringidos/);
+  });
+
+  it("efectivo que ya se pagó (turno abierto o cerrado): se registra con acceso, conserva su revisión y se descuenta una sola vez", async () => {
+    const movs = async (t: string) => (await sql<{ n: number; neto: string }[]>`select count(*)::int as n, coalesce(sum(importe), 0)::numeric(12, 2)::text as neto from movimiento_efectivo where turno_id = ${t}`)[0];
+    const [a1, a2] = [await movs(e.turno1), await movs(e.turno2)];
+    const esperadoAntes = (await bolsa(e.general)).esperado;
+    const yaPagado = (x: Partial<Pagado>) => registrarGastoPagado(sql, e.general, e.X, {
+      concepto: "Nómina ficticia ya pagada", categoria: e.cat, importe: "40", proveedor: "", nota: "", pagaId: "", origen: "bolsa_visitas", pagadoPor: e.entra,
+      pagadoEl: hoy(), turno: e.turno2, aQuien: "", cuenta: "", referencia: "", motivoPagado: "Prueba ficticia: se pagó en efectivo sin autorización", tipo: "ticket", folio: "",
+      motivoSin: "", envio: randomUUID(), ...x,
+    }, PRUEBAS);
+    // Turno abierto: una sola salida de la bolsa.
+    const r1 = await yaPagado({});
+    if (!r1.ok) throw new Error(r1.error);
+    expect(await movs(e.turno2)).toEqual({ n: a2.n + 1, neto: (Number(a2.neto) - 40).toFixed(2) });
+    expect(Number((await bolsa(e.general)).esperado)).toBe(Number(esperadoAntes) - 40);
+    // Turno cerrado: ligado a ese turno, sin salida (no se descuenta dos veces).
+    const r2 = await yaPagado({ turno: e.turno1, pagadoPor: e.sale, importe: "25", concepto: "Nómina ficticia ya pagada de turno cerrado" });
+    if (!r2.ok) throw new Error(r2.error);
+    expect(await movs(e.turno1)).toEqual(a1);
+    // Conservan su revisión: quedan en la bandeja de Dirección de quien tiene acceso; no en la de quien no lo tiene.
+    expect((await bandejaGastos(sql, e.general, "sin_autorizacion"))!.gastos.map((g) => g.clave)).toEqual(expect.arrayContaining([r1.clave, r2.clave]));
+    const bandejaSin = (await bandejaGastos(sql, e.otro, "sin_autorizacion"))!.gastos.map((g) => g.clave);
+    expect(bandejaSin).not.toContain(r1.clave);
+    expect(bandejaSin).not.toContain(r2.clave);
+    // Sin acceso a la subcuenta no se registra (no se puede elegir).
+    expect(await registrarGastoPagado(sql, e.enc, e.X, {
+      concepto: "Nómina ficticia", categoria: e.cat, importe: "10", proveedor: "", nota: "", pagaId: "", origen: "bolsa_visitas", pagadoPor: e.entra,
+      pagadoEl: hoy(), turno: e.turno2, aQuien: "", cuenta: "", referencia: "", motivoPagado: "Prueba ficticia: urgente", tipo: "ticket", folio: "", motivoSin: "", envio: randomUUID(),
+    }, PRUEBAS)).toEqual({ ok: false, error: "categoria" });
   });
 
   it("revocación: lo que se abrió antes no permite consultar, descargar ni actuar después; la base lo exige", async () => {

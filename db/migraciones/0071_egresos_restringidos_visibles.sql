@@ -99,14 +99,17 @@ end $$;
 create trigger a0_gasto_version_restringida before insert on gasto_version for each row execute function gasto_version_restringida();
 
 -- Pagos: el de un anticipo ya entregado (comprobarlo) es una obligación en curso; los demás exigen ver el gasto. Bloqueo
--- temporal: un gasto restringido no se paga de la bolsa ni del cajón.
+-- temporal (8 dic 2026, 14:26): un gasto restringido no se paga de la bolsa ni del cajón como entrega nueva de dinero.
+-- Registrar un pago en efectivo que ya se hizo (gasto ya pagado, también de un turno cerrado) sí se permite: conserva
+-- su revisión y se descuenta una sola vez, como cualquier gasto ya pagado.
 create function pago_gasto_restringido() returns trigger
 language plpgsql as $$
 begin
   if new.origen = 'anticipo' then
     return new;
   end if;
-  if new.origen in ('bolsa_visitas', 'cajon_mensualidades') and gasto_restringido(new.gasto_id) then
+  if new.origen in ('bolsa_visitas', 'cajon_mensualidades') and gasto_restringido(new.gasto_id)
+     and not exists (select 1 from gasto_ya_pagado y where y.gasto_id = new.gasto_id) then
     raise exception 'Pendiente: pago en efectivo de egresos restringidos (todavía no disponible)' using errcode = 'insufficient_privilege';
   end if;
   perform exigir_egreso_visible(new.registrado_por, new.gasto_id);
