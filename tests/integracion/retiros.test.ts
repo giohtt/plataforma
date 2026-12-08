@@ -9,6 +9,7 @@ import {
 import { abrirTurno, estadoTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
 import { crearBaseTemporal, URL_ADMIN } from "./bd-temporal";
+import { textoSinIdentificadores } from "./texto";
 
 let sql: postgres.Sql;
 let cerrar: () => Promise<void>;
@@ -116,10 +117,10 @@ describe.skipIf(!URL_ADMIN)("retiros a Encargada de retiros", () => {
     const id = await retirar(e, "cajon_mensualidades", "2300", "0");
     const b = (await bandejaEncargada(sql, e.encargada))!;
     expect(b.porConfirmar).toHaveLength(1);
-    expect(JSON.stringify(b.porConfirmar[0])).not.toMatch(/2300/);
+    expect(textoSinIdentificadores(b.porConfirmar[0])).not.toMatch(/2300/);
     const d = (await detalleRetiro(sql, e.encargada, e.codigo, id))!;
     expect(d.registrado).toBeNull();
-    expect(JSON.stringify(d)).not.toMatch(/2300/);
+    expect(textoSinIdentificadores(d)).not.toMatch(/2300/);
     // Otra Encargada de retiros no lo ve ni lo confirma.
     expect((await bandejaEncargada(sql, e.otraEncargada))!.porConfirmar).toHaveLength(0);
     const r = await confirmarRetiro(sql, e.otraEncargada, { retiroId: id, version: 1, importe: "2300", folioCoincide: true, motivo: "" }, PRUEBAS);

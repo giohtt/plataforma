@@ -10,6 +10,7 @@ import { generarFolio, registrarRetiro } from "@/lib/retiros";
 import { abrirTurno, estadoTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
 import { crearBaseTemporal, URL_ADMIN } from "./bd-temporal";
+import { textoSinIdentificadores } from "./texto";
 
 let sql: postgres.Sql;
 let cerrar: () => Promise<void>;
@@ -175,7 +176,7 @@ describe.skipIf(!URL_ADMIN)("cierre del día y custodia nocturna", () => {
     // A ciegas: la pantalla de apertura no muestra lo cerrado.
     const p = await pantallaApertura(sql, e.recepcion, e.codigo, "pruebas");
     expect(p).toMatchObject({ ok: true, recuento: null });
-    expect(JSON.stringify(p)).not.toMatch(/3400/);
+    expect(textoSinIdentificadores(p)).not.toMatch(/3400/);
     const r = await abrir(e, e.recepcion, "200", "3400");
     expect(r).toMatchObject({ ok: true, resultado: "abierto" });
     const t = (await estadoTurno(sql, e.recepcion, e.codigo))!.turno!;
