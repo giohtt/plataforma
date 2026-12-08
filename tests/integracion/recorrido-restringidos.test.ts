@@ -110,11 +110,10 @@ describe.skipIf(!URL_ADMIN)("recorrido completo de egresos restringidos (sin sim
     expect(await previa(e.dg, { accion: "restringir", destino: c.cuenta, motivo: "x" })).toEqual({ ok: false, error: "motivo" });
     const v = await previa(e.dg, { accion: "restringir", destino: c.cuenta });
     if (!v.ok) throw new Error(v.error);
-    expect(v.previa.restriccion).toMatchObject({
-      gastos: 3, obligaciones: 1, sinAccesoQuienMarca: false,
-      conAcceso: ["Dirección general parcial RR · Recorrido " + e.X, "Dirección general RR · todas las sucursales"].sort(),
-      sucursales: [`Recorrido ${e.X} (3)`, `Recorrido ${e.Y} (1)`],
-    });
+    expect(v.previa.restriccion).toMatchObject({ gastos: 3, obligaciones: 1, sinAccesoQuienMarca: false });
+    // El orden alfabético depende de la intercalación de la base (en CI difiere de la local): se comparan como conjuntos.
+    expect([...v.previa.restriccion!.conAcceso].sort()).toEqual(["Dirección general parcial RR · Recorrido " + e.X, "Dirección general RR · todas las sucursales"].sort());
+    expect([...v.previa.restriccion!.sucursales].sort()).toEqual([`Recorrido ${e.X} (3)`, `Recorrido ${e.Y} (1)`].sort());
     // Dejan de verlos quienes hoy los consultan sin acceso (el parcial, en la sucursal que paga sin acceso); no quien lo tiene.
     expect(v.previa.restriccion!.cambianDeVista).toEqual(expect.arrayContaining(["Dirección general sin acceso RR", "Dirección de la sucursal RR", "Dirección general parcial RR"]));
     expect(v.previa.restriccion!.cambianDeVista).not.toContain("Dirección general RR");
