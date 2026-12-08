@@ -1,6 +1,6 @@
 # XML de facturas (decisión 10 del bloque 6)
 
-Revisado por Dirección el 8 dic 2026 (11:05, 11:15 y 11:24). **No se ha programado nada ni se ha activado almacenamiento.** En pruebas solo se usarán XML ficticios; nunca facturas reales.
+Revisado por Dirección el 8 dic 2026 (11:05, 11:15, 11:24 y 11:30). **No se ha programado nada ni se ha activado almacenamiento.** En pruebas solo se usarán XML ficticios; nunca facturas reales.
 
 Contexto: el XML es el documento fiscal oficial (CFDI 4.0); el PDF es solo su representación visual.
 
@@ -70,4 +70,15 @@ Contexto: el XML es el documento fiscal oficial (CFDI 4.0); el PDF es solo su re
   - Dónde se guarda el XML. El almacenamiento sigue sin activarse.
   - Los RFC de Fitnessland que Dirección configure.
   - La consulta de vigencia ante el SAT.
-  - Los comprobantes de **pagos en parcialidades**, que se presentan aparte.
+  - Los comprobantes de **pagos en parcialidades**: ver la sección 5.
+
+## 5. Facturas PPD (pago en parcialidades o diferido) · Acordado mientras se define su manejo (8 dic 2026, 11:30)
+- Una factura marcada **PPD** queda en «Datos por revisar» con el texto **«Factura PPD · complemento de pago por revisar»**.
+  - La plataforma **no afirma** automáticamente que falta un comprobante de pago por cada pago: eso se revisa.
+  - No se bloquea ni se adapta automáticamente.
+- **Se distinguen dos casos:**
+  - **Pago único diferido:** se paga todo en una sola vez, después de emitida la factura. Puede encajar en el flujo actual de un solo pago.
+  - **Varios pagos parciales:** queda como pendiente del bloque, para diseñarlo después.
+- **La factura y sus complementos de pago son evidencia.** No crean otro gasto, otro pago ni otra autorización, ni aumentan el total gastado.
+- **Registrar un pago realmente realizado sigue permitido** aunque falte documentación. Queda señalado para revisión.
+- **Pendiente del bloque:** compras con varios pagos (quién las autoriza, cómo se registra cada pago sin duplicar autorizaciones y cómo se vinculan sus complementos sin volver a sumar).
