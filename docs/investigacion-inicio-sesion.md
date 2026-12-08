@@ -52,3 +52,25 @@ DATABASE_URL=postgres://postgres@127.0.0.1:5433/e2e BASE_URL=http://127.0.0.1:31
 ```
 
 El script solo acepta una base local. Crea sus propias cuentas ficticias e imprime, por perfil, cuánto tarda iniciar sesión hasta ver el inicio.
+
+## Opción B aplicada (7 dic 2026, aprobada por Dirección a las 17:54)
+
+Sin cambiar permisos ni reglas: `tiene_permiso` sigue siendo la regla. La función nueva `permisos_por_sucursal` (migración 0068) calcula de una sola vez los mismos pares que `tiene_permiso` daría para cada permiso de sucursal en cada sucursal. El resumen de permisos la usa en lugar de llamar a `tiene_permiso` unas 11,000 veces.
+
+**Resultados iguales:**
+- En la base de pruebas poblada (206 sucursales), para 135 cuentas de todo tipo, `tiene_permiso` y la función nueva dan los mismos 305,641 pares, con 0 diferencias. Las cuentas incluyen restricciones, facultades, alcance general, accesos vencidos o revocados y cuentas inactivas.
+- La pantalla completa, antes y después, dio el mismo resultado para 133 cuentas: 0 diferencias.
+- La prueba nueva `permisos-por-sucursal.test.ts` compara la regla y la función combinación por combinación, con escenarios armados a propósito. Si se quita de la función la regla de restricciones, la prueba falla (187 permisos de más).
+
+**Tiempos (194 sucursales):**
+
+| | Antes | Después |
+|---|---|---|
+| Resumen de permisos de una persona, promedio | 1,000 ms | 55 ms |
+| Resumen de permisos de una persona, máximo | 1,274 ms | 96 ms |
+| Consultas de más de 250 ms durante la suite completa | 162 de este tipo (124 s) | 0 de este tipo; 4 de otro tipo (1.1 s) |
+| Duración de la suite de navegador local | ~10.5 min | 7.1 min |
+
+**Hallazgo adicional: compilación JIT.** PostgreSQL compila una consulta (JIT) cuando estima que será costosa. La primera versión del cambio seguía tardando unos 450 ms, de los cuales 433 ms eran esa compilación y 4 ms el trabajo real. Se escribió la consulta de modo que la base estime bien su costo, y ya no se compila. **No se cambió ninguna configuración de la base.** Otras consultas con costo estimado alto podrían tener el mismo efecto. Queda anotado para revisarlo aparte.
+
+**Lo que sigue sin confirmar:** que esta consulta explique todas las fallas por tiempo de espera. El servidor sigue usando una sola conexión (opción A, sin decidir). Si vuelve a aparecer una falla por tiempo de espera, se investiga con el registro de consultas lentas, sin alargar los tiempos de espera de las pruebas.
