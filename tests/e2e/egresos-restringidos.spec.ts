@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import ExcelJS from "exceljs";
 import { sql } from "./bd";
 import { sucursalesExclusivas } from "./alterar";
-import { cambiarCatalogo } from "../../src/lib/catalogo-egresos";
+import { cuentaRestringidaDePrueba, marcarRestringida } from "./catalogo-prueba";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { registrarGastoPagado } from "../../src/lib/gastos";
 
@@ -36,26 +36,10 @@ async function entrar(page: Page, correo: string) {
   await page.getByRole("button", { name: "Iniciar sesión" }).click();
   await expect(page).toHaveURL(/\/$/);
 }
-/** Cuenta del catálogo creada por Dirección general para esta prueba y marcada (simulación) como restringida. */
 async function cuentaRestringida(dg: string) {
-  const paso = async (accion: string, destino: string, nombre: string, tipo = "") => {
-    const base = { accion, destino, nombre, tipo, motivo: MOTIVO };
-    const v = await cambiarCatalogo(sql, dg, { ...base, codigoEsperado: "", confirmar: false }, PRUEBAS);
-    if (!v.ok) throw new Error(v.error);
-    const r = await cambiarCatalogo(sql, dg, { ...base, codigoEsperado: v.previa.codigo, nombreEsperado: v.previa.nombreNuevo ?? "", confirmar: true }, PRUEBAS);
-    if (!r.ok) throw new Error(r.error);
-    return r.previa.codigo;
-  };
-  const g = await paso("crear_grupo", "", `Remuneraciones ficticias ${id()}`, "operativo");
-  const c = await paso("crear_cuenta", g, "Sueldos ficticios");
-  const s = await paso("crear_subcuenta", c, "Nómina ficticia");
-  const [{ cuenta }] = await sql<{ cuenta: string }[]>`select id as cuenta from catalogo_cuenta where codigo = ${c}`;
-  const [{ clave }] = await sql<{ clave: string }[]>`select clave from categoria_gasto where codigo = ${s}`;
-  await sql.begin(async (tx) => {
-    await tx`set local session_replication_role = replica`;
-    await tx`update catalogo_cuenta set restringida = true where id = ${cuenta}`;
-  });
-  return { cuenta, categoria: clave };
+  const r = await cuentaRestringidaDePrueba(dg, MOTIVO);
+  await marcarRestringida(r.cuenta);
+  return r;
 }
 async function pagado(u: string, codigo: string, categoria: string, concepto: string, pagaId = "") {
   const r = await registrarGastoPagado(sql, u, codigo, {
