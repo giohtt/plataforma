@@ -8,6 +8,8 @@ import {
 import { obtenerBaseDatos } from "@/lib/db";
 import { detalleGasto, marcarVisto, NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ESTADO_GASTO, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO } from "@/lib/gastos";
 import { requerirSesion } from "@/lib/sesion-servidor";
+import { obligacionesDelGasto } from "@/lib/obligaciones";
+import { FormularioRevisarAviso } from "@/components/Obligaciones";
 import { NOMBRE_RESULTADO_REVISION, textoComprobacion, textoEstadoGasto, textoRevisionAutorizacion } from "@/lib/datos-gasto";
 
 export const metadata = { title: "Solicitud de gasto · Fitnessland" };
@@ -38,6 +40,7 @@ const AVISO: Record<string, string> = {
   relacion: "Decisión guardada. No cambia importes ni cierra la diferencia.",
   plazo_ampliado: "Plazo ampliado con tu motivo. Si estaba vencido, el vencimiento queda en el historial.",
   compra_dividida: "Decisión guardada con tu motivo. No cambia autorizaciones ni pagos anteriores.",
+  aviso_revisado: "Revisión del aviso guardada. No cambia importes ni plazos; cualquier ajuste se hace con los pasos normales.",
   revisado: "Revisión guardada desde tu cuenta. No cambia importes ni dinero, ni autoriza el reembolso.",
 };
 const TIPO_COMPROBANTE = { ticket: "Ticket", nota: "Nota", factura: "Factura" } as const;
@@ -55,6 +58,7 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
   await marcarVisto(obtenerBaseDatos()!, sesion.usuarioId, d.gasto.id);
   const { aviso } = await searchParams;
   const texto = typeof aviso === "string" ? AVISO[aviso] : undefined;
+  const obligaciones = await obligacionesDelGasto(obtenerBaseDatos()!, sesion.usuarioId, d.gasto.id);
   const g = d.gasto;
   const ultima = d.versiones[d.versiones.length - 1];
   return (
@@ -326,6 +330,26 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
           ) : null}
           {d.puedeConfirmarReembolso ? <FormularioConfirmarReembolso codigo={codigo} clave={g.clave} importe={d.reembolsoDetalle.importe} /> : null}
           <p className="sub">El reembolso es un paso del mismo dinero, no un gasto nuevo: el gasto ya contó al pagarse. Se paga una sola vez, por lo pagado.</p>
+        </section>
+      ) : null}
+      {obligaciones.referencias.length ? (
+        <section className="tarjeta" aria-labelledby="t-obligaciones" data-testid="obligaciones-gasto">
+          <h2 id="t-obligaciones" className="titulo-seccion">Obligaciones relacionadas</h2>
+          <p className="sub">
+            Referencias propias de cada obligación. Quien la atiende sin acceso a este egreso solo ve la referencia, no el egreso:{" "}
+            <span data-testid="referencias-obligacion">{obligaciones.referencias.map((r) => `${r.referencia} (${r.tipo === "anticipo" ? "anticipo" : "reembolso"})`).join(", ")}</span>.
+          </p>
+          {obligaciones.avisos.length ? (
+            <ul className="lista-simple" data-testid="avisos-obligacion-gasto">
+              {obligaciones.avisos.map((a) => (
+                <li key={a.id}>
+                  {a.referencia} · Aviso de error de {a.por}: «{a.nota}» · {a.en.toLocaleString("es-MX", { timeZone: "America/Mexico_City" })}
+                  {a.revision ? ` · Revisado por ${a.revision.por}: «${a.revision.nota}»` : " · por revisar · Dirección"}
+                  {!a.revision && obligaciones.puedeRevisar ? <FormularioRevisarAviso codigo={codigo} clave={g.clave} aviso={a.id} /> : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </section>
       ) : null}
       {(g.autorizacionPrevia && g.autorizacionPrevia !== "comprobada") || g.comprobacion === "sin_comprobante" || d.revisiones.length ? (

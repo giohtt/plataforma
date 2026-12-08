@@ -6,6 +6,7 @@ import { NOMBRE_PERFIL, resumenAccesos, sucursalesAccesibles, tienePermiso } fro
 import { requerirSesion } from "@/lib/sesion-servidor";
 import { esDireccionGeneral } from "@/lib/catalogo-egresos";
 import { facultadesAdministrar } from "@/lib/usuarios";
+import { cuantasObligaciones } from "@/lib/obligaciones";
 
 const ESTADO: Record<string, string> = { activa: "Activa", proxima: "Próxima apertura", inactiva: "Inactiva" };
 const fecha = new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_City", dateStyle: "medium" });
@@ -23,8 +24,8 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
     sql<{ n: number }[]>`select count(*)::int as n from sucursal where tiene_permiso(${sesion.usuarioId}, 'gasto.consultar', id)`,
     esDireccionGeneral(sql, sesion.usuarioId),
   ]);
-  const [nuevos, atajos, vencidos] = await Promise.all([gastos.n ? nuevosParaTi(sql, sesion.usuarioId) : 0, atajosGasto(sql, sesion.usuarioId),
-    anticiposVencidosParaAviso(sql, sesion.usuarioId)]);
+  const [nuevos, atajos, vencidos, obligaciones] = await Promise.all([gastos.n ? nuevosParaTi(sql, sesion.usuarioId) : 0, atajosGasto(sql, sesion.usuarioId),
+    anticiposVencidosParaAviso(sql, sesion.usuarioId), cuantasObligaciones(sql, sesion.usuarioId)]);
   const { aviso } = await searchParams;
 
   return (
@@ -43,6 +44,12 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
             ))}
           </ul>
         </div>
+      ) : null}
+
+      {obligaciones ? (
+        <p className="aviso aviso-info" data-testid="mis-obligaciones">
+          <Link href="/obligaciones"><strong>Mis obligaciones ({obligaciones})</strong></Link> · anticipos, cambio o reembolsos de egresos restringidos que te toca atender.
+        </p>
       ) : null}
 
       {atajos.solicitar.length || atajos.yaPagado.length ? (

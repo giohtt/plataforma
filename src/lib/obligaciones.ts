@@ -1,0 +1,288 @@
+import type postgres from "postgres";
+import { leerImporte } from "@/lib/datos-turno";
+import type { LugarAnticipo } from "@/lib/datos-gasto";
+import type { Entorno } from "@/lib/entorno";
+import {
+  leerComprobante, nucleoComprobarAnticipo, nucleoConfirmarAnticipo, nucleoConfirmarReembolso, nucleoRecibirCambio,
+  type DatosComprobante, type ErrorGasto, type OrigenPago,
+} from "@/lib/gastos";
+import { esIdentificadorValido } from "@/lib/permisos";
+
+/**
+ * «Mis obligaciones» (acordado el 8 dic 2026, 15:22; solo datos ficticios; la base lo respalda en 0072).
+ * Quien debe comprobar un anticipo, devolver su cambio o confirmar un reembolso de un egreso restringido que no puede
+ * consultar cumple aquí, sin acceso al egreso:
+ * - Ve solo su tarjeta: referencia propia (fija, distinta de la clave), tipo, importe a su cargo, fechas y plazos, la
+ *   sucursal que paga y a quién entregar. Nunca concepto, proveedor, subcuenta, clave ni enlace al gasto.
+ * - La ve solo quien debe cumplirla o quien debe recibir el dinero (la responsable vigente del lugar, para el cambio).
+ * - Comprobar y recibir el cambio son pasos distintos: declarar que sobra dinero no registra entrada; entra a caja cuando
+ *   la responsable lo cuenta y lo recibe (puede ser en partes). Confirmar un reembolso solo reconoce que se recibió.
+ * - «Hay un error en esta obligación» no cambia importes ni suspende plazos: lo revisa Dirección con acceso.
+ * Lo que la persona sí puede consultar se atiende en el detalle del gasto, como siempre.
+ */
+type Sql = postgres.Sql;
+type Tx = postgres.TransactionSql;
+const REFERENCIA = /^OB-\d{6,9}$/;
+
+export type TipoObligacion = "anticipo" | "cambio_por_recibir" | "reembolso";
+export type Obligacion = {
+  referencia: string;
+  tipo: TipoObligacion;
+  /** Paso pendiente. */
+  paso: "confirmar_recepcion" | "comprobar" | "devolver_cambio" | "recibir_cambio" | "confirmar_reembolso";
+  importe: string;
+  /** Cambio que falta devolver o recibir (anticipos ya comprobados). */
+  pendiente: string | null;
+  entregadoEn: Date;
+  sucursalPaga: string;
+  lugar: LugarAnticipo | null;
+  /** A quién entrega o de quién recibe. */
+  contraparte: string | null;
+  comprobarAntes: Date | null;
+  devolverAntes: Date | null;
+  vencido: boolean;
+  /** Primer día válido para la fecha del pago al proveedor (entrega del anticipo), en la sucursal que paga. */
+  desde: string;
+  hoy: string;
+  avisos: { en: Date; nota: string; revision: { en: Date; nota: string } | null }[];
+};
+
+type Fila = {
+  obligacion: string; referencia: string; anticipo: string | null; gasto: string; recibe: string | null; importe: string; en: Date;
+  sucursal: string; sucursal_paga_id: string; lugar: LugarAnticipo | null; recibido: boolean | null; comprobado: boolean | null; pendiente: string | null;
+  quien_recibe: string | null; reembolso_beneficiario: string | null; reembolso_recibido: boolean | null; reembolso_por: string | null;
+  comprobar_antes: Date | null; devolver_antes: Date | null; vencido: boolean; desde: string; hoy: string; responsable: boolean;
+};
+
+/**
+ * Obligaciones pendientes de esta persona en egresos que NO puede consultar. `referencia`: solo esa. Cada condición
+ * de quién participa se evalúa ahora (también al actuar): si deja de ser la responsable vigente, deja de verla.
+ */
+async function filas(db: Sql | Tx, usuarioId: string, referencia: string | null, bloquear = false): Promise<Fila[]> {
+  return [...await db<Fila[]>`
+    select o.id as obligacion, o.referencia, a.id as anticipo, coalesce(a.gasto_id, p.gasto_id) as gasto, a.recibe,
+           coalesce(a.importe, r.importe)::text as importe, coalesce(a.en, r.en) as en, s.nombre as sucursal, g.sucursal_paga_id,
+           a.lugar, exists (select 1 from anticipo_recibido x where x.anticipo_id = a.id) as recibido, k.anticipo_id is not null as comprobado,
+           case when k.anticipo_id is not null then (k.cambio - (select coalesce(sum(x.importe), 0) from anticipo_cambio x where x.anticipo_id = a.id))::numeric(12, 2)::text end as pendiente,
+           ur.nombre as quien_recibe, p.pagado_por as reembolso_beneficiario,
+           exists (select 1 from reembolso_recibido x where x.reembolso_id = r.id) as reembolso_recibido, ur2.nombre as reembolso_por,
+           pl.comprobar_antes, pl.devolver_antes, coalesce(pl.vencido_comprobar or pl.vencido_cambio, false) as vencido,
+           to_char(dia_en_sucursal(g.sucursal_paga_id, coalesce(a.en, r.en)), 'YYYY-MM-DD') as desde,
+           to_char(dia_en_sucursal(g.sucursal_paga_id, now()), 'YYYY-MM-DD') as hoy,
+           a.id is not null and a.recibe <> ${usuarioId} as responsable
+    from obligacion o
+    left join anticipo_gasto a on a.id = o.anticipo_id
+    left join anticipo_comprobado k on k.anticipo_id = a.id
+    left join reembolso_gasto r on r.id = o.reembolso_id
+    left join pago_gasto p on p.id = r.pago_id
+    join gasto g on g.id = coalesce(a.gasto_id, p.gasto_id)
+    join sucursal s on s.id = g.sucursal_paga_id
+    left join usuario ur on ur.id = a.recibe
+    left join usuario ur2 on ur2.id = r.pagado_por
+    left join lateral plazo_anticipo_al(a.id, now()) pl on a.id is not null
+    where (${referencia}::text is null or o.referencia = ${referencia})
+      and (a.recibe = ${usuarioId} or p.pagado_por = ${usuarioId} or k.cambio > 0)
+      and participa_en_obligacion(${usuarioId}, o.id)
+      and not egreso_visible(${usuarioId}, g.id)
+    order by coalesce(a.en, r.en), o.referencia
+    ${bloquear ? db`for update of o` : db``}`];
+}
+
+function aObligacion(f: Fila, usuarioId: string, avisos: Obligacion["avisos"]): Obligacion | null {
+  const base = {
+    referencia: f.referencia, importe: f.importe, entregadoEn: f.en, sucursalPaga: f.sucursal, lugar: f.lugar,
+    comprobarAntes: null as Date | null, devolverAntes: null as Date | null, vencido: false, desde: f.desde, hoy: f.hoy, avisos, pendiente: null as string | null,
+  };
+  if (!f.anticipo) {
+    if (f.reembolso_beneficiario !== usuarioId || f.reembolso_recibido) return null;
+    return { ...base, tipo: "reembolso", paso: "confirmar_reembolso", contraparte: f.reembolso_por, lugar: null };
+  }
+  const plazos = { comprobarAntes: f.comprobar_antes, devolverAntes: f.devolver_antes, vencido: f.vencido };
+  if (f.recibe === usuarioId) {
+    if (!f.recibido) return { ...base, ...plazos, tipo: "anticipo", paso: "confirmar_recepcion", contraparte: null };
+    if (!f.comprobado) return { ...base, ...plazos, tipo: "anticipo", paso: "comprobar", contraparte: null };
+    if (f.pendiente && Number(f.pendiente) > 0) {
+      return { ...base, ...plazos, tipo: "anticipo", paso: "devolver_cambio", pendiente: f.pendiente, contraparte: "la responsable vigente del lugar" };
+    }
+    return null;
+  }
+  if (f.responsable && f.pendiente && Number(f.pendiente) > 0) {
+    return { ...base, ...plazos, tipo: "cambio_por_recibir", paso: "recibir_cambio", pendiente: f.pendiente, contraparte: f.quien_recibe };
+  }
+  return null;
+}
+
+async function avisosDe(db: Sql | Tx, obligaciones: string[]) {
+  if (!obligaciones.length) return new Map<string, Obligacion["avisos"]>();
+  const l = await db<{ obligacion: string; en: Date; nota: string; ren: Date | null; rnota: string | null }[]>`
+    select a.obligacion_id as obligacion, a.en, a.nota, r.en as ren, r.nota as rnota
+    from aviso_obligacion a left join revision_aviso_obligacion r on r.aviso_id = a.id
+    where a.obligacion_id = any (${obligaciones}::uuid[]) order by a.en`;
+  const m = new Map<string, Obligacion["avisos"]>();
+  for (const x of l) m.set(x.obligacion, [...(m.get(x.obligacion) ?? []), { en: x.en, nota: x.nota, revision: x.ren ? { en: x.ren, nota: x.rnota! } : null }]);
+  return m;
+}
+
+export async function misObligaciones(sql: Sql, usuarioId: string): Promise<Obligacion[]> {
+  // Sin cuentas restringidas, todo se atiende en el detalle de cada gasto.
+  const [{ hay }] = await sql<{ hay: boolean }[]>`select exists (select 1 from catalogo_cuenta where restringida) as hay`;
+  if (!hay) return [];
+  const l = await filas(sql, usuarioId, null);
+  const avisos = await avisosDe(sql, l.map((f) => f.obligacion));
+  return l.flatMap((f) => { const o = aObligacion(f, usuarioId, avisos.get(f.obligacion) ?? []); return o ? [o] : []; });
+}
+
+/** Cuántas obligaciones pendientes tiene (para Inicio). */
+export async function cuantasObligaciones(sql: Sql, usuarioId: string): Promise<number> {
+  return (await misObligaciones(sql, usuarioId)).length;
+}
+
+export type ErrorObligacion = ErrorGasto | "obligacion" | "paso" | "nota";
+type Resultado = { ok: true } | { ok: false; error: ErrorObligacion };
+
+/** Busca la obligación de esta persona (ahora), con el paso que espera; dentro de una transacción. */
+async function obligacionPara(tx: Tx, usuarioId: string, referencia: string, paso: Obligacion["paso"]) {
+  if (!REFERENCIA.test(referencia)) return null;
+  const [f] = await filas(tx, usuarioId, referencia, true);
+  if (!f) return null;
+  const o = aObligacion(f, usuarioId, []);
+  return o && o.paso === paso ? f : null;
+}
+async function gastoInterno(tx: Tx, gastoId: string) {
+  const [g] = await tx<{ id: string; sucursal_id: string; sucursal_paga_id: string; compra_de: string | null }[]>`
+    select id, sucursal_id, sucursal_paga_id, compra_de from gasto where id = ${gastoId} for update`;
+  return g;
+}
+
+export async function confirmarRecepcionObligacion(sql: Sql, usuarioId: string, referencia: string, { entorno }: { entorno: Entorno }): Promise<Resultado> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  return sql.begin(async (tx) => {
+    const f = await obligacionPara(tx, usuarioId, referencia, "confirmar_recepcion");
+    if (!f) return { ok: false as const, error: "obligacion" as const };
+    return nucleoConfirmarAnticipo(tx, usuarioId, f.gasto);
+  });
+}
+
+export async function comprobarObligacion(
+  sql: Sql, usuarioId: string, referencia: string, d: { gastado: string; pagadoEl: string; aQuien: string; envio: string } & DatosComprobante,
+  { entorno }: { entorno: Entorno },
+): Promise<{ ok: true; cambio: string } | { ok: false; error: ErrorObligacion }> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  const i = leerImporte(d.gastado);
+  if (!i.ok || Number(i.valor) <= 0) return { ok: false, error: "importe" };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.pagadoEl)) return { ok: false, error: "fecha" };
+  const aQuien = d.aQuien.trim().replace(/\s+/g, " ");
+  if (aQuien && (aQuien.length < 2 || aQuien.length > 120)) return { ok: false, error: "a_quien" };
+  const c = leerComprobante(d);
+  if (!c.ok) return c;
+  if (!c.v) return { ok: false, error: "comprobante" };
+  if (!esIdentificadorValido(d.envio)) return { ok: false, error: "repetida" };
+  try {
+    return await sql.begin(async (tx) => {
+      const f = await obligacionPara(tx, usuarioId, referencia, "comprobar");
+      if (!f) return { ok: false as const, error: "obligacion" as const };
+      const r = await nucleoComprobarAnticipo(tx, usuarioId, await gastoInterno(tx, f.gasto),
+        { gastado: i.valor, pagadoEl: d.pagadoEl, aQuien, envio: d.envio, comprobante: c.v!, excedente: null });
+      return r.ok ? { ok: true as const, cambio: r.cambio } : r;
+    });
+  } catch (e) {
+    if (e instanceof Error && "code" in e && e.code === "23505") return { ok: false, error: "paso" };
+    throw e;
+  }
+}
+
+export async function recibirCambioObligacion(
+  sql: Sql, usuarioId: string, referencia: string, d: { importe: string; envio: string }, { entorno }: { entorno: Entorno },
+): Promise<{ ok: true; pendiente: string } | { ok: false; error: ErrorObligacion }> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  const i = leerImporte(d.importe);
+  if (!i.ok || Number(i.valor) <= 0) return { ok: false, error: "importe" };
+  if (!esIdentificadorValido(d.envio)) return { ok: false, error: "repetida" };
+  return sql.begin(async (tx) => {
+    // El mismo envío repetido: ya quedó registrado (una sola entrada).
+    const [ya] = await tx<{ n: number }[]>`select count(*)::int as n from anticipo_cambio where clave_envio = ${d.envio}`;
+    if (ya.n) {
+      const [g] = await tx<{ gasto: string; sucursal_paga_id: string }[]>`
+        select a.gasto_id as gasto, g.sucursal_paga_id from anticipo_cambio c join anticipo_gasto a on a.id = c.anticipo_id join gasto g on g.id = a.gasto_id
+        where c.clave_envio = ${d.envio}`;
+      return nucleoRecibirCambio(tx, usuarioId, { id: g.gasto, sucursal_paga_id: g.sucursal_paga_id }, i.valor, d.envio);
+    }
+    const f = await obligacionPara(tx, usuarioId, referencia, "recibir_cambio");
+    if (!f) return { ok: false as const, error: "obligacion" as const };
+    return nucleoRecibirCambio(tx, usuarioId, { id: f.gasto, sucursal_paga_id: f.sucursal_paga_id }, i.valor, d.envio);
+  });
+}
+
+export async function confirmarReembolsoObligacion(sql: Sql, usuarioId: string, referencia: string, { entorno }: { entorno: Entorno }): Promise<Resultado> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  return sql.begin(async (tx) => {
+    const f = await obligacionPara(tx, usuarioId, referencia, "confirmar_reembolso");
+    if (!f) return { ok: false as const, error: "obligacion" as const };
+    const [p] = await tx<{ id: string; origen: OrigenPago; pagado_por: string }[]>`
+      select p.id, p.origen, p.pagado_por from pago_gasto p where p.gasto_id = ${f.gasto} for update`;
+    return nucleoConfirmarReembolso(tx, usuarioId, p ?? null);
+  });
+}
+
+/** «Hay un error en esta obligación»: solo una nota para Dirección; no cambia importes ni plazos. */
+export async function avisarErrorObligacion(sql: Sql, usuarioId: string, referencia: string, nota: string, { entorno }: { entorno: Entorno }): Promise<Resultado> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  const n = nota.trim().replace(/\s+/g, " ");
+  if (n.length < 5 || n.length > 300) return { ok: false, error: "nota" };
+  if (!REFERENCIA.test(referencia)) return { ok: false, error: "obligacion" };
+  return sql.begin(async (tx) => {
+    const [f] = await filas(tx, usuarioId, referencia);
+    if (!f || !aObligacion(f, usuarioId, [])) return { ok: false as const, error: "obligacion" as const };
+    await tx`insert into aviso_obligacion (obligacion_id, nota, por) values (${f.obligacion}, ${n}, ${usuarioId})`;
+    return { ok: true as const };
+  });
+}
+
+/**
+ * Para el detalle del gasto (quien sí lo consulta): referencias de sus obligaciones, sus avisos y si puede revisarlos
+ * (Dirección de la sucursal que paga).
+ */
+export type ObligacionesDelGasto = {
+  referencias: { referencia: string; tipo: "anticipo" | "reembolso" }[];
+  avisos: { id: string; referencia: string; nota: string; por: string; en: Date; revision: { nota: string; por: string; en: Date } | null }[];
+  puedeRevisar: boolean;
+};
+export async function obligacionesDelGasto(db: Sql | Tx, usuarioId: string, gastoId: string): Promise<ObligacionesDelGasto> {
+  const referencias = await db<{ referencia: string; tipo: "anticipo" | "reembolso"; id: string }[]>`
+    select o.id, o.referencia, case when o.anticipo_id is not null then 'anticipo' else 'reembolso' end as tipo
+    from obligacion o where gasto_de_obligacion(o.id) = ${gastoId} and egreso_visible(${usuarioId}, ${gastoId}) order by o.referencia`;
+  if (!referencias.length) return { referencias: [], avisos: [], puedeRevisar: false };
+  const avisos = await db<{ id: string; referencia: string; nota: string; por: string; en: Date; rnota: string | null; rpor: string | null; ren: Date | null }[]>`
+    select a.id, o.referencia, a.nota, u.nombre as por, a.en, r.nota as rnota, ur.nombre as rpor, r.en as ren
+    from aviso_obligacion a join obligacion o on o.id = a.obligacion_id join usuario u on u.id = a.por
+    left join revision_aviso_obligacion r on r.aviso_id = a.id left join usuario ur on ur.id = r.por
+    where a.obligacion_id = any (${referencias.map((x) => x.id)}::uuid[]) order by a.en`;
+  const [{ dir }] = await db<{ dir: boolean }[]>`
+    select exists (select 1 from gasto g, perfiles_en_sucursal(${usuarioId}, g.sucursal_paga_id) r where g.id = ${gastoId} and r = 'direccion') as dir`;
+  return {
+    referencias: referencias.map(({ referencia, tipo }) => ({ referencia, tipo })),
+    avisos: avisos.map((a) => ({ id: a.id, referencia: a.referencia, nota: a.nota, por: a.por, en: a.en,
+                                 revision: a.ren ? { nota: a.rnota!, por: a.rpor!, en: a.ren } : null })),
+    puedeRevisar: dir,
+  };
+}
+
+/** Dirección con acceso revisa el aviso, con nota. Cualquier ajuste se hace por los pasos normales y queda registrado. */
+export async function revisarAvisoObligacion(sql: Sql, usuarioId: string, avisoId: string, nota: string, { entorno }: { entorno: Entorno }): Promise<Resultado> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  const n = nota.trim().replace(/\s+/g, " ");
+  if (n.length < 5 || n.length > 300) return { ok: false, error: "nota" };
+  if (!esIdentificadorValido(avisoId)) return { ok: false, error: "no_encontrada" };
+  return sql.begin(async (tx) => {
+    const [a] = await tx<{ gasto: string; revisado: boolean }[]>`
+      select gasto_de_obligacion(a.obligacion_id) as gasto, exists (select 1 from revision_aviso_obligacion r where r.aviso_id = a.id) as revisado
+      from aviso_obligacion a where a.id = ${avisoId} for update`;
+    if (!a) return { ok: false as const, error: "no_encontrada" as const };
+    const o = await obligacionesDelGasto(tx, usuarioId, a.gasto);
+    if (!o.referencias.length) return { ok: false as const, error: "no_encontrada" as const };
+    if (!o.puedeRevisar) return { ok: false as const, error: "no_direccion" as const };
+    if (a.revisado) return { ok: true as const };
+    await tx`insert into revision_aviso_obligacion (aviso_id, nota, por) values (${avisoId}, ${n}, ${usuarioId})`;
+    return { ok: true as const };
+  });
+}

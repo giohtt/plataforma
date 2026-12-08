@@ -44,7 +44,7 @@ export type ErrorGasto =
   | "pagado_por" | "turno" | "turno_abierto" | "motivo_ya_pagado" | "hora"
   | "revision" | "revision_no_aplica" | "motivo_revision"
   | "relacion" | "relacion_no_aplica" | "ya_relacionado"
-  | "restringido_pendiente";
+  | "restringido_pendiente" | "excedente_obligacion";
 
 
 
@@ -1043,7 +1043,7 @@ const TIPOS_COMPROBANTE = ["ticket", "nota", "factura"] as const;
 export type DatosComprobante = { tipo: string; folio: string; motivoSin: string };
 
 /** Valida el comprobante: ticket, nota o factura (folio opcional), o «sin comprobante» con motivo. Vacío: se agrega después. */
-function leerComprobante(c: DatosComprobante): { ok: true; v: { tipo: "ticket" | "nota" | "factura"; folio: string | null } | { sin: string } | null } | { ok: false; error: ErrorGasto } {
+export function leerComprobante(c: DatosComprobante): { ok: true; v: { tipo: "ticket" | "nota" | "factura"; folio: string | null } | { sin: string } | null } | { ok: false; error: ErrorGasto } {
   if (!c.tipo) return { ok: true, v: null };
   if (c.tipo === "sin") {
     const m = texto(c.motivoSin);
@@ -1353,15 +1353,19 @@ export async function confirmarAnticipo(
   return sql.begin(async (tx) => {
     const g = await gastoParaAnticipo(tx, usuarioId, codigo, d.clave);
     if (!g) return { ok: false as const, error: "no_encontrada" as const };
-    const [a] = await tx<{ id: string; recibe: string; recibido: boolean }[]>`
-      select a.id, a.recibe, exists (select 1 from anticipo_recibido r where r.anticipo_id = a.id) as recibido
-      from anticipo_gasto a where a.gasto_id = ${g.id} for update`;
-    if (!a) return { ok: false as const, error: "anticipo_estado" as const };
-    if (a.recibe !== usuarioId) return { ok: false as const, error: "no_recibe" as const };
-    if (a.recibido) return { ok: true as const };
-    await tx`insert into anticipo_recibido (anticipo_id) values (${a.id})`;
-    return { ok: true as const };
+    return nucleoConfirmarAnticipo(tx, usuarioId, g.id);
   });
+}
+/** Parte común con «Mis obligaciones» (obligaciones.ts): quien lo recibió confirma que lo tiene. */
+export async function nucleoConfirmarAnticipo(tx: Tx, usuarioId: string, gastoId: string): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
+  const [a] = await tx<{ id: string; recibe: string; recibido: boolean }[]>`
+    select a.id, a.recibe, exists (select 1 from anticipo_recibido r where r.anticipo_id = a.id) as recibido
+    from anticipo_gasto a where a.gasto_id = ${gastoId} for update`;
+  if (!a) return { ok: false, error: "anticipo_estado" };
+  if (a.recibe !== usuarioId) return { ok: false, error: "no_recibe" };
+  if (a.recibido) return { ok: true };
+  await tx`insert into anticipo_recibido (anticipo_id) values (${a.id})`;
+  return { ok: true };
 }
 
 /**
@@ -1389,52 +1393,66 @@ export async function comprobarAnticipo(
     return await sql.begin(async (tx) => {
       const g = await gastoParaAnticipo(tx, usuarioId, codigo, d.clave);
       if (!g) return { ok: false as const, error: "no_encontrada" as const };
-      const [a] = await tx<{ id: string; recibe: string; importe: string; version: number; en: Date; recibido: boolean; comprobado: boolean }[]>`
-        select a.id, a.recibe, a.importe::text as importe, a.version, a.en,
-               exists (select 1 from anticipo_recibido r where r.anticipo_id = a.id) as recibido,
-               exists (select 1 from anticipo_comprobado k where k.anticipo_id = a.id) as comprobado
-        from anticipo_gasto a where a.gasto_id = ${g.id} for update`;
-      if (!a) return { ok: false as const, error: "anticipo_estado" as const };
-      if (a.recibe !== usuarioId) return { ok: false as const, error: "no_recibe" as const };
-      if (!a.recibido || a.comprobado) return { ok: false as const, error: "anticipo_estado" as const };
-      const [f] = await tx<{ ok: boolean }[]>`
-        select ${d.pagadoEl}::date between dia_en_sucursal(${g.sucursal_paga_id}, ${a.en}) and dia_en_sucursal(${g.sucursal_paga_id}, now()) as ok`;
-      if (!f.ok) return { ok: false as const, error: "fecha" as const };
-      const c100 = (v: string) => Math.round(Number(v) * 100);
-      const gastado = c100(i.valor), entregado = c100(a.importe);
-      const pagado = (Math.min(gastado, entregado) / 100).toFixed(2);
-      const cambio = (Math.max(entregado - gastado, 0) / 100).toFixed(2);
-      const excedente = (Math.max(gastado - entregado, 0) / 100).toFixed(2);
-      let excedenteId: string | null = null;
-      let excedenteClave: string | null = null;
-      if (gastado > entregado) {
-        const [ok] = await tx<{ ok: boolean }[]>`
-          select tiene_permiso(${usuarioId}, 'gasto.solicitar', ${g.sucursal_id}) and tiene_permiso(${usuarioId}, 'gasto.solicitar', ${g.sucursal_paga_id}) as ok`;
-        if (!ok.ok) return { ok: false as const, error: "sin_permiso" as const };
-        const [v] = await tx<{ concepto: string; categoria: string; proveedor: string | null }[]>`
-          select concepto, categoria, proveedor from gasto_version where gasto_id = ${g.id} and version = ${a.version}`;
-        const [x] = await tx<{ id: string; clave: string }[]>`
-          insert into gasto (sucursal_id, sucursal_paga_id, compra_de, solicitado_por, clave_envio, numero, clave)
-          values (${g.sucursal_id}, ${g.sucursal_paga_id}, ${g.compra_de ?? g.id}, ${usuarioId}, ${d.envio}, 0, '')
-          returning id, clave`;
-        await tx`insert into gasto_version (gasto_id, version, concepto, categoria, importe, proveedor, nota, registrada_por)
-                 values (${x.id}, 1, ${`Excedente de ${d.clave}: ${v.concepto}`.slice(0, 120)}, ${v.categoria}, ${excedente}, ${v.proveedor},
-                         ${`Anticipo entregado ${a.importe}; se pagó ${i.valor} al proveedor.`}, ${usuarioId})`;
-        excedenteId = x.id;
-        excedenteClave = x.clave;
-      }
-      const [p] = await tx<{ id: string }[]>`
-        insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, a_quien)
-        values (${g.id}, ${a.version}, 'anticipo', ${pagado}, ${d.pagadoEl}, ${usuarioId}, ${usuarioId}, ${aQuien || null}) returning id`;
-      await tx`insert into anticipo_comprobado (anticipo_id, gastado, cambio, excedente, pago_id, excedente_gasto_id)
-               values (${a.id}, ${i.valor}, ${cambio}, ${excedente}, ${p.id}, ${excedenteId})`;
-      await guardarComprobante(tx, usuarioId, g.id, c.v!);
-      return { ok: true as const, cambio, excedente: excedenteClave };
+      return nucleoComprobarAnticipo(tx, usuarioId, g, { ...d, gastado: i.valor, aQuien, comprobante: c.v!, excedente: { clave: d.clave } });
     });
   } catch (e) {
     if (e instanceof Error && "code" in e && e.code === "23505") return { ok: false, error: "anticipo_estado" };
     throw e;
   }
+}
+/**
+ * Parte común con «Mis obligaciones» (obligaciones.ts). `excedente: null`: no se permite gastar más que lo entregado
+ * (una obligación de un egreso restringido no crea otra solicitud; 8 dic 2026, pendiente de decidir).
+ */
+export async function nucleoComprobarAnticipo(
+  tx: Tx, usuarioId: string, g: { id: string; sucursal_id: string; sucursal_paga_id: string; compra_de: string | null },
+  d: { gastado: string; pagadoEl: string; aQuien: string; envio: string; comprobante: { tipo: "ticket" | "nota" | "factura"; folio: string | null } | { sin: string };
+       excedente: { clave: string } | null },
+): Promise<{ ok: true; cambio: string; excedente: string | null } | { ok: false; error: ErrorGasto }> {
+  const i = { valor: d.gastado };
+  const aQuien = d.aQuien;
+  const [a] = await tx<{ id: string; recibe: string; importe: string; version: number; en: Date; recibido: boolean; comprobado: boolean }[]>`
+    select a.id, a.recibe, a.importe::text as importe, a.version, a.en,
+           exists (select 1 from anticipo_recibido r where r.anticipo_id = a.id) as recibido,
+           exists (select 1 from anticipo_comprobado k where k.anticipo_id = a.id) as comprobado
+    from anticipo_gasto a where a.gasto_id = ${g.id} for update`;
+  if (!a) return { ok: false as const, error: "anticipo_estado" as const };
+  if (a.recibe !== usuarioId) return { ok: false as const, error: "no_recibe" as const };
+  if (!a.recibido || a.comprobado) return { ok: false as const, error: "anticipo_estado" as const };
+  const [f] = await tx<{ ok: boolean }[]>`
+    select ${d.pagadoEl}::date between dia_en_sucursal(${g.sucursal_paga_id}, ${a.en}) and dia_en_sucursal(${g.sucursal_paga_id}, now()) as ok`;
+  if (!f.ok) return { ok: false as const, error: "fecha" as const };
+  const c100 = (v: string) => Math.round(Number(v) * 100);
+  const gastado = c100(i.valor), entregado = c100(a.importe);
+  const pagado = (Math.min(gastado, entregado) / 100).toFixed(2);
+  const cambio = (Math.max(entregado - gastado, 0) / 100).toFixed(2);
+  const excedente = (Math.max(gastado - entregado, 0) / 100).toFixed(2);
+  let excedenteId: string | null = null;
+  let excedenteClave: string | null = null;
+  if (gastado > entregado && !d.excedente) return { ok: false as const, error: "excedente_obligacion" as const };
+  if (gastado > entregado && d.excedente) {
+    const [ok] = await tx<{ ok: boolean }[]>`
+      select tiene_permiso(${usuarioId}, 'gasto.solicitar', ${g.sucursal_id}) and tiene_permiso(${usuarioId}, 'gasto.solicitar', ${g.sucursal_paga_id}) as ok`;
+    if (!ok.ok) return { ok: false as const, error: "sin_permiso" as const };
+    const [v] = await tx<{ concepto: string; categoria: string; proveedor: string | null }[]>`
+      select concepto, categoria, proveedor from gasto_version where gasto_id = ${g.id} and version = ${a.version}`;
+    const [x] = await tx<{ id: string; clave: string }[]>`
+      insert into gasto (sucursal_id, sucursal_paga_id, compra_de, solicitado_por, clave_envio, numero, clave)
+      values (${g.sucursal_id}, ${g.sucursal_paga_id}, ${g.compra_de ?? g.id}, ${usuarioId}, ${d.envio}, 0, '')
+      returning id, clave`;
+    await tx`insert into gasto_version (gasto_id, version, concepto, categoria, importe, proveedor, nota, registrada_por)
+             values (${x.id}, 1, ${`Excedente de ${d.excedente.clave}: ${v.concepto}`.slice(0, 120)}, ${v.categoria}, ${excedente}, ${v.proveedor},
+                     ${`Anticipo entregado ${a.importe}; se pagó ${i.valor} al proveedor.`}, ${usuarioId})`;
+    excedenteId = x.id;
+    excedenteClave = x.clave;
+  }
+  const [p] = await tx<{ id: string }[]>`
+    insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, a_quien)
+    values (${g.id}, ${a.version}, 'anticipo', ${pagado}, ${d.pagadoEl}, ${usuarioId}, ${usuarioId}, ${aQuien || null}) returning id`;
+  await tx`insert into anticipo_comprobado (anticipo_id, gastado, cambio, excedente, pago_id, excedente_gasto_id)
+           values (${a.id}, ${i.valor}, ${cambio}, ${excedente}, ${p.id}, ${excedenteId})`;
+  await guardarComprobante(tx, usuarioId, g.id, d.comprobante);
+  return { ok: true as const, cambio, excedente: excedenteClave };
 }
 
 /** La responsable vigente del lugar del anticipo recibe el cambio, por el importe exacto (lo cuenta antes). */
@@ -1449,26 +1467,43 @@ export async function recibirCambioAnticipo(
     return await sql.begin(async (tx) => {
       const g = await gastoParaAnticipo(tx, usuarioId, codigo, d.clave);
       if (!g) return { ok: false as const, error: "no_encontrada" as const };
-      const [a] = await tx<{ id: string; recibe: string; lugar: LugarAnticipo; pendiente: string | null }[]>`
-        select a.id, a.recibe, a.lugar,
-               (k.cambio - (select coalesce(sum(c.importe), 0) from anticipo_cambio c where c.anticipo_id = a.id))::numeric(12, 2)::text as pendiente
-        from anticipo_gasto a left join anticipo_comprobado k on k.anticipo_id = a.id where a.gasto_id = ${g.id} for update of a`;
-      if (!a || !a.pendiente || Number(a.pendiente) <= 0) return { ok: false as const, error: "anticipo_estado" as const };
-      if (a.recibe === usuarioId) return { ok: false as const, error: "devuelve" as const };
-      const r = await responsableVigente(tx, usuarioId, g.sucursal_paga_id, a.lugar);
-      if (!r) return { ok: false as const, error: "no_responsable" as const };
-      const c100 = (v: string) => Math.round(Number(v) * 100);
-      if (c100(i.valor) > c100(a.pendiente)) return { ok: false as const, error: "cambio" as const };
-      const [c] = await tx<{ id: string }[]>`
-        insert into anticipo_cambio (anticipo_id, importe, recibido_por) values (${a.id}, ${i.valor}, ${usuarioId}) returning id`;
-      await tx`insert into movimiento_efectivo (lugar_id, turno_id, tipo, importe, anticipo_id, cambio_anticipo_id, responsable_id, registrado_por)
-               values (${r.lugarId}, ${r.turnoId}, 'entrada_cambio_anticipo', ${i.valor}, ${a.id}, ${c.id}, ${usuarioId}, ${usuarioId})`;
-      return { ok: true as const, pendiente: ((c100(a.pendiente) - c100(i.valor)) / 100).toFixed(2) };
+      return nucleoRecibirCambio(tx, usuarioId, g, i.valor, null);
     });
   } catch (e) {
     if (e instanceof Error && "code" in e && e.code === "23505") return { ok: false, error: "anticipo_estado" };
     throw e;
   }
+}
+/**
+ * Parte común con «Mis obligaciones» (obligaciones.ts). Queda registrado quién entrega (quien recibió el anticipo) y
+ * quién recibe (la responsable vigente). `envio`: el mismo envío repetido no registra otra entrada.
+ */
+export async function nucleoRecibirCambio(
+  tx: Tx, usuarioId: string, g: { id: string; sucursal_paga_id: string }, importe: string, envio: string | null,
+): Promise<{ ok: true; pendiente: string } | { ok: false; error: ErrorGasto }> {
+  const i = { valor: importe };
+  if (envio) {
+    const [ya] = await tx<{ recibido_por: string; pendiente: string }[]>`
+      select c.recibido_por, (k.cambio - (select coalesce(sum(x.importe), 0) from anticipo_cambio x where x.anticipo_id = c.anticipo_id))::numeric(12, 2)::text as pendiente
+      from anticipo_cambio c join anticipo_comprobado k on k.anticipo_id = c.anticipo_id where c.clave_envio = ${envio}`;
+    if (ya) return ya.recibido_por === usuarioId ? { ok: true, pendiente: ya.pendiente } : { ok: false, error: "repetida" };
+  }
+  const [a] = await tx<{ id: string; recibe: string; lugar: LugarAnticipo; pendiente: string | null }[]>`
+    select a.id, a.recibe, a.lugar,
+           (k.cambio - (select coalesce(sum(c.importe), 0) from anticipo_cambio c where c.anticipo_id = a.id))::numeric(12, 2)::text as pendiente
+    from anticipo_gasto a left join anticipo_comprobado k on k.anticipo_id = a.id where a.gasto_id = ${g.id} for update of a`;
+  if (!a || !a.pendiente || Number(a.pendiente) <= 0) return { ok: false as const, error: "anticipo_estado" as const };
+  if (a.recibe === usuarioId) return { ok: false as const, error: "devuelve" as const };
+  const r = await responsableVigente(tx, usuarioId, g.sucursal_paga_id, a.lugar);
+  if (!r) return { ok: false as const, error: "no_responsable" as const };
+  const c100 = (v: string) => Math.round(Number(v) * 100);
+  if (c100(i.valor) > c100(a.pendiente)) return { ok: false as const, error: "cambio" as const };
+  const [c] = await tx<{ id: string }[]>`
+    insert into anticipo_cambio (anticipo_id, importe, recibido_por, entregado_por, clave_envio)
+    values (${a.id}, ${i.valor}, ${usuarioId}, ${a.recibe}, ${envio}) returning id`;
+  await tx`insert into movimiento_efectivo (lugar_id, turno_id, tipo, importe, anticipo_id, cambio_anticipo_id, responsable_id, registrado_por)
+           values (${r.lugarId}, ${r.turnoId}, 'entrada_cambio_anticipo', ${i.valor}, ${a.id}, ${c.id}, ${usuarioId}, ${usuarioId})`;
+  return { ok: true as const, pendiente: ((c100(a.pendiente) - c100(i.valor)) / 100).toFixed(2) };
 }
 
 /** Pendientes de anticipos de esta persona en la sucursal (para «Requiere tu acción»). */
@@ -1697,14 +1732,20 @@ export async function confirmarReembolso(
   return sql.begin(async (tx) => {
     const x = await pagoPersonal(tx, usuarioId, codigo, d.clave);
     if (!x) return { ok: false as const, error: "no_encontrada" as const };
-    if (!x.p || x.p.origen !== "dinero_personal") return { ok: false as const, error: "sin_reembolso" as const };
-    const [r] = await tx<{ id: string; recibido: boolean }[]>`
-      select r.id, exists (select 1 from reembolso_recibido x where x.reembolso_id = r.id) as recibido from reembolso_gasto r where r.pago_id = ${x.p.id}`;
-    if (!r) return { ok: false as const, error: "reembolso_no_autorizado" as const };
-    if (x.p.pagado_por !== usuarioId) return { ok: false as const, error: "no_recibe" as const };
-    if (!r.recibido) await tx`insert into reembolso_recibido (reembolso_id, por) values (${r.id}, ${usuarioId})`;
-    return { ok: true as const };
+    return nucleoConfirmarReembolso(tx, usuarioId, x.p);
   });
+}
+/** Parte común con «Mis obligaciones» (obligaciones.ts): solo reconoce la recepción; no crea otro pago. */
+export async function nucleoConfirmarReembolso(
+  tx: Tx, usuarioId: string, p: { id: string; origen: OrigenPago; pagado_por: string } | null,
+): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
+  if (!p || p.origen !== "dinero_personal") return { ok: false, error: "sin_reembolso" };
+  const [r] = await tx<{ id: string; recibido: boolean }[]>`
+    select r.id, exists (select 1 from reembolso_recibido x where x.reembolso_id = r.id) as recibido from reembolso_gasto r where r.pago_id = ${p.id}`;
+  if (!r) return { ok: false, error: "reembolso_no_autorizado" };
+  if (p.pagado_por !== usuarioId) return { ok: false, error: "no_recibe" };
+  if (!r.recibido) await tx`insert into reembolso_recibido (reembolso_id, por) values (${r.id}, ${usuarioId})`;
+  return { ok: true };
 }
 
 /** Pendientes de reembolsos de esta persona en la sucursal (para «Requiere tu acción»). */
