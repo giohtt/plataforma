@@ -1,4 +1,4 @@
--- 0068 · Bloque 6, decisión 9 (acordado el 7 dic 2026, 14:39; solo datos ficticios): reactivar en el catálogo de egresos.
+-- 0069 · Bloque 6, decisión 9 (acordado el 7 dic 2026, 14:39; solo datos ficticios): reactivar en el catálogo de egresos.
 --   - Solo Dirección general reactiva grupos, cuentas principales y subcuentas, con vista previa, motivo e historial.
 --   - Se conserva el código y no cambia ningún registro anterior.
 --   - Una subcuenta solo queda disponible si ella, su cuenta y su grupo están activos (subcuenta_seleccionable, 0066):
