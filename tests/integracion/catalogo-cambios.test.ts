@@ -77,6 +77,26 @@ describe.skipIf(!URL_ADMIN)("catálogo de egresos: pantalla de Dirección genera
       .toEqual({ ok: false, error: "bloqueado_produccion" });
   });
 
+  it("Encargado, y Administración con alcance general, no ven ni cambian el catálogo; la base los rechaza también", async () => {
+    const encargado = await cuentaCon("Encargado Tenango catálogo", [["encargado", "TEN"]]);
+    const admin = await cuentaCon("Administración general catálogo", [["administracion", "TEN"]]);
+    await sql`insert into alcance_general (usuario_id, rol, motivo) values (${admin}, 'administracion', 'Prueba')`;
+    for (const u of [encargado, admin]) {
+      expect(await pantallaCatalogo(sql, u)).toBeNull();
+      for (const p of [{ accion: "crear_grupo", tipo: "operativo", nombre: "Operación" }, { accion: "renombrar", destino: "00.01.01", nombre: "Otro" },
+                       { accion: "desactivar", destino: "00" }, { accion: "reactivar", destino: "00" }]) {
+        expect(await previa(u, p)).toEqual({ ok: false, error: "sin_permiso" });
+        // Tampoco confirmando directamente, sin vista previa.
+        expect(await cambiarCatalogo(sql, u, { destino: "", nombre: "", tipo: "", motivo: MOTIVO, codigoEsperado: "10", nombreEsperado: p.nombre ?? "", ...p, confirmar: true }, PRUEBAS))
+          .toEqual({ ok: false, error: "sin_permiso" });
+      }
+      await expect(sql`insert into catalogo_cambio (nivel, objeto, accion, codigo, nombre_nuevo, motivo, por)
+                       values ('grupo', ${randomUUID()}, 'crear', '10', 'Operación', ${MOTIVO}, ${u})`).rejects.toThrow("Solo Dirección con alcance general");
+    }
+    expect(await sql`select 1 from catalogo_grupo where codigo <> '00'`).toHaveLength(0);
+    expect(await sql`select 1 from catalogo_cambio`).toHaveLength(0);
+  });
+
   it("crea grupo, cuenta y subcuenta con el siguiente código libre de su bloque, con vista previa y motivo", async () => {
     expect(await previa(general, { accion: "crear_grupo", tipo: "operativo", nombre: "Operación", motivo: " no " })).toEqual({ ok: false, error: "motivo" });
     const v = await previa(general, { accion: "crear_grupo", tipo: "operativo", nombre: "  Operación   del gimnasio " });

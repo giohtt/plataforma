@@ -10,11 +10,11 @@ import { cifrarContrasena } from "../../src/lib/contrasena";
  */
 const CLAVE = "frase para probar el catalogo de egresos 2026";
 
-async function cuenta(nombre: string, general: boolean) {
+async function cuenta(nombre: string, general: boolean, rol = "direccion") {
   const correo = `cat-${randomUUID().slice(0, 8)}@prueba.fitnessland.invalid`;
   const [u] = await sql<{ id: string }[]>`
     insert into usuario (nombre, correo, es_prueba, hash_contrasena) values (${nombre}, ${correo}, true, ${await cifrarContrasena(CLAVE)}) returning id`;
-  await sql`insert into asignacion (usuario_id, rol, sucursal_id, motivo) select ${u.id}, 'direccion', id, 'Prueba de navegador' from sucursal where codigo = 'TEN'`;
+  await sql`insert into asignacion (usuario_id, rol, sucursal_id, motivo) select ${u.id}, ${rol}, id, 'Prueba de navegador' from sucursal where codigo = 'TEN'`;
   if (general) await sql`insert into alcance_general (usuario_id, rol, motivo) values (${u.id}, 'direccion', 'Prueba de navegador')`;
   return correo;
 }
@@ -100,4 +100,15 @@ test("sin motivo no hay vista previa; Dirección de una sola sucursal no ve el c
   await entrar(page, await cuenta("Dirección Tenango catálogo", false));
   await expect(page.getByTestId("ir-catalogo-egresos")).toHaveCount(0);
   expect((await page.goto("/catalogo-egresos"))?.status()).toBe(404);
+});
+
+// Que tampoco pueda modificarlo (aunque envíe los datos sin la pantalla) lo comprueba catalogo-cambios.test.ts, en el
+// servidor y en la base de datos.
+test("el Encargado no ve el botón ni entra directamente al catálogo", async ({ page }) => {
+  await entrar(page, await cuenta("Encargado Tenango catálogo", false, "encargado"));
+  await expect(page.getByTestId("ir-catalogo-egresos")).toHaveCount(0);
+  const respuesta = await page.goto("/catalogo-egresos");
+  expect(respuesta?.status()).toBe(404);
+  await expect(page.getByTestId("catalogo-arbol")).toHaveCount(0);
+  await expect(page.getByTestId("formulario-crear_grupo")).toHaveCount(0);
 });
