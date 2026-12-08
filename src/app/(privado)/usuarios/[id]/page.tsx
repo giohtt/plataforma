@@ -5,7 +5,7 @@ import {
 } from "@/components/Usuarios";
 import { obtenerBaseDatos } from "@/lib/db";
 import { requerirSesion } from "@/lib/sesion-servidor";
-import { AREAS, etiquetaLimite, pantallaPersona, textoDonde } from "@/lib/usuarios";
+import { AREAS, etiquetaLimite, pantallaPersona, textoAccesoRestringido, textoDonde } from "@/lib/usuarios";
 
 export const metadata = { title: "Persona · Usuarios, roles y permisos · Fitnessland" };
 
@@ -84,6 +84,27 @@ export default async function Persona({ params, searchParams }: PageProps<"/usua
         ))}
         {!otros.length && !p.restricciones.length ? <p className="sub">Ninguno: solo lo que dan sus perfiles.</p> : null}
         {f.asignar ? <p className="fila-acciones"><FormularioCambio persona={per.id} tipo="dar_permiso" catalogo={p.catalogo} /><FormularioCambio persona={per.id} tipo="restringir" catalogo={p.catalogo} /></p> : null}
+      </section>
+
+      <section className="tarjeta" aria-labelledby="t-restringidos" data-testid="acceso-restringido">
+        <h2 id="t-restringidos" className="titulo-seccion">Acceso a egresos restringidos</h2>
+        <p className="sub">
+          Permite <strong>solo consultar</strong> los egresos de cuentas restringidas (por ejemplo, remuneraciones) en las cuentas y sucursales
+          indicadas. No viene con ningún perfil, tampoco con Dirección: solo Dirección con alcance general lo da o lo quita, también a sí misma.
+          No permite solicitar, autorizar, pagar ni descargar: para eso siguen haciendo falta los permisos de cada acción.
+        </p>
+        {p.accesosRestringidos.map((x) => (
+          <div key={x.id} className="lista-grupo" data-testid="acceso-restringido-vigente">
+            <p><strong>{textoAccesoRestringido(x)}</strong><br /><Vigencia {...x} /> · {x.otorgadoPor ?? "—"} · «{x.motivo}»</p>
+            {p.puedeOtorgarRestringidos
+              ? <FormularioCambio persona={per.id} tipo="quitar_acceso_restringido" catalogo={p.catalogo} fijo={{ id: x.id, etiqueta: `Acceso a egresos restringidos: ${textoAccesoRestringido(x)}` }} />
+              : null}
+          </div>
+        ))}
+        {!p.accesosRestringidos.length ? <p className="sub" data-testid="acceso-restringido-sin">Sin acceso: no ve egresos restringidos.</p> : null}
+        {p.puedeOtorgarRestringidos
+          ? <p className="fila-acciones"><FormularioCambio persona={per.id} tipo="acceso_restringido" catalogo={p.catalogo} cuentas={p.cuentasCatalogo} /></p>
+          : <p className="sub" data-testid="acceso-restringido-solo-direccion">Solo Dirección con alcance general puede darlo o quitarlo.</p>}
       </section>
 
       <section className="tarjeta" aria-labelledby="t-gastos" data-testid="facultad-gasto">

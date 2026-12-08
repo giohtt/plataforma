@@ -68,11 +68,14 @@ const MENSAJES_USUARIOS: Record<ErrorUsuarios, string> = {
   usar_facultad_gasto: "Para autorizar gastos usa «Autorizar gastos»: lleva límite por gasto y acumulado diario.",
   desde: "Elige la fecha de inicio: hoy o después.",
   solo_direccion_otorga: "Solo Dirección, con su perfil vigente en esas sucursales (en todas, si eliges todas), da o quita facultades para autorizar gastos y delegaciones. El permiso de asignar roles no basta.",
+  solo_direccion_general: "Solo Dirección con alcance general da o quita el acceso a egresos restringidos. El permiso de asignar roles no basta.",
+  cuentas: "Elige las cuentas (una o varias) o «Todas las cuentas restringidas».",
 };
 const CAMPO: Partial<Record<ErrorUsuarios, string>> = {
   nombre: "nombre", correo: "correo", correo_repetido: "correo", puesto: "puesto", motivo: "motivo", rol: "rol", permiso: "permiso",
   alcance: "alcance", sucursales: "alcance", sin_consulta: "alcance", sin_consulta_gastos: "alcance", limite: "limite", sin_limite: "limite", hasta: "hasta", no_direccion: "alcance",
   diario: "diario", sin_limite_montos: "limite", ya_tiene_gasto: "alcance", usar_facultad_gasto: "permiso", desde: "desde", solo_direccion_otorga: "alcance",
+  cuentas: "cuentas",
 };
 function conError(error: ErrorUsuarios, valores: Record<string, string>, intento: number): EstadoUsuarios {
   const campo = CAMPO[error];
@@ -134,6 +137,8 @@ function leerCambio(datos: FormData): { cambio: CambioAcceso | null; valores: Re
     tipo, motivo, rol: leer("rol", 40), permiso: leer("permiso", 60), limite: leer("limite", 20), diario: leer("diario", 20),
     sinLimite: leer("sinLimite", 2), desde: leer("desde", 10), hasta: leer("hasta", 10),
     alcance: leer("alcance", 10), sucursales: alcance.todas ? "" : alcance.sucursales.join(","), id: leer("id", 40), general: leer("general", 5),
+    cuentasTodas: leer("cuentasTodas", 5),
+    cuentas: datos.getAll("cuenta").filter((x): x is string => typeof x === "string").slice(0, 200).map((x) => x.slice(0, 40)).join(","),
   };
   const comun = { motivo, hasta: valores.hasta };
   switch (tipo) {
@@ -144,11 +149,16 @@ function leerCambio(datos: FormData): { cambio: CambioAcceso | null; valores: Re
     case "facultad_gasto": return { cambio: { tipo, alcance, sinLimite: valores.sinLimite === "si", limite: valores.limite, diario: valores.diario, ...comun }, valores };
     case "autorrevision":
     case "autorresolucion": return { cambio: { tipo, alcance, ...comun }, valores };
+    case "acceso_restringido": return {
+      cambio: { tipo, alcance, cuentas: valores.cuentasTodas === "si" ? { todas: true } : { todas: false, ids: valores.cuentas ? valores.cuentas.split(",") : [] }, ...comun },
+      valores,
+    };
     case "quitar_perfil": return { cambio: { tipo, id: valores.id, general: valores.general === "si", motivo }, valores };
     case "quitar_permiso":
     case "quitar_restriccion":
     case "terminar_autorrevision":
-    case "terminar_autorresolucion": return { cambio: { tipo, id: valores.id, motivo }, valores };
+    case "terminar_autorresolucion":
+    case "quitar_acceso_restringido": return { cambio: { tipo, id: valores.id, motivo }, valores };
     default: return { cambio: null, valores };
   }
 }

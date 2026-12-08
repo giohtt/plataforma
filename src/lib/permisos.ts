@@ -74,6 +74,8 @@ export type ResumenAccesos = {
   asignaciones: { rol: Rol; sucursal: string; codigo: string; hasta: Date | null }[];
   alcancesGenerales: { rol: Rol; hasta: Date | null }[];
   facultades: { permiso: string; descripcion: string; sucursal: string | null; todas: boolean; limite: string | null; hasta: Date | null }[];
+  /** Acceso a egresos restringidos vigente (8 dic 2026), en texto: cuentas, sucursales y vigencia. */
+  restringidos: string[];
 };
 
 /** Lo que el usuario tiene vigente hoy, para mostrárselo con claridad. */
@@ -93,7 +95,9 @@ export async function resumenAccesos(sql: Sql, usuarioId: string): Promise<Resum
     from facultad_otorgada f join permiso p on p.clave = f.permiso left join sucursal s on s.id = f.sucursal_id
     where f.usuario_id = ${usuarioId} and vigente(f.vigente_desde, f.vigente_hasta, f.revocada_en)
     order by f.permiso`;
-  return { asignaciones, alcancesGenerales, facultades };
+  const { accesosRestringidosDe, textoAccesoRestringido } = await import("@/lib/usuarios");
+  const restringidos = (await accesosRestringidosDe(sql, usuarioId, true)).map(textoAccesoRestringido);
+  return { asignaciones, alcancesGenerales, facultades, restringidos };
 }
 
 export const NOMBRE_PERFIL: Record<Rol, string> = {

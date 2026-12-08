@@ -83,6 +83,8 @@ export type PermisoEfectivo = {
   excepto: string[];
   /** Permisos de autorizar: el límite que realmente aplica en cada sucursal (el mayor vigente que la cubre). */
   limites: LimiteAplicado[];
+  /** Consultar egresos restringidos (8 dic 2026): dónde vale, por cuentas y sucursales, en texto. */
+  nota?: string;
 };
 export type ResumenPermisos = { permisos: PermisoEfectivo[]; sucursales: string[]; todasLasSucursales: boolean; exceptoSucursales: string[] };
 
@@ -177,7 +179,43 @@ export async function resumenPermisos(db: Sql | Tx, usuarioId: string): Promise<
       excepto: p.futuras ? cs.filter((c) => !c.ok).map((c) => c.sucursal) : [], limites,
     });
   }
+  // Consultar egresos restringidos: no viene con ningún perfil; solo por otorgamiento expreso de Dirección general.
+  const restringidos = await accesosRestringidosDe(db, usuarioId, true);
+  if (restringidos.length) {
+    salida.push({
+      clave: CLAVE_RESTRINGIDOS, descripcion: "Consultar egresos restringidos", area: "Gastos", tipo: "Consultar",
+      todas: false, sucursales: [], excepto: [], limites: [], nota: restringidos.map(textoAccesoRestringido).join(" · "),
+    });
+  }
   return { permisos: salida, sucursales: s.sucursales, todasLasSucursales: s.todas, exceptoSucursales: s.todas ? s.excepto : [] };
+}
+
+/** Clave con la que aparece en el resumen el permiso «Consultar egresos restringidos» (no es un permiso de perfil). */
+export const CLAVE_RESTRINGIDOS = "egresos.restringidos";
+export type AccesoRestringido = Otorgamiento & {
+  todasCuentas: boolean; cuentas: string[]; todasSucursales: boolean; sucursales: string[];
+};
+/** Otorgamientos sin revocar ni vencidos (solo vigentes, con cuenta activa, si «soloVigentes»). */
+export async function accesosRestringidosDe(db: Sql | Tx, usuarioId: string, soloVigentes = false): Promise<AccesoRestringido[]> {
+  const filas = await db<(Omit<AccesoRestringido, "otorgadoPor"> & { por: string | null })[]>`
+    select a.id, a.todas_las_cuentas as "todasCuentas",
+           coalesce(array(select c.codigo || ' · ' || c.nombre from catalogo_cuenta c where c.id = any (a.cuentas) order by c.codigo), '{}') as cuentas,
+           a.todas_las_sucursales as "todasSucursales",
+           coalesce(array(select x.nombre from sucursal x where x.id = any (a.sucursales) order by x.nombre), '{}') as sucursales,
+           a.vigente_desde as desde, a.vigente_hasta as hasta, o.nombre as por, a.motivo,
+           vigente(a.vigente_desde, a.vigente_hasta, a.revocado_en) as vigente
+    from acceso_restringido a left join usuario o on o.id = a.otorgado_por
+    where a.usuario_id = ${usuarioId} and a.revocado_en is null and (a.vigente_hasta is null or a.vigente_hasta > now())
+      and (not ${soloVigentes} or (vigente(a.vigente_desde, a.vigente_hasta, a.revocado_en)
+                                   and exists (select 1 from usuario u where u.id = ${usuarioId} and u.activo)))
+    order by a.vigente_desde`;
+  return filas.map(({ por, ...resto }) => ({ ...resto, otorgadoPor: por }));
+}
+const fechaCorta = new Intl.DateTimeFormat("es-MX", { timeZone: ZONA, dateStyle: "medium" });
+export function textoAccesoRestringido(a: Pick<AccesoRestringido, "todasCuentas" | "cuentas" | "todasSucursales" | "sucursales" | "hasta">): string {
+  const cuentas = a.todasCuentas ? "Todas las cuentas restringidas (incluidas las que se marquen después)" : `Cuentas ${lista(a.cuentas)}`;
+  const donde = a.todasSucursales ? "en todas las sucursales (incluidas las futuras)" : `en ${lista(a.sucursales)}`;
+  return `${cuentas} ${donde}${a.hasta ? ` · hasta ${fechaCorta.format(a.hasta)}` : ""}`;
 }
 
 export type CambioPermiso = { clave: string; descripcion: string; area: Area; antes: string; despues: string };
@@ -201,6 +239,7 @@ const ordenLimite = (l: string) => l === "inc" ? -1 : l === "sin" ? Number.MAX_S
 /** Dónde vale un permiso, con sus excepciones por sucursal y el límite que aplica en cada una. */
 export function textoDonde(p: PermisoEfectivo | undefined): string {
   if (!p) return "—";
+  if (p.nota) return p.nota;
   const base = p.todas ? `Todas (incluidas las futuras)${p.excepto.length ? `, excepto ${lista(p.excepto)}` : ""}` : p.sucursales.join(", ");
   if (!p.limites.length) return base;
   const lims = p.limites.map((l) => {
@@ -283,6 +322,10 @@ export type PersonaDetalle = {
   /** Autorización aparte para resolver faltantes en los que participó (26 nov 2026). */
   autorresolucion: (Otorgamiento & { todas: boolean; sucursal: string | null }) | null;
   esDireccion: boolean;
+  /** Acceso a egresos restringidos (8 dic 2026): sus otorgamientos y si quien mira puede otorgarlo (solo Dirección general). */
+  accesosRestringidos: AccesoRestringido[];
+  puedeOtorgarRestringidos: boolean;
+  cuentasCatalogo: { id: string; nombre: string }[];
   resumen: ResumenPermisos;
   historial: EntradaHistorial[];
   catalogo: Catalogo;
@@ -369,6 +412,11 @@ export async function pantallaPersona(sql: Sql, usuarioId: string, id: string): 
     autorrevision: auto ? otorg(auto) : null,
     autorresolucion: autoRes ? otorg(autoRes) : null,
     esDireccion: direccion,
+    accesosRestringidos: await accesosRestringidosDe(sql, id),
+    puedeOtorgarRestringidos: (await sql<{ ok: boolean }[]>`select direccion_general_vigente(${usuarioId}) as ok`)[0].ok,
+    cuentasCatalogo: [...await sql<{ id: string; nombre: string }[]>`
+      select c.id, c.codigo || ' · ' || c.nombre as nombre from catalogo_cuenta c join catalogo_grupo g on g.id = c.grupo_id
+      where not g.de_prueba order by c.codigo`],
     resumen: await resumenPermisos(sql, id),
     historial: await historialAccesos(sql, id),
     catalogo: await catalogo(sql),
@@ -395,6 +443,7 @@ const ACCIONES: Record<string, string> = {
   terminar_autorrevision: "Terminó la autorización para revisar lo propio",
   autorresolucion: "Autorizó resolver faltantes en los que participó", renovar_autorresolucion: "Renovó la autorización para resolver faltantes en los que participó",
   terminar_autorresolucion: "Terminó la autorización para resolver faltantes en los que participó", establecer_contrasena: "Fijó su contraseña",
+  acceso_restringido: "Dio acceso a egresos restringidos", quitar_acceso_restringido: "Quitó el acceso a egresos restringidos",
   otorgar_alcance_general: "Dio un perfil en todas las sucursales", asignar: "Dio un perfil", crear: "Creó la cuenta",
   // Acciones que registraron los datos de prueba antes de esta sección.
   asignar_perfil: "Dio un perfil", otorgar_facultad: "Dio un permiso",
@@ -418,7 +467,8 @@ export type ErrorUsuarios =
   | "sin_permiso" | "no_encontrada" | "nombre" | "correo" | "correo_repetido" | "puesto" | "motivo" | "propia" | "sin_canal"
   | "ultimo_administrador" | "rol" | "permiso" | "alcance" | "sucursales" | "limite" | "sin_limite" | "hasta" | "ya_tiene"
   | "no_vigente" | "no_direccion" | "ya_autorizada" | "sin_cambio" | "bloqueado_produccion" | "sin_consulta" | "sin_consulta_gastos"
-  | "diario" | "sin_limite_montos" | "ya_tiene_gasto" | "usar_facultad_gasto" | "desde" | "solo_direccion_otorga";
+  | "diario" | "sin_limite_montos" | "ya_tiene_gasto" | "usar_facultad_gasto" | "desde" | "solo_direccion_otorga"
+  | "solo_direccion_general" | "cuentas";
 
 const motivoValido = (m: string) => m.trim().length >= 5 && m.trim().length <= 300;
 /** ¿Hay otra facultad de gastos de esa persona, sin revocar, en esos lugares y con periodo que se cruce? */
@@ -563,7 +613,9 @@ export type CambioAcceso =
   | { tipo: "autorrevision"; alcance: Alcance; hasta: string; motivo: string }
   | { tipo: "terminar_autorrevision"; id: string; motivo: string }
   | { tipo: "autorresolucion"; alcance: Alcance; hasta: string; motivo: string }
-  | { tipo: "terminar_autorresolucion"; id: string; motivo: string };
+  | { tipo: "terminar_autorresolucion"; id: string; motivo: string }
+  | { tipo: "acceso_restringido"; cuentas: { todas: true } | { todas: false; ids: string[] }; alcance: Alcance; hasta: string; motivo: string }
+  | { tipo: "quitar_acceso_restringido"; id: string; motivo: string };
 
 /**
  * Solo Dirección otorga y revoca facultades para autorizar gastos, permanentes y delegaciones (5 dic 2026): quien hace
@@ -855,7 +907,57 @@ async function aplicar(tx: Tx, actor: string, personaId: string, c: CambioAcceso
       if (!a) return { ok: false, error: "no_vigente" };
       return { ok: true, accion: "terminar_autorresolucion", detalle: "Vuelve la regla: quien participó no resuelve su faltante; las resoluciones ya hechas conservan su marca" };
     }
+    // Consultar egresos restringidos (8 dic 2026): solo Dirección general lo otorga o lo quita, también a sí misma; ningún
+    // perfil lo da. Consultar no concede ninguna otra acción. La base lo respalda (0070).
+    case "acceso_restringido": {
+      if (!(await tx<{ ok: boolean }[]>`select direccion_general_vigente(${actor}) as ok`)[0].ok) return { ok: false, error: "solo_direccion_general" };
+      let cuentas: string[] = [];
+      let nombresCuentas: string[] = [];
+      if (!c.cuentas.todas) {
+        const ids = [...new Set(c.cuentas.ids)];
+        if (!ids.length || ids.length > 200 || !ids.every(esIdentificadorValido)) return { ok: false, error: "cuentas" };
+        const filas = await tx<{ id: string; nombre: string }[]>`
+          select c.id, c.codigo || ' · ' || c.nombre as nombre from catalogo_cuenta c join catalogo_grupo g on g.id = c.grupo_id
+          where c.id in ${tx(ids)} and not g.de_prueba order by c.codigo`;
+        if (filas.length !== ids.length) return { ok: false, error: "cuentas" };
+        cuentas = filas.map((f) => f.id);
+        nombresCuentas = filas.map((f) => f.nombre);
+      }
+      const s = await sucursalesValidas(tx, c.alcance);
+      if (!s) return { ok: false, error: "sucursales" };
+      const h = await hastaDe(c.hasta);
+      if (!h.ok) return { ok: false, error: "hasta" };
+      const [{ activa }] = await tx<{ activa: boolean }[]>`select activo as activa from usuario where id = ${personaId}`;
+      if (!activa) return { ok: false, error: "no_vigente" };
+      const [fila] = await tx<{ hasta: Date | null }[]>`
+        insert into acceso_restringido (usuario_id, todas_las_cuentas, cuentas, todas_las_sucursales, sucursales, vigente_hasta, otorgado_por, motivo)
+        values (${personaId}, ${c.cuentas.todas}, ${cuentas}::uuid[], ${c.alcance.todas}, ${s.map((x) => x.id)}::uuid[],
+                ${h.valor ? finDelDia(tx, h.valor) : null}, ${actor}, ${motivo})
+        returning vigente_hasta as hasta`;
+      const texto = textoAccesoRestringido({ todasCuentas: c.cuentas.todas, cuentas: nombresCuentas, todasSucursales: c.alcance.todas, sucursales: s.map((x) => x.nombre), hasta: fila.hasta });
+      return { ok: true, accion: "acceso_restringido", detalle: `Consultar egresos restringidos: ${texto}. Solo consultar: no permite solicitar, autorizar, pagar ni descargar` };
+    }
+    case "quitar_acceso_restringido": {
+      if (!(await tx<{ ok: boolean }[]>`select direccion_general_vigente(${actor}) as ok`)[0].ok) return { ok: false, error: "solo_direccion_general" };
+      if (!esIdentificadorValido(c.id)) return { ok: false, error: "no_vigente" };
+      const [a] = await tx<{ id: string }[]>`
+        update acceso_restringido set revocado_en = now(), revocado_por = ${actor}, motivo_revocacion = ${motivo}
+        where id = ${c.id} and usuario_id = ${personaId} and revocado_en is null and (vigente_hasta is null or vigente_hasta > now()) returning id`;
+      if (!a) return { ok: false, error: "no_vigente" };
+      const [o] = await accesosRestringidosDeId(tx, c.id);
+      return { ok: true, accion: "quitar_acceso_restringido", detalle: `Consultar egresos restringidos: ${o ? textoAccesoRestringido(o) : ""}. Deja de valer desde ahora; lo que haya descargado antes no se puede recuperar` };
+    }
   }
+}
+
+async function accesosRestringidosDeId(db: Sql | Tx, id: string) {
+  return db<Pick<AccesoRestringido, "todasCuentas" | "cuentas" | "todasSucursales" | "sucursales" | "hasta">[]>`
+    select a.todas_las_cuentas as "todasCuentas",
+           coalesce(array(select c.codigo || ' · ' || c.nombre from catalogo_cuenta c where c.id = any (a.cuentas) order by c.codigo), '{}') as cuentas,
+           a.todas_las_sucursales as "todasSucursales",
+           coalesce(array(select x.nombre from sucursal x where x.id = any (a.sucursales) order by x.nombre), '{}') as sucursales,
+           a.vigente_hasta as hasta
+    from acceso_restringido a where a.id = ${id}`;
 }
 
 async function preparar(tx: Tx, actor: string, personaId: string) {

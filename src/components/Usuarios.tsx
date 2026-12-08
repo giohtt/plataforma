@@ -180,6 +180,11 @@ const TITULO: Record<string, { boton: string; ayuda?: string }> = {
   autorresolucion: { boton: "Autorizar que resuelva lo propio", ayuda: "Solo para Dirección. Aparte de la de revisar lo propio. Máximo 90 días, se renueva solo a mano. Solo faltantes ya confirmados de retiros y sobres, con «Lo absorbe la sucursal»; cada resolución queda marcada «Resuelta por quien participó»." },
   terminar_autorresolucion: { boton: "Terminar ahora" },
   facultad_gasto: { boton: "Autorizar gastos" },
+  acceso_restringido: {
+    boton: "Dar acceso a egresos restringidos",
+    ayuda: "Solo consultar, en las cuentas y sucursales que elijas. No permite solicitar, autorizar, pagar ni descargar. Si después se quita, lo que haya descargado antes no se puede recuperar.",
+  },
+  quitar_acceso_restringido: { boton: "Quitar acceso" },
   delegacion_gasto: {
     boton: "Delegación temporal",
     ayuda: "Tú fijas los límites y las sucursales; no se heredan de nadie. Lleva inicio y fin, y al terminar se apaga sola.",
@@ -190,8 +195,10 @@ const TITULO: Record<string, { boton: string; ayuda?: string }> = {
  * Cambio de acceso en dos pasos: primero «Revisar cómo quedará» (no guarda nada) y luego «Confirmar y guardar». Si se
  * cambia algún dato después de revisar, hay que volver a revisar.
  */
-export function FormularioCambio({ persona, tipo, catalogo, fijo, renovar = false, abierto = false }: {
+export function FormularioCambio({ persona, tipo, catalogo, fijo, renovar = false, abierto = false, cuentas = [] }: {
   persona: string; tipo: keyof typeof TITULO; catalogo: Catalogo;
+  /** Cuentas del catálogo de egresos, para el acceso a egresos restringidos. */
+  cuentas?: { id: string; nombre: string }[];
   /** Para quitar: el registro y cómo se llama. */
   fijo?: { id: string; general?: boolean; etiqueta: string };
   renovar?: boolean; abierto?: boolean;
@@ -270,10 +277,27 @@ export function FormularioCambio({ persona, tipo, catalogo, fijo, renovar = fals
           <ErrorCampo estado={estado} campo="limite" />
         </div>
       ) : null}
-      {["dar_perfil", "dar_permiso", "restringir", "autorrevision", "autorresolucion", "facultad_gasto", "delegacion_gasto"].includes(tipo) ? (
+      {tipo === "acceso_restringido" ? (
+        <fieldset className="campo" aria-invalid={estado?.errores?.cuentas ? true : undefined}>
+          <legend>Cuentas</legend>
+          <label className="opcion-revision">
+            <input type="checkbox" name="cuentasTodas" value="si" defaultChecked={estado?.valores?.cuentasTodas === "si"} />
+            Todas las cuentas restringidas (incluidas las que se marquen después)
+          </label>
+          {cuentas.map((c) => (
+            <label key={c.id} className="opcion-revision">
+              <input type="checkbox" name="cuenta" value={c.id} defaultChecked={(estado?.valores?.cuentas ?? "").split(",").includes(c.id)} /> {c.nombre}
+            </label>
+          ))}
+          {!cuentas.length ? <span className="sub">El catálogo real todavía no tiene cuentas: solo puede elegirse «Todas».</span> : null}
+          <span className="sub">Ninguna opción viene marcada: elige expresamente.</span>
+          <ErrorCampo estado={estado} campo="cuentas" />
+        </fieldset>
+      ) : null}
+      {["dar_perfil", "dar_permiso", "restringir", "autorrevision", "autorresolucion", "facultad_gasto", "delegacion_gasto", "acceso_restringido"].includes(tipo) ? (
         <Alcance estado={estado} catalogo={catalogo} una={tipo === "autorrevision" || tipo === "autorresolucion"} />
       ) : null}
-      {["dar_perfil", "dar_permiso", "restringir", "facultad_gasto"].includes(tipo) ? (
+      {["dar_perfil", "dar_permiso", "restringir", "facultad_gasto", "acceso_restringido"].includes(tipo) ? (
         <div className="campo">
           <label htmlFor="hasta">Hasta (opcional)</label>
           <input id="hasta" name="hasta" type="date" min={catalogo.hoy} defaultValue={estado?.valores?.hasta ?? ""} aria-invalid={estado?.errores?.hasta ? true : undefined} />
