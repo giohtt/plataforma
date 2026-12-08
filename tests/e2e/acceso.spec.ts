@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { sql } from "./bd";
+import { alterarAlEnviar, capturarEnvios, sucursalesExclusivas } from "./alterar";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /**
@@ -92,37 +93,43 @@ test("Recepción: desactivar Tenango con un envío directo se rechaza", async ({
   expect(await sucursal("TEN")).toEqual(antes);
 });
 
-test("Dirección de Tenango no cambia Santiago aunque altere el identificador oculto del formulario", async ({ page }) => {
-  await entrar(page, (await crearCuenta([["direccion", "TEN"]])).correo);
-  const stg = await sucursal("STG");
-  const ten = await sucursal("TEN");
+test("Dirección de una sucursal no cambia otra aunque altere el identificador oculto del formulario", async ({ page }) => {
+  // Sucursales ficticias exclusivas: si la alteración no llegara al servidor, solo se afectaría la propia de esta prueba.
+  const { propia, ajena } = await sucursalesExclusivas(sql, "Acceso");
+  const cuenta = await crearCuenta([["direccion", propia.codigo]]);
+  // La ajena existe y la cuenta no tiene ningún perfil en ella: su «No encontrada.» solo puede venir del permiso.
+  expect(await sql`select 1 from asignacion where usuario_id = ${cuenta.id} and sucursal_id = ${ajena.id}`).toHaveLength(0);
+  await entrar(page, cuenta.correo);
+  const envios = capturarEnvios(page);
+  const otra = await sucursal(ajena.codigo);
+  const mia = await sucursal(propia.codigo);
+  expect(otra).toBeDefined();
+  const salioAlterado = () => {
+    expect(envios.ultimo(), "el envío lleva el identificador de la ajena").toContain(ajena.id);
+    expect(envios.ultimo(), "y no el de la propia").not.toContain(propia.id);
+  };
 
-  // Edición: el formulario es de Tenango, pero se envía con el identificador y la versión de Santiago.
-  await page.goto("/sucursales/TEN/editar");
-  await page.evaluate(({ id, version }) => {
-    // Solo los formularios del catálogo; el de «Cerrar sesión» no lleva identificador.
-    for (const campo of document.querySelectorAll<HTMLInputElement>("form input[name=id]")) campo.value = id;
-    for (const campo of document.querySelectorAll<HTMLInputElement>("form input[name=version]")) campo.value = String(version);
-  }, stg);
-  await page.getByLabel("Nombre", { exact: true }).fill("Santiago alterado");
+  // Edición: el formulario es de la propia, pero se envía con el identificador y la versión de la ajena.
+  await page.goto(`/sucursales/${propia.codigo}/editar`);
+  // Solo los formularios del catálogo llevan identificador; el de «Cerrar sesión», no.
+  await alterarAlEnviar(page, { id: ajena.id, version: String(otra.version) });
+  await page.getByLabel("Nombre", { exact: true }).fill(`Ajena alterada ${ajena.codigo}`);
   await page.locator("#motivo").fill("Intento con identificador ajeno");
   await page.getByRole("button", { name: "Guardar cambios" }).click();
   await expect(aviso(page)).toHaveText("No encontrada.");
+  salioAlterado();
 
   // Desactivación, igual.
-  await page.goto("/sucursales/TEN/editar");
-  await page.evaluate(({ id, version }) => {
-    // Solo los formularios del catálogo; el de «Cerrar sesión» no lleva identificador.
-    for (const campo of document.querySelectorAll<HTMLInputElement>("form input[name=id]")) campo.value = id;
-    for (const campo of document.querySelectorAll<HTMLInputElement>("form input[name=version]")) campo.value = String(version);
-  }, stg);
+  await page.goto(`/sucursales/${propia.codigo}/editar`);
+  await alterarAlEnviar(page, { id: ajena.id, version: String(otra.version) });
   await page.getByLabel(/Confirmo que quiero desactivar/).check();
   await page.locator("#actividad-motivo").fill("Intento con identificador ajeno");
   await page.getByRole("button", { name: "Desactivar sucursal" }).click();
   await expect(aviso(page)).toHaveText("No encontrada.");
+  salioAlterado();
 
-  expect(await sucursal("STG")).toEqual(stg);
-  expect(await sucursal("TEN")).toEqual(ten);
+  expect(await sucursal(ajena.codigo)).toEqual(otra);
+  expect(await sucursal(propia.codigo)).toEqual(mia);
 });
 
 test("un acceso revocado deja de valer en la siguiente solicitud, sin cerrar sesión", async ({ page }) => {
