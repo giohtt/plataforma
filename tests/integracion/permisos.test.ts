@@ -46,7 +46,7 @@ describe.skipIf(!URL_ADMIN)("permisos y alcance por sucursal", () => {
     expect(await codigos(u)).toEqual([]);
     for (const c of Object.keys(ids)) expect(await tienePermiso(sql, u, "sucursal.consultar", ids[c])).toBe(false);
     expect(await tienePermiso(sql, u, "sucursal.crear")).toBe(false);
-    expect(await resumenAccesos(sql, u)).toEqual({ asignaciones: [], alcancesGenerales: [], facultades: [] });
+    expect(await resumenAccesos(sql, u)).toEqual({ asignaciones: [], alcancesGenerales: [], facultades: [], restringidos: [] });
   });
 
   it("Recepción asignada a Tenango ve solo Tenango, con su perfil", async () => {

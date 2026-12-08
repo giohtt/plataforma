@@ -145,6 +145,12 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
             </ul>
           ) : <p className="sub">Ninguna.</p>}
         </div>
+        {accesos.restringidos.length ? (
+          <div className="bloque-accesos" data-testid="accesos-restringidos">
+            <h3>Acceso a egresos restringidos (solo consultar)</h3>
+            <ul>{accesos.restringidos.map((t) => <li key={t}>{t}</li>)}</ul>
+          </div>
+        ) : null}
       </section>
     </main>
   );
