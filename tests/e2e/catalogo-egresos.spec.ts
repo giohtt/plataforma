@@ -72,11 +72,18 @@ test("Dirección general crea, renombra y desactiva con vista previa y motivo; t
   await expect(arbol.locator(`tr[data-codigo='${c}']`)).toContainText("Desactivada");
   await expect(arbol.locator(`tr[data-codigo='${s}']`)).toContainText("No se puede elegir: su cuenta o grupo está desactivado");
 
+  await cambiar(page, "reactivar", { destino: `${c} · Limpieza e higiene` }, "Se vuelve a usar (ficticio)",
+    async (p) => { await expect(p.getByTestId("previa-efecto")).toContainText(`Conserva su código ${c} y no cambia ningún registro anterior. Vuelven a poder elegirse 1 subcuenta(s).`); });
+  await expect(arbol.locator(`tr[data-codigo='${c}']`)).toContainText("Activa");
+  await expect(arbol.locator(`tr[data-codigo='${s}']`)).toHaveText(new RegExp(`${s.replace(/\./g, "\\.")}\\s*Utensilios de limpieza\\s*Activa`));
+  await expect(page.getByTestId("sin-inactivos")).toBeVisible();
+
   const h = page.getByTestId("historial-catalogo");
   await expect(h).toContainText(`Creó grupo ${g} «${nombreGrupo}»`);
   await expect(h).toContainText(`Renombró subcuenta ${s}: «Utensilios» → «Utensilios de limpieza»`);
   await expect(h).toContainText(`Desactivó cuenta principal ${c}`);
   await expect(h).toContainText("Ya no se usa (ficticio)");
+  await expect(h).toContainText(`Reactivó cuenta principal ${c}`);
 });
 
 test("sin motivo no hay vista previa; Dirección de una sola sucursal no ve el catálogo", async ({ page }) => {

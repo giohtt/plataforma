@@ -161,14 +161,48 @@ describe.skipIf(!URL_ADMIN)("catálogo de egresos: pantalla de Dirección genera
     const campos = { concepto: "Cloro corregido", importe: "100", proveedor: "PRUEBA · Corrección", nota: "", clave: pendiente.clave, version: 1, motivo: "Prueba ficticia" };
     expect(await corregirGasto(sql, rec, "TEN", { ...campos, categoria: clave }, PRUEBAS)).toEqual({ ok: false, error: "categoria" });
     expect(await corregirGasto(sql, rec, "TEN", { ...campos, categoria: await claveDe("10.02.01") }, PRUEBAS)).toEqual({ ok: true });
-    // Reactivar no está acordado; tampoco sin respaldo.
-    await expect(sql`update catalogo_cuenta set activa = true where codigo = '10.01'`).rejects.toThrow("reactivar no está acordado");
+    // Reactivar sin su renglón de Dirección general en el historial se rechaza.
+    await expect(sql`update catalogo_cuenta set activa = true where codigo = '10.01'`).rejects.toThrow("reactivar requiere a Dirección general");
     // Desactivar el grupo desactiva la selección de todo lo de abajo.
     await hacer(general, { accion: "desactivar", destino: "10" });
     expect((await pantallaGastos(sql, rec, "TEN"))!.categorias.every((c) => c.dePrueba)).toBe(true);
     // Las de prueba siguen disponibles.
     expect(await previa(general, { accion: "desactivar", destino: "00" })).toEqual({ ok: false, error: "prueba" });
     expect((await solicitar("prueba_limpieza")).ok).toBe(true);
+  });
+
+  it("reactivar: solo Dirección general, conserva el código, no cambia registros y respeta los niveles superiores", async () => {
+    // Estado previo (prueba anterior): grupo 10 y cuenta 10.01 desactivados; 10.01.01 y 10.01.02 activas debajo.
+    const clave = await claveDe("10.01.01");
+    const registrados = await sql`select gasto_id, version, categoria from gasto_version where categoria = ${clave} order by gasto_id, version`;
+    expect(await previa(dirTen, { accion: "reactivar", destino: "10.01" })).toEqual({ ok: false, error: "sin_permiso" });
+    expect(await previa(general, { accion: "reactivar", destino: "10.02" })).toEqual({ ok: false, error: "ya_activo" });
+    expect(await previa(general, { accion: "reactivar", destino: "00" })).toEqual({ ok: false, error: "prueba" });
+    // La cuenta se reactiva, pero su grupo sigue desactivado: nada se puede elegir todavía.
+    expect(await previa(general, { accion: "reactivar", destino: "10.01" })).toMatchObject({ ok: true, previa: { codigo: "10.01", superiorInactivo: true, quedanDisponibles: 0 } });
+    expect(await hacer(general, { accion: "reactivar", destino: "10.01" })).toBe("10.01");
+    expect((await pantallaGastos(sql, rec, "TEN"))!.categorias.every((c) => c.dePrueba)).toBe(true);
+    expect(await solicitar(clave)).toEqual({ ok: false, error: "categoria" });
+    // Al reactivar el grupo vuelven las subcuentas activas de sus cuentas activas (10.01 y 10.02).
+    expect(await previa(general, { accion: "reactivar", destino: "10" })).toMatchObject({ ok: true, previa: { superiorInactivo: false, quedanDisponibles: 3 } });
+    await hacer(general, { accion: "reactivar", destino: "10" });
+    expect((await pantallaGastos(sql, rec, "TEN"))!.categorias.map((c) => c.nombre)).toEqual(expect.arrayContaining(["Productos de limpieza", "Utensilios de limpieza", "Utensilios"]));
+    expect((await solicitar(clave)).ok).toBe(true);
+    // Conserva el código y los registros anteriores.
+    expect(await sql`select codigo, activa from categoria_gasto where clave = ${clave}`).toEqual([{ codigo: "10.01.01", activa: true }]);
+    expect(await sql`select gasto_id, version, categoria from gasto_version where categoria = ${clave} and gasto_id in ${sql(registrados.map((r) => r.gasto_id))} order by gasto_id, version`).toEqual(registrados);
+    // Una subcuenta desactivada aparte no se reactiva con su cuenta; se reactiva sola.
+    await hacer(general, { accion: "desactivar", destino: "10.01.02" });
+    await hacer(general, { accion: "desactivar", destino: "10.01" });
+    expect(await previa(general, { accion: "reactivar", destino: "10.01" })).toMatchObject({ ok: true, previa: { quedanDisponibles: 1 } });
+    await hacer(general, { accion: "reactivar", destino: "10.01" });
+    expect((await pantallaGastos(sql, rec, "TEN"))!.categorias.map((c) => c.nombre)).not.toContain("Utensilios de limpieza");
+    expect(await previa(general, { accion: "reactivar", destino: "10.01.02" })).toMatchObject({ ok: true, previa: { superiorInactivo: false, quedanDisponibles: 1 } });
+    await hacer(general, { accion: "reactivar", destino: "10.01.02" });
+    expect((await pantallaGastos(sql, rec, "TEN"))!.categorias.map((c) => c.nombre)).toContain("Utensilios de limpieza");
+    // El historial registra cada reactivación con su motivo.
+    const h = (await pantallaCatalogo(sql, general))!.historial.filter((x) => x.accion === "reactivar").map((x) => x.codigo);
+    expect(h).toEqual(["10.01.02", "10.01", "10", "10.01"]);
   });
 
   it("el historial no se edita ni se borra, y cada cambio respalda solo su propia operación", async () => {

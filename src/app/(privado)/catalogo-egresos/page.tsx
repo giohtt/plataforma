@@ -8,7 +8,7 @@ import { requerirSesion } from "@/lib/sesion-servidor";
 export const metadata = { title: "Catálogo de egresos · Fitnessland" };
 
 const fechaHora = new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_City", dateStyle: "medium", timeStyle: "short" });
-const ACCION: Record<CambioCatalogo["accion"], string> = { crear: "Creó", renombrar: "Renombró", desactivar: "Desactivó" };
+const ACCION: Record<CambioCatalogo["accion"], string> = { crear: "Creó", renombrar: "Renombró", desactivar: "Desactivó", reactivar: "Reactivó" };
 const NIVEL: Record<CambioCatalogo["nivel"], string> = { grupo: "grupo", cuenta: "cuenta principal", subcuenta: "subcuenta" };
 
 /** Catálogo operativo de egresos (7 dic 2026): solo Dirección con alcance general; vista previa, motivo e historial. */
@@ -27,6 +27,13 @@ export default async function CatalogoEgresos({ searchParams }: PageProps<"/cata
     ...g.cuentas.flatMap((c) => [
       ...(!soloActivos || c.activa ? [{ valor: c.codigo, texto: `${c.codigo} · ${c.nombre}${c.activa ? "" : " (desactivada)"}` }] : []),
       ...c.subcuentas.filter((s) => !soloActivos || s.activa).map((s) => ({ valor: s.codigo, texto: `${s.codigo} · ${s.nombre}${s.activa ? "" : " (desactivada)"}` })),
+    ]),
+  ]);
+  const inactivos: Opcion[] = editables.flatMap((g) => [
+    ...(!g.activo ? [{ valor: g.codigo, texto: `${g.codigo} · ${g.nombre}` }] : []),
+    ...g.cuentas.flatMap((c) => [
+      ...(!c.activa ? [{ valor: c.codigo, texto: `${c.codigo} · ${c.nombre}` }] : []),
+      ...c.subcuentas.filter((s) => !s.activa).map((s) => ({ valor: s.codigo, texto: `${s.codigo} · ${s.nombre}` })),
     ]),
   ]);
   const tipos: Opcion[] = TIPOS_CREABLES.map((t) => ({ valor: t, texto: NOMBRE_TIPO[t] }));
@@ -80,12 +87,17 @@ export default async function CatalogoEgresos({ searchParams }: PageProps<"/cata
 
       {editables.length ? (
         <section className="tarjeta" aria-labelledby="t-cambiar">
-          <h2 id="t-cambiar" className="titulo-seccion">Renombrar o desactivar</h2>
+          <h2 id="t-cambiar" className="titulo-seccion">Renombrar, desactivar o reactivar</h2>
           <h3>Renombrar</h3>
           <FormularioCatalogo key={`renombrar-${k}`} accion="renombrar" destinos={todos(false)} nombreTipo={NOMBRE_TIPO} />
           <h3>Desactivar</h3>
           <p className="sub">Impide nuevas selecciones en todo lo que tiene debajo. Lo ya registrado conserva su subcuenta.</p>
           <FormularioCatalogo key={`desactivar-${k}`} accion="desactivar" destinos={todos(true)} nombreTipo={NOMBRE_TIPO} />
+          <h3>Reactivar</h3>
+          <p className="sub">Conserva el código y no cambia registros anteriores. Una subcuenta solo se puede elegir si su cuenta y su grupo también están activos.</p>
+          {inactivos.length
+            ? <FormularioCatalogo key={`reactivar-${k}`} accion="reactivar" destinos={inactivos} nombreTipo={NOMBRE_TIPO} />
+            : <p className="sub" data-testid="sin-inactivos">No hay nada desactivado.</p>}
         </section>
       ) : null}
 

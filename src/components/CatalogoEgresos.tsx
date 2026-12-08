@@ -8,7 +8,7 @@ export type Opcion = { valor: string; texto: string };
 
 const TITULO: Record<AccionCatalogo, string> = {
   crear_grupo: "Crear grupo", crear_cuenta: "Crear cuenta principal", crear_subcuenta: "Crear subcuenta",
-  renombrar: "Renombrar", desactivar: "Desactivar",
+  renombrar: "Renombrar", desactivar: "Desactivar", reactivar: "Reactivar",
 };
 
 function Previa({ p, nombreTipo }: { p: PreviaCatalogo; nombreTipo: Record<TipoEgreso, string> }) {
@@ -25,7 +25,14 @@ function Previa({ p, nombreTipo }: { p: PreviaCatalogo; nombreTipo: Record<TipoE
         <p data-testid="previa-efecto">
           Dejan de poder elegirse {p.subcuentasAfectadas} subcuenta(s) activa(s). {p.gastosRegistrados} gasto(s) ya registrado(s) con ellas
           las conservan, igual que las solicitudes pendientes; si alguien corrige una, tendrá que elegir una subcuenta activa. No se borra nada
-          y reactivar no está disponible.
+          y se puede reactivar después con motivo.
+        </p>
+      ) : null}
+      {p.accion === "reactivar" ? (
+        <p data-testid="previa-efecto">
+          Conserva su código {p.codigo} y no cambia ningún registro anterior. Vuelven a poder elegirse {p.quedanDisponibles} subcuenta(s).
+          {p.superiorInactivo ? " Su nivel superior sigue desactivado: no se podrá elegir hasta reactivarlo también." : ""}
+          {p.nivel !== "subcuenta" ? " Lo que se desactivó aparte debajo sigue desactivado." : ""}
         </p>
       ) : null}
     </>
@@ -63,7 +70,7 @@ export function FormularioCatalogo({ accion, destinos, tipos, nombreTipo }: {
           {estado?.errores?.destino ? <span className="campo-error">{estado.errores.destino}</span> : null}
         </div>
       ) : null}
-      {accion !== "desactivar" ? (
+      {accion !== "desactivar" && accion !== "reactivar" ? (
         <div className="campo">
           <label htmlFor={id("nombre")}>{accion === "renombrar" ? "Nombre nuevo" : "Nombre"}</label>
           <input id={id("nombre")} name="nombre" maxLength={80} defaultValue={v?.nombre ?? ""} aria-invalid={estado?.errores?.nombre ? true : undefined} />
