@@ -4,7 +4,7 @@ import { useActionState, useState } from "react";
 import type { EstadoGasto } from "@/app/acciones-gastos";
 import {
   accionAvisarErrorObligacion, accionComprobarObligacion, accionConfirmarRecepcion, accionConfirmarReembolsoObligacion, accionRecibirCambioObligacion,
-  accionRevisarAvisoObligacion,
+  accionRegistrarExcedenteObligacion, accionRevisarAvisoObligacion,
 } from "@/app/acciones-obligaciones";
 import { CamposComprobante } from "@/components/Gastos";
 
@@ -50,7 +50,7 @@ export function FormularioComprobarObligacion({ referencia, entregado, desde, ho
           <span className="sub" data-testid="obligacion-diferencia">
             {diferencia === null ? `Recibiste ${pesosMx(entregado)}.`
               : diferencia < 0 ? `Sobran ${pesosMx(String(-diferencia))}: los entregas a la responsable de caja; entran a caja cuando ella los cuenta y los recibe.`
-              : diferencia > 0 ? "Es más que el anticipo: aquí no se puede pedir el excedente. Usa «Hay un error en esta obligación»."
+              : diferencia > 0 ? `Pagaste ${pesosMx(String(diferencia))} más que el anticipo.`
               : "Justo lo entregado: no hay cambio."}
           </span>
           <ErrorCampo estado={estado} campo="gastado" />
@@ -67,6 +67,19 @@ export function FormularioComprobarObligacion({ referencia, entregado, desde, ho
         <input id={`aQuien-${referencia}`} name="aQuien" maxLength={120} defaultValue={estado?.valores?.aQuien ?? ""} aria-invalid={estado?.errores?.aQuien ? true : undefined} />
         <ErrorCampo estado={estado} campo="aQuien" />
       </div>
+      {diferencia !== null && diferencia > 0 ? (
+        <div className="campo" data-testid="obligacion-excedente">
+          <label className="opcion">
+            <input type="checkbox" name="cubrio" value={diferencia.toFixed(2)} />
+            Estos {pesosMx(String(diferencia))} los cubrí con dinero personal
+          </label>
+          <span className="sub">
+            Se pide como otra solicitud de la misma compra: la autoriza quien tiene acceso y facultad. Declararlo no la autoriza ni
+            autoriza su reembolso, que se decide aparte.
+          </span>
+          <ErrorCampo estado={estado} campo="cubrio" />
+        </div>
+      ) : null}
       <CamposComprobante estado={estado} opcional={false} />
       <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Registrando…" : "Comprobar anticipo"}</button>
     </form>
@@ -91,6 +104,19 @@ export function FormularioRecibirCambioObligacion({ referencia, pendiente, entre
         <ErrorCampo estado={estado} campo="importe" />
       </div>
       <button className="boton boton-principal" type="submit" disabled={enviando}>Recibir cambio</button>
+    </form>
+  );
+}
+
+/** Excedente autorizado: quien puso el dinero registra ese pago con dinero personal. Sin elegir persona, origen, importe ni fecha. */
+export function FormularioRegistrarExcedente({ referencia, importe }: { referencia: string; importe: string }) {
+  const [estado, accion, enviando] = useActionState(accionRegistrarExcedenteObligacion, null);
+  return (
+    <form action={accion} className="formulario" noValidate key={estado?.intento ?? 0} data-testid="obligacion-registrar-excedente">
+      <Aviso estado={estado} />
+      <input type="hidden" name="referencia" value={referencia} />
+      <p className="sub">Con la fecha del pago al proveedor. El reembolso lo decide Dirección aparte; no aumenta lo pagado al proveedor.</p>
+      <button className="boton boton-principal" type="submit" disabled={enviando}>Registro que pagué {pesosMx(importe)} con dinero personal</button>
     </form>
   );
 }

@@ -8,7 +8,8 @@ import { redirect } from "next/navigation";
 import { obtenerBaseDatos } from "@/lib/db";
 import { leerEntorno } from "@/lib/entorno";
 import {
-  avisarErrorObligacion, comprobarObligacion, confirmarRecepcionObligacion, confirmarReembolsoObligacion, recibirCambioObligacion, revisarAvisoObligacion,
+  avisarErrorObligacion, comprobarObligacion, confirmarRecepcionObligacion, confirmarReembolsoObligacion, recibirCambioObligacion, registrarExcedenteObligacion,
+  revisarAvisoObligacion,
   type ErrorObligacion,
 } from "@/lib/obligaciones";
 import { obtenerSesionActual } from "@/lib/sesion-servidor";
@@ -19,6 +20,7 @@ const PROPIOS: Partial<Record<ErrorObligacion, string>> = {
   obligacion: "Esta obligación ya no está pendiente para ti (o ya no eres quien debe atenderla). Recarga la página.",
   paso: "Ese paso ya quedó registrado. Recarga la página.",
   nota: "Escribe la nota (de 5 a 300 caracteres).",
+  confirmar_excedente: "Confirma la diferencia exacta que cubriste con dinero personal.",
   no_responsable: "Para recibir el cambio debes ser la responsable vigente de ese lugar en el turno abierto (sin cambio de turno en curso).",
 };
 const CAMPO: Partial<Record<ErrorObligacion, string>> = {
@@ -53,10 +55,11 @@ export async function accionComprobarObligacion(previo: EstadoGasto, datos: Form
   const { sesion, sql } = await inicio();
   const leer = lector(datos);
   const ref = leer("referencia", 12);
-  const valores = { gastado: leer("gastado", 20), pagadoEl: leer("pagadoEl", 10), aQuien: leer("aQuien", 200), tipo: leer("tipo", 12), folio: leer("folio", 80), motivoSin: leer("motivoSin", 400) };
+  const valores = { gastado: leer("gastado", 20), pagadoEl: leer("pagadoEl", 10), aQuien: leer("aQuien", 200), tipo: leer("tipo", 12), folio: leer("folio", 80),
+                    motivoSin: leer("motivoSin", 400), cubrio: leer("cubrio", 20) };
   const r = await comprobarObligacion(sql, sesion.usuarioId, ref, { ...valores, envio: leer("envio", 40) }, { entorno: leerEntorno() });
-  if (r.ok) redirect(`/obligaciones?aviso=${Number(r.cambio) > 0 ? "comprobado_cambio" : "comprobado"}#${ref}`);
-  return conError(r.error, valores, (previo?.intento ?? 0) + 1, { importe: "gastado", excedente_obligacion: "gastado" });
+  if (r.ok) redirect(`/obligaciones?aviso=${Number(r.cambio) > 0 ? "comprobado_cambio" : Number(r.excedente) > 0 ? "comprobado_excedente" : "comprobado"}#${ref}`);
+  return conError(r.error, valores, (previo?.intento ?? 0) + 1, { importe: "gastado", confirmar_excedente: "cubrio" });
 }
 
 export async function accionRecibirCambioObligacion(previo: EstadoGasto, datos: FormData): Promise<EstadoGasto> {
@@ -67,6 +70,14 @@ export async function accionRecibirCambioObligacion(previo: EstadoGasto, datos: 
   const r = await recibirCambioObligacion(sql, sesion.usuarioId, ref, { ...valores, envio: leer("envio", 40) }, { entorno: leerEntorno() });
   if (r.ok) redirect(`/obligaciones?aviso=cambio_recibido`);
   return conError(r.error, valores, (previo?.intento ?? 0) + 1);
+}
+
+export async function accionRegistrarExcedenteObligacion(previo: EstadoGasto, datos: FormData): Promise<EstadoGasto> {
+  const { sesion, sql } = await inicio();
+  const ref = lector(datos)("referencia", 12);
+  const r = await registrarExcedenteObligacion(sql, sesion.usuarioId, ref, { entorno: leerEntorno() });
+  if (r.ok) redirect(`/obligaciones?aviso=excedente_registrado`);
+  return conError(r.error, {}, (previo?.intento ?? 0) + 1);
 }
 
 export async function accionConfirmarReembolsoObligacion(previo: EstadoGasto, datos: FormData): Promise<EstadoGasto> {

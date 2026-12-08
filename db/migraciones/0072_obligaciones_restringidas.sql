@@ -158,3 +158,68 @@ create trigger aviso_obligacion_inmutable before update or delete on aviso_oblig
 create trigger aviso_obligacion_sin_vaciar before truncate on aviso_obligacion for each statement execute function impedir_modificacion();
 create trigger revision_aviso_inmutable before update or delete on revision_aviso_obligacion for each row execute function impedir_modificacion();
 create trigger revision_aviso_sin_vaciar before truncate on revision_aviso_obligacion for each statement execute function impedir_modificacion();
+
+-- Excedente de un anticipo (8 dic 2026, 16:03): solo quien recibió el anticipo declara lo que realmente pagó y la
+-- diferencia que puso con dinero personal, aunque el egreso haya quedado restringido y no tenga acceso. Sigue el
+-- circuito existente: una solicitud ligada a la compra (que autoriza quien tiene acceso y facultad), el pago con dinero
+-- personal de esa misma persona y el reembolso decidido aparte. Declararlo no autoriza nada.
+-- 1) La solicitud del excedente (versión 1, en la misma compra, la misma subcuenta, por quien tiene el anticipo aún sin
+--    comprobar). Al terminar la operación debe quedar ligada a esa comprobación (siguiente disparador).
+create or replace function gasto_version_restringida() returns trigger
+language plpgsql as $$
+declare
+  g  gasto;
+  cu uuid;
+begin
+  select * into g from gasto where id = new.gasto_id;
+  if new.version = 1 and g.solicitado_por = new.registrada_por and g.compra_de is not null
+     and exists (select 1 from anticipo_gasto a join gasto x on x.id = a.gasto_id
+                 join gasto_version v on v.gasto_id = a.gasto_id and v.version = a.version
+                 where coalesce(x.compra_de, x.id) = g.compra_de and a.recibe = new.registrada_por and v.categoria = new.categoria
+                   and not exists (select 1 from anticipo_comprobado k where k.anticipo_id = a.id)) then
+    return new;
+  end if;
+  perform exigir_egreso_visible(new.registrada_por, new.gasto_id);
+  select c.cuenta_id into cu from categoria_gasto c join catalogo_cuenta x on x.id = c.cuenta_id where c.clave = new.categoria and x.restringida;
+  if cu is not null and not (acceso_restringido_en(new.registrada_por, cu, g.sucursal_id) and acceso_restringido_en(new.registrada_por, cu, g.sucursal_paga_id)) then
+    raise exception 'La subcuenta no está disponible: es restringida y no tienes acceso vigente a ella' using errcode = 'insufficient_privilege';
+  end if;
+  return new;
+end $$;
+
+-- 2) Al confirmar la operación: una versión registrada por quien no puede consultar el gasto solo vale si es el
+--    excedente de su anticipo, ligado en esa misma comprobación. Así no se crean otras solicitudes ni un segundo
+--    excedente.
+create function excedente_ligado_al_comprobar() returns trigger
+language plpgsql as $$
+begin
+  if not egreso_visible(new.registrada_por, new.gasto_id)
+     and not exists (select 1 from anticipo_comprobado k join anticipo_gasto a on a.id = k.anticipo_id
+                     where k.excedente_gasto_id = new.gasto_id and a.recibe = new.registrada_por) then
+    raise exception 'No encontrada: egreso restringido sin acceso vigente' using errcode = 'insufficient_privilege';
+  end if;
+  return null;
+end $$;
+create constraint trigger excedente_ligado_al_comprobar after insert on gasto_version
+  deferrable initially deferred for each row execute function excedente_ligado_al_comprobar();
+
+-- 3) El pago del excedente: dinero personal de quien recibió el anticipo, registrado por ella misma (las demás reglas
+--    del excedente siguen en pago_gasto_valido: importe, fecha del pago al proveedor). Nadie lo registra por ella.
+create or replace function pago_gasto_restringido() returns trigger
+language plpgsql as $$
+begin
+  if new.origen = 'anticipo' then
+    return new;
+  end if;
+  if new.origen in ('bolsa_visitas', 'cajon_mensualidades') and gasto_restringido(new.gasto_id)
+     and not exists (select 1 from gasto_ya_pagado y where y.gasto_id = new.gasto_id) then
+    raise exception 'Pendiente: pago en efectivo de egresos restringidos (todavía no disponible)' using errcode = 'insufficient_privilege';
+  end if;
+  if new.origen = 'dinero_personal' and new.registrado_por = new.pagado_por
+     and exists (select 1 from anticipo_comprobado k join anticipo_gasto a on a.id = k.anticipo_id
+                 where k.excedente_gasto_id = new.gasto_id and a.recibe = new.registrado_por) then
+    return new;
+  end if;
+  perform exigir_egreso_visible(new.registrado_por, new.gasto_id);
+  return new;
+end $$;

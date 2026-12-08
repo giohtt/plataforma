@@ -3,11 +3,11 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cambiarCatalogo } from "@/lib/catalogo-egresos";
 import {
-  decidirGasto, decidirReembolso, detalleGasto, entregarAnticipo, pagarReembolso, registrarGastoPagado, solicitarGasto,
+  decidirGasto, decidirReembolso, detalleGasto, entregarAnticipo, pagarReembolso, registrarGastoPagado, registrarPago, solicitarGasto,
 } from "@/lib/gastos";
 import {
   avisarErrorObligacion, comprobarObligacion, confirmarRecepcionObligacion, confirmarReembolsoObligacion, misObligaciones, obligacionesDelGasto,
-  recibirCambioObligacion, revisarAvisoObligacion,
+  recibirCambioObligacion, registrarExcedenteObligacion, revisarAvisoObligacion,
 } from "@/lib/obligaciones";
 import { entregaEnCurso, recibirTurno, registrarEntrega } from "@/lib/entregas";
 import { abrirTurno, estadoTurno } from "@/lib/turnos";
@@ -49,8 +49,8 @@ async function catalogo(accion: string, destino: string, nombre: string, tipo = 
   if (!r.ok) throw new Error(r.error);
   return r.previa.codigo;
 }
-async function anticipo(importe: string, recibe: string) {
-  const r = await solicitarGasto(sql, e.enc, e.X, { concepto: "Nómina ficticia en anticipo", categoria: e.cat, importe, proveedor: `Proveedor secreto ${importe}`, nota: "", pagaId: "", compraDe: "", envio: randomUUID() }, PRUEBAS);
+async function anticipo(importe: string, recibe: string, etiqueta = importe) {
+  const r = await solicitarGasto(sql, e.enc, e.X, { concepto: "Nómina ficticia en anticipo", categoria: e.cat, importe, proveedor: `Proveedor secreto ${etiqueta}`, nota: "", pagaId: "", compraDe: "", envio: randomUUID() }, PRUEBAS);
   if (!r.ok) throw new Error(r.error);
   expect(await decidirGasto(sql, e.dg, e.X, { clave: r.clave, version: 1, decision: "autorizado", motivo: "" }, PRUEBAS)).toEqual({ ok: true });
   expect(await entregarAnticipo(sql, e.sale, e.X, { clave: r.clave, version: 1, lugar: "bolsa_visitas", recibe }, PRUEBAS)).toEqual({ ok: true });
@@ -89,6 +89,7 @@ describe.skipIf(!URL_ADMIN)("Mis obligaciones de egresos restringidos", () => {
     // Antes de la marca (anticipos nuevos de egresos restringidos siguen pendientes de aprobar):
     c.anticipo = await anticipo("100", e.rec);
     c.aviso = await anticipo("50", e.rec);
+    c.exc = await anticipo("100", e.rec, "excedente");
     const r = await registrarGastoPagado(sql, e.enc, e.X, {
       concepto: "Nómina ficticia pagada con dinero propio", categoria: e.cat, importe: "80", proveedor: "Proveedor secreto", nota: "", pagaId: "", origen: "dinero_personal",
       pagadoPor: e.rec, pagadoEl: hoy(), turno: "", aQuien: "", cuenta: "", referencia: "", motivoPagado: "Prueba ficticia: urgente", tipo: "ticket", folio: "", motivoSin: "", envio: randomUUID(),
@@ -113,10 +114,11 @@ describe.skipIf(!URL_ADMIN)("Mis obligaciones de egresos restringidos", () => {
     await expect(sql`update obligacion set referencia = 'OB-999999' where referencia = ${ref}`).rejects.toThrow();
     const mias = await misObligaciones(sql, e.rec);
     expect(mias.map((o) => [o.referencia, o.paso]).sort()).toEqual([
-      [ref, "confirmar_recepcion"], [await referenciaDe(c.aviso), "confirmar_recepcion"], [await referenciaDe(c.reembolso), "confirmar_reembolso"],
+      [ref, "confirmar_recepcion"], [await referenciaDe(c.aviso), "confirmar_recepcion"], [await referenciaDe(c.exc), "confirmar_recepcion"],
+      [await referenciaDe(c.reembolso), "confirmar_reembolso"],
     ].sort());
     const t = textoSinIdentificadores(mias);
-    for (const k of [c.anticipo, c.aviso, c.reembolso]) expect(t).not.toContain(k);
+    for (const k of [c.anticipo, c.aviso, c.reembolso, c.exc]) expect(t).not.toContain(k);
     expect(t).not.toMatch(SECRETOS);
     expect(await detalleGasto(sql, e.rec, e.X, c.anticipo)).toBeNull();
     // No participan: quien solicitó, la caja sin cambio pendiente, Dirección sin acceso.
@@ -130,25 +132,27 @@ describe.skipIf(!URL_ADMIN)("Mis obligaciones de egresos restringidos", () => {
       insert into acceso_restringido (usuario_id, todas_las_cuentas, todas_las_sucursales, otorgado_por, motivo) values (${e.rec}, true, true, ${e.dg}, ${MOTIVO}) returning id`;
     expect(await misObligaciones(sql, e.rec)).toEqual([]);
     await sql`update acceso_restringido set revocado_en = now(), revocado_por = ${e.dg}, motivo_revocacion = ${MOTIVO} where id = ${id}`;
-    expect(await misObligaciones(sql, e.rec)).toHaveLength(3);
+    expect(await misObligaciones(sql, e.rec)).toHaveLength(4);
   });
 
   it("comprobar y recibir el cambio son pasos distintos; devoluciones parciales; cada entrada a caja una sola vez", async () => {
     const ref = await referenciaDe(c.anticipo);
-    expect(await comprobarObligacion(sql, e.rec, ref, { gastado: "70", pagadoEl: hoy(), aQuien: "", envio: randomUUID(), tipo: "ticket", folio: "", motivoSin: "" }, PRUEBAS))
+    expect(await comprobarObligacion(sql, e.rec, ref, { gastado: "70", pagadoEl: hoy(), aQuien: "", envio: randomUUID(), cubrio: "", tipo: "ticket", folio: "", motivoSin: "" }, PRUEBAS))
       .toEqual({ ok: false, error: "obligacion" }); // primero confirma que lo recibió
     expect(await confirmarRecepcionObligacion(sql, e.enc, ref, PRUEBAS)).toEqual({ ok: false, error: "obligacion" });
     expect(await confirmarRecepcionObligacion(sql, e.rec, ref, PRUEBAS)).toEqual({ ok: true });
-    // Más que el anticipo: aquí no se crea otra solicitud (pendiente de decidir); no queda nada registrado.
-    expect(await comprobarObligacion(sql, e.rec, ref, { gastado: "150", pagadoEl: hoy(), aQuien: "", envio: randomUUID(), tipo: "ticket", folio: "", motivoSin: "" }, PRUEBAS))
-      .toEqual({ ok: false, error: "excedente_obligacion" });
+    // Más que el anticipo sin confirmar la diferencia exacta: no queda nada registrado.
+    expect(await comprobarObligacion(sql, e.rec, ref, { gastado: "150", pagadoEl: hoy(), aQuien: "", envio: randomUUID(), cubrio: "", tipo: "ticket", folio: "", motivoSin: "" }, PRUEBAS))
+      .toEqual({ ok: false, error: "confirmar_excedente" });
+    expect(await comprobarObligacion(sql, e.rec, ref, { gastado: "150", pagadoEl: hoy(), aQuien: "", envio: randomUUID(), cubrio: "40", tipo: "ticket", folio: "", motivoSin: "" }, PRUEBAS))
+      .toEqual({ ok: false, error: "confirmar_excedente" });
     const antes = await movimientos();
-    expect(await comprobarObligacion(sql, e.rec, ref, { gastado: "70", pagadoEl: hoy(), aQuien: "", envio: randomUUID(), tipo: "ticket", folio: "A-9", motivoSin: "" }, PRUEBAS))
-      .toEqual({ ok: true, cambio: "30.00" });
+    expect(await comprobarObligacion(sql, e.rec, ref, { gastado: "70", pagadoEl: hoy(), aQuien: "", envio: randomUUID(), cubrio: "", tipo: "ticket", folio: "A-9", motivoSin: "" }, PRUEBAS))
+      .toEqual({ ok: true, cambio: "30.00", excedente: "0.00" });
     // Declarar que sobra dinero no registra ninguna entrada.
     expect(await movimientos()).toBe(antes);
     expect(await sql`select 1 from comprobante_gasto where gasto_id = ${await idDe(c.anticipo)} and registrado_por = ${e.rec}`).toHaveLength(1);
-    expect(await comprobarObligacion(sql, e.rec, ref, { gastado: "70", pagadoEl: hoy(), aQuien: "", envio: randomUUID(), tipo: "ticket", folio: "", motivoSin: "" }, PRUEBAS))
+    expect(await comprobarObligacion(sql, e.rec, ref, { gastado: "70", pagadoEl: hoy(), aQuien: "", envio: randomUUID(), cubrio: "", tipo: "ticket", folio: "", motivoSin: "" }, PRUEBAS))
       .toEqual({ ok: false, error: "obligacion" });
     expect((await misObligaciones(sql, e.rec)).find((o) => o.referencia === ref)).toMatchObject({ paso: "devolver_cambio", pendiente: "30.00" });
     // La responsable vigente la ve con quién lo entrega; sin datos del egreso.
@@ -236,6 +240,60 @@ describe.skipIf(!URL_ADMIN)("Mis obligaciones de egresos restringidos", () => {
     expect(await revisarAvisoObligacion(sql, e.dg, aviso, "Prueba ficticia: se corrigió con el procedimiento normal", PRUEBAS)).toEqual({ ok: true });
     expect((await obligacionesDelGasto(sql, e.dg, id)).avisos[0].revision).toMatchObject({ por: "Dirección general OB" });
     expect(await estado()).toEqual(antes);
+  });
+
+  it("excedente: solo quien recibió el anticipo declara la diferencia; sigue el circuito existente y nada se duplica", async () => {
+    const ref = await referenciaDe(c.exc);
+    const raiz = await idDe(c.exc);
+    const pagado = async () => (await sql<{ n: number; s: string; g: number }[]>`
+      select count(p.*)::int as n, coalesce(sum(p.importe) filter (where p.origen <> 'dinero_personal' or true), 0)::numeric(12, 2)::text as s,
+             (select count(*)::int from gasto x where x.compra_de = ${raiz}) as g
+      from gasto g join pago_gasto p on p.gasto_id = g.id where g.id = ${raiz} or g.compra_de = ${raiz}`)[0];
+    expect(await confirmarRecepcionObligacion(sql, e.rec, ref, PRUEBAS)).toEqual({ ok: true });
+    const envio = randomUUID();
+    const datos = { gastado: "170", pagadoEl: hoy(), aQuien: "", envio, cubrio: "70.00", tipo: "nota", folio: "N-7", motivoSin: "" };
+    expect(await comprobarObligacion(sql, e.rec, ref, datos, PRUEBAS)).toEqual({ ok: true, cambio: "0.00", excedente: "70.00" });
+    // El mismo envío repetido: ni otra solicitud ni otro pago.
+    expect(await comprobarObligacion(sql, e.rec, ref, datos, PRUEBAS)).toEqual({ ok: false, error: "paso" });
+    expect(await pagado()).toEqual({ n: 1, s: "100.00", g: 1 });
+    const [ex] = await sql<{ id: string; clave: string; solicitado_por: string; importe: string; categoria: string }[]>`
+      select g.id, g.clave, g.solicitado_por, v.importe::text, v.categoria from gasto g join gasto_version v on v.gasto_id = g.id where g.compra_de = ${raiz}`;
+    expect(ex).toMatchObject({ solicitado_por: e.rec, importe: "70.00", categoria: e.cat });
+    // Declararlo no lo autoriza: espera a quien tiene acceso y facultad. Sin acceso no lo ve ni lo decide.
+    const mia = (await misObligaciones(sql, e.rec)).find((o) => o.referencia === ref)!;
+    expect(mia).toMatchObject({ paso: "excedente_por_autorizar", excedente: "70.00" });
+    expect(textoSinIdentificadores(mia)).not.toContain(ex.clave);
+    expect(await registrarExcedenteObligacion(sql, e.rec, ref, PRUEBAS)).toEqual({ ok: false, error: "obligacion" });
+    expect(await decidirGasto(sql, e.otraDir, e.X, { clave: ex.clave, version: 1, decision: "autorizado", motivo: "" }, PRUEBAS)).toEqual({ ok: false, error: "no_encontrada" });
+    expect(await decidirGasto(sql, e.dg, e.X, { clave: ex.clave, version: 1, decision: "autorizado", motivo: "" }, PRUEBAS)).toEqual({ ok: true });
+    // Quien tiene acceso no sustituye a quien puso el dinero.
+    expect(await registrarPago(sql, e.dg, e.X, { clave: ex.clave, version: 1, origen: "dinero_personal", importe: "70", aQuien: "", pagadoEl: hoy(), cuenta: "", referencia: "",
+                                                 tipo: "", folio: "", motivoSin: "" }, PRUEBAS)).toMatchObject({ ok: false });
+    expect((await misObligaciones(sql, e.rec)).find((o) => o.referencia === ref)).toMatchObject({ paso: "registrar_excedente", excedente: "70.00" });
+    expect(await registrarExcedenteObligacion(sql, e.enc, ref, PRUEBAS)).toEqual({ ok: false, error: "obligacion" });
+    expect(await registrarExcedenteObligacion(sql, e.rec, ref, PRUEBAS)).toEqual({ ok: true });
+    expect(await registrarExcedenteObligacion(sql, e.rec, ref, PRUEBAS)).toEqual({ ok: true });
+    const [p] = await sql<{ n: number; origen: string; pagado_por: string; registrado_por: string; importe: string }[]>`
+      select count(*) over ()::int as n, origen, pagado_por, registrado_por, importe::text from pago_gasto where gasto_id = ${ex.id}`;
+    expect(p).toEqual({ n: 1, origen: "dinero_personal", pagado_por: e.rec, registrado_por: e.rec, importe: "70.00" });
+    expect(await pagado()).toEqual({ n: 2, s: "170.00", g: 1 });
+    expect((await misObligaciones(sql, e.rec)).map((o) => o.referencia)).not.toContain(ref);
+    // El reembolso se decide aparte; pagarlo y confirmarlo no aumenta lo pagado al proveedor.
+    expect(await decidirReembolso(sql, e.dg, e.X, { clave: ex.clave, decision: "autorizado", motivo: "Prueba: el comprobante está en la compra original" }, PRUEBAS)).toEqual({ ok: true });
+    expect(await pagarReembolso(sql, e.dg, e.X, { clave: ex.clave, origen: "transferencia", cuenta: "Cuenta ficticia", referencia: "TRF-OB2" }, PRUEBAS)).toEqual({ ok: true });
+    const r = await referenciaDe(ex.clave);
+    expect(await confirmarReembolsoObligacion(sql, e.rec, r, PRUEBAS)).toEqual({ ok: true });
+    expect(await pagado()).toEqual({ n: 2, s: "170.00", g: 1 });
+    // La base: sin acceso no crea un segundo excedente ni otra solicitud en la compra, ni siquiera con un anticipo
+    // aún sin comprobar (la solicitud solo vale ligada a su comprobación, en la misma operación).
+    const stray = (compra: string) => sql.begin(async (tx) => {
+      const [g] = await tx<{ id: string }[]>`
+        insert into gasto (sucursal_id, sucursal_paga_id, compra_de, solicitado_por, clave_envio, numero, clave)
+        values (${e.sX}, ${e.sX}, ${compra}, ${e.rec}, ${randomUUID()}, 0, '') returning id`;
+      await tx`insert into gasto_version (gasto_id, version, concepto, categoria, importe, registrada_por) values (${g.id}, 1, 'Otro excedente ficticio', ${e.cat}, 10, ${e.rec})`;
+    });
+    await expect(stray(raiz)).rejects.toThrow(/no tienes acceso vigente/);
+    await expect(stray(await idDe(c.aviso))).rejects.toThrow(/egreso restringido sin acceso/);
   });
 
   it("la base solo exceptúa el comprobante al comprobar: fuera de ese paso, sin acceso no se registra", async () => {

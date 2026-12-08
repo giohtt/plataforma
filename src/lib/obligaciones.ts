@@ -29,7 +29,10 @@ export type Obligacion = {
   referencia: string;
   tipo: TipoObligacion;
   /** Paso pendiente. */
-  paso: "confirmar_recepcion" | "comprobar" | "devolver_cambio" | "recibir_cambio" | "confirmar_reembolso";
+  paso: "confirmar_recepcion" | "comprobar" | "devolver_cambio" | "recibir_cambio" | "confirmar_reembolso"
+    | "excedente_por_autorizar" | "registrar_excedente";
+  /** Diferencia que quien recibió el anticipo declaró haber cubierto con dinero personal (solicitud aparte). */
+  excedente: string | null;
   importe: string;
   /** Cambio que falta devolver o recibir (anticipos ya comprobados). */
   pendiente: string | null;
@@ -52,6 +55,8 @@ type Fila = {
   sucursal: string; sucursal_paga_id: string; lugar: LugarAnticipo | null; recibido: boolean | null; comprobado: boolean | null; pendiente: string | null;
   quien_recibe: string | null; reembolso_beneficiario: string | null; reembolso_recibido: boolean | null; reembolso_por: string | null;
   comprobar_antes: Date | null; devolver_antes: Date | null; vencido: boolean; desde: string; hoy: string; responsable: boolean;
+  excedente: string | null; excedente_gasto: string | null; excedente_decision: "autorizado" | "rechazado" | null; excedente_autorizado: string | null;
+  excedente_pagado: boolean; clave: string;
 };
 
 /**
@@ -69,7 +74,11 @@ async function filas(db: Sql | Tx, usuarioId: string, referencia: string | null,
            pl.comprobar_antes, pl.devolver_antes, coalesce(pl.vencido_comprobar or pl.vencido_cambio, false) as vencido,
            to_char(dia_en_sucursal(g.sucursal_paga_id, coalesce(a.en, r.en)), 'YYYY-MM-DD') as desde,
            to_char(dia_en_sucursal(g.sucursal_paga_id, now()), 'YYYY-MM-DD') as hoy,
-           a.id is not null and a.recibe <> ${usuarioId} as responsable
+           a.id is not null and a.recibe <> ${usuarioId} as responsable,
+           case when k.excedente > 0 then k.excedente::text end as excedente, k.excedente_gasto_id as excedente_gasto,
+           (select d.decision from decision_gasto d where d.gasto_id = k.excedente_gasto_id order by d.version desc, d.en desc limit 1) as excedente_decision,
+           (select d.importe::text from decision_gasto d where d.gasto_id = k.excedente_gasto_id and d.decision = 'autorizado' order by d.version desc limit 1) as excedente_autorizado,
+           exists (select 1 from pago_gasto x where x.gasto_id = k.excedente_gasto_id) as excedente_pagado, g.clave
     from obligacion o
     left join anticipo_gasto a on a.id = o.anticipo_id
     left join anticipo_comprobado k on k.anticipo_id = a.id
@@ -92,6 +101,7 @@ function aObligacion(f: Fila, usuarioId: string, avisos: Obligacion["avisos"]): 
   const base = {
     referencia: f.referencia, importe: f.importe, entregadoEn: f.en, sucursalPaga: f.sucursal, lugar: f.lugar,
     comprobarAntes: null as Date | null, devolverAntes: null as Date | null, vencido: false, desde: f.desde, hoy: f.hoy, avisos, pendiente: null as string | null,
+    excedente: f.excedente,
   };
   if (!f.anticipo) {
     if (f.reembolso_beneficiario !== usuarioId || f.reembolso_recibido) return null;
@@ -103,6 +113,13 @@ function aObligacion(f: Fila, usuarioId: string, avisos: Obligacion["avisos"]): 
     if (!f.comprobado) return { ...base, ...plazos, tipo: "anticipo", paso: "comprobar", contraparte: null };
     if (f.pendiente && Number(f.pendiente) > 0) {
       return { ...base, ...plazos, tipo: "anticipo", paso: "devolver_cambio", pendiente: f.pendiente, contraparte: "la responsable vigente del lugar" };
+    }
+    // Excedente: primero lo autoriza quien tiene acceso y facultad; después lo registra quien puso el dinero.
+    if (f.excedente_gasto && !f.excedente_pagado) {
+      if (f.excedente_decision === null) return { ...base, tipo: "anticipo", paso: "excedente_por_autorizar", contraparte: null };
+      if (f.excedente_decision === "autorizado") {
+        return { ...base, tipo: "anticipo", paso: "registrar_excedente", excedente: f.excedente_autorizado, contraparte: null };
+      }
     }
     return null;
   }
@@ -137,7 +154,7 @@ export async function cuantasObligaciones(sql: Sql, usuarioId: string): Promise<
   return (await misObligaciones(sql, usuarioId)).length;
 }
 
-export type ErrorObligacion = ErrorGasto | "obligacion" | "paso" | "nota";
+export type ErrorObligacion = ErrorGasto | "obligacion" | "paso" | "nota" | "confirmar_excedente";
 type Resultado = { ok: true } | { ok: false; error: ErrorObligacion };
 
 /** Busca la obligación de esta persona (ahora), con el paso que espera; dentro de una transacción. */
@@ -164,9 +181,10 @@ export async function confirmarRecepcionObligacion(sql: Sql, usuarioId: string, 
 }
 
 export async function comprobarObligacion(
-  sql: Sql, usuarioId: string, referencia: string, d: { gastado: string; pagadoEl: string; aQuien: string; envio: string } & DatosComprobante,
+  sql: Sql, usuarioId: string, referencia: string,
+  d: { gastado: string; pagadoEl: string; aQuien: string; envio: string; cubrio: string } & DatosComprobante,
   { entorno }: { entorno: Entorno },
-): Promise<{ ok: true; cambio: string } | { ok: false; error: ErrorObligacion }> {
+): Promise<{ ok: true; cambio: string; excedente: string } | { ok: false; error: ErrorObligacion }> {
   if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
   const i = leerImporte(d.gastado);
   if (!i.ok || Number(i.valor) <= 0) return { ok: false, error: "importe" };
@@ -180,10 +198,18 @@ export async function comprobarObligacion(
   try {
     return await sql.begin(async (tx) => {
       const f = await obligacionPara(tx, usuarioId, referencia, "comprobar");
-      if (!f) return { ok: false as const, error: "obligacion" as const };
+      if (!f) {
+        // El mismo envío repetido: ya quedó registrado (una sola solicitud de excedente, un solo pago).
+        const [ya] = await tx<{ n: number }[]>`select count(*)::int as n from gasto where clave_envio = ${d.envio} and solicitado_por = ${usuarioId}`;
+        return ya.n ? { ok: false as const, error: "paso" as const } : { ok: false as const, error: "obligacion" as const };
+      }
+      // Si pagó más que el anticipo, confirma la diferencia exacta que cubrió con dinero personal.
+      const c100 = (v: string) => Math.round(Number(v) * 100);
+      const excedente = (Math.max(c100(i.valor) - c100(f.importe), 0) / 100).toFixed(2);
+      if (c100(excedente) > 0 && (!d.cubrio || c100(d.cubrio) !== c100(excedente))) return { ok: false as const, error: "confirmar_excedente" as const };
       const r = await nucleoComprobarAnticipo(tx, usuarioId, await gastoInterno(tx, f.gasto),
-        { gastado: i.valor, pagadoEl: d.pagadoEl, aQuien, envio: d.envio, comprobante: c.v!, excedente: null });
-      return r.ok ? { ok: true as const, cambio: r.cambio } : r;
+        { gastado: i.valor, pagadoEl: d.pagadoEl, aQuien, envio: d.envio, comprobante: c.v!, excedente: { clave: f.clave } });
+      return r.ok ? { ok: true as const, cambio: r.cambio, excedente } : r;
     });
   } catch (e) {
     if (e instanceof Error && "code" in e && e.code === "23505") return { ok: false, error: "paso" };
@@ -210,6 +236,36 @@ export async function recibirCambioObligacion(
     const f = await obligacionPara(tx, usuarioId, referencia, "recibir_cambio");
     if (!f) return { ok: false as const, error: "obligacion" as const };
     return nucleoRecibirCambio(tx, usuarioId, { id: f.gasto, sucursal_paga_id: f.sucursal_paga_id }, i.valor, d.envio);
+  });
+}
+
+/**
+ * Registra el pago del excedente autorizado con dinero personal de quien recibió el anticipo: sin elegir persona, origen,
+ * importe ni fecha (los fija la comprobación y la autorización). No autoriza el reembolso: se decide aparte.
+ */
+export async function registrarExcedenteObligacion(sql: Sql, usuarioId: string, referencia: string, { entorno }: { entorno: Entorno }): Promise<Resultado> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  return sql.begin(async (tx) => {
+    const f = await obligacionPara(tx, usuarioId, referencia, "registrar_excedente");
+    if (!f) {
+      // Ya registrado por ella misma (envío repetido): no se duplica.
+      const [ya] = await tx<{ n: number }[]>`
+        select count(*)::int as n from obligacion o join anticipo_comprobado k on k.anticipo_id = o.anticipo_id
+        join pago_gasto p on p.gasto_id = k.excedente_gasto_id where o.referencia = ${referencia} and p.registrado_por = ${usuarioId}`;
+      return ya.n ? { ok: true as const } : { ok: false as const, error: "obligacion" as const };
+    }
+    const [x] = await tx<{ id: string; version: number; importe: string; pagado_el: string; puede: boolean }[]>`
+      select e.id, v.version, d.importe::text as importe, to_char(p.pagado_el, 'YYYY-MM-DD') as pagado_el,
+             tiene_permiso(${usuarioId}, 'gasto.pagar', e.sucursal_paga_id) as puede
+      from anticipo_comprobado k join pago_gasto p on p.id = k.pago_id join gasto e on e.id = k.excedente_gasto_id
+      join lateral (select version from gasto_version where gasto_id = e.id order by version desc limit 1) v on true
+      join decision_gasto d on d.gasto_id = e.id and d.version = v.version and d.decision = 'autorizado'
+      where k.anticipo_id = ${f.anticipo} for update of e`;
+    if (!x) return { ok: false as const, error: "no_autorizado" as const };
+    if (!x.puede) return { ok: false as const, error: "sin_permiso" as const };
+    await tx`insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por)
+             values (${x.id}, ${x.version}, 'dinero_personal', ${x.importe}, ${x.pagado_el}, ${usuarioId}, ${usuarioId})`;
+    return { ok: true as const };
   });
 }
 

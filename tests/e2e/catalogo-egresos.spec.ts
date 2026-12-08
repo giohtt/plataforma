@@ -112,3 +112,52 @@ test("el Encargado no ve el botón ni entra directamente al catálogo", async ({
   await expect(page.getByTestId("catalogo-arbol")).toHaveCount(0);
   await expect(page.getByTestId("formulario-crear_grupo")).toHaveCount(0);
 });
+
+test("dos cuentas de Dirección general crean un grupo al mismo tiempo: ninguna falla ni repite código; la segunda confirma la vista previa nueva", async ({ browser }) => {
+  test.setTimeout(90_000);
+  // Las copias de esta prueba (escritorio y celular) se turnan con un candado de la base, para que cada una vea solo su
+  // propia carrera; dentro de la prueba, las dos cuentas confirman a la vez. Usa «Impuestos y contribuciones», que no
+  // usa ninguna otra prueba.
+  const candado = await sql.reserve();
+  try {
+    await candado`select pg_advisory_lock(hashtext('pruebas: grupos de impuestos'))`;
+    const id = randomUUID().slice(0, 6);
+    const paginas: Page[] = [];
+    for (const n of ["uno", "dos"]) {
+      const p = await (await browser.newContext()).newPage();
+      await entrar(p, await cuenta(`Dirección general ${n} ${id}`, true));
+      await p.goto("/catalogo-egresos");
+      const f = p.getByTestId("formulario-crear_grupo");
+      await f.getByLabel("Tipo de egreso").selectOption({ label: "Impuestos y contribuciones" });
+      await f.locator("input[name=nombre]").fill(`Contribuciones ${n} ${id}`);
+      await f.getByLabel("Motivo (obligatorio)").fill("Prueba ficticia de navegador: dos a la vez");
+      await f.getByRole("button", { name: "Ver vista previa" }).click();
+      await expect(p.getByTestId("vista-previa-crear_grupo")).toBeVisible();
+      paginas.push(p);
+    }
+    const codigos = await Promise.all(paginas.map(async (p) => (await p.getByTestId("vista-previa-crear_grupo").getByTestId("previa-codigo").locator("strong").textContent())!.trim()));
+    expect(codigos[0]).toBe(codigos[1]);
+    // Confirman a la vez.
+    await Promise.all(paginas.map((p) => p.getByTestId("vista-previa-crear_grupo").getByRole("button", { name: "Confirmar y guardar" }).click()));
+    const resultado = async (p: Page) => {
+      const guardado = p.getByTestId("aviso-catalogo");
+      const cambio = p.getByText("Algo cambió desde la vista previa");
+      await expect(guardado.or(cambio)).toBeVisible();
+      return (await guardado.isVisible()) ? "guardado" : "cambio";
+    };
+    const r = await Promise.all(paginas.map(resultado));
+    expect([...r].sort()).toEqual(["cambio", "guardado"]);
+    const segunda = paginas[r.indexOf("cambio")];
+    const nueva = segunda.getByTestId("vista-previa-crear_grupo");
+    const siguiente = String(Number(codigos[0]) + 1);
+    await expect(nueva.getByTestId("previa-codigo").locator("strong")).toHaveText(siguiente);
+    await nueva.getByRole("button", { name: "Confirmar y guardar" }).click();
+    await expect(segunda.getByTestId("aviso-catalogo")).toContainText(`Cambio guardado con tu motivo (${siguiente})`);
+    const grupos = await sql<{ codigo: string }[]>`select codigo from catalogo_grupo where nombre like ${`Contribuciones % ${id}`} order by codigo`;
+    expect(grupos.map((g) => g.codigo)).toEqual([codigos[0], siguiente]);
+    for (const p of paginas) await p.context().close();
+  } finally {
+    await candado`select pg_advisory_unlock(hashtext('pruebas: grupos de impuestos'))`;
+    candado.release();
+  }
+});

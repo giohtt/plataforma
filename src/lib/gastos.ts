@@ -44,7 +44,7 @@ export type ErrorGasto =
   | "pagado_por" | "turno" | "turno_abierto" | "motivo_ya_pagado" | "hora"
   | "revision" | "revision_no_aplica" | "motivo_revision"
   | "relacion" | "relacion_no_aplica" | "ya_relacionado"
-  | "restringido_pendiente" | "excedente_obligacion";
+  | "restringido_pendiente";
 
 
 
@@ -1401,13 +1401,13 @@ export async function comprobarAnticipo(
   }
 }
 /**
- * Parte común con «Mis obligaciones» (obligaciones.ts). `excedente: null`: no se permite gastar más que lo entregado
- * (una obligación de un egreso restringido no crea otra solicitud; 8 dic 2026, pendiente de decidir).
+ * Parte común con «Mis obligaciones» (obligaciones.ts). Si se gastó más que lo entregado, el excedente es otra
+ * solicitud de la misma compra, de quien recibió el anticipo (8 dic 2026, 16:03, también sin acceso al egreso).
  */
 export async function nucleoComprobarAnticipo(
   tx: Tx, usuarioId: string, g: { id: string; sucursal_id: string; sucursal_paga_id: string; compra_de: string | null },
   d: { gastado: string; pagadoEl: string; aQuien: string; envio: string; comprobante: { tipo: "ticket" | "nota" | "factura"; folio: string | null } | { sin: string };
-       excedente: { clave: string } | null },
+       excedente: { clave: string } },
 ): Promise<{ ok: true; cambio: string; excedente: string | null } | { ok: false; error: ErrorGasto }> {
   const i = { valor: d.gastado };
   const aQuien = d.aQuien;
@@ -1429,8 +1429,7 @@ export async function nucleoComprobarAnticipo(
   const excedente = (Math.max(gastado - entregado, 0) / 100).toFixed(2);
   let excedenteId: string | null = null;
   let excedenteClave: string | null = null;
-  if (gastado > entregado && !d.excedente) return { ok: false as const, error: "excedente_obligacion" as const };
-  if (gastado > entregado && d.excedente) {
+  if (gastado > entregado) {
     const [ok] = await tx<{ ok: boolean }[]>`
       select tiene_permiso(${usuarioId}, 'gasto.solicitar', ${g.sucursal_id}) and tiene_permiso(${usuarioId}, 'gasto.solicitar', ${g.sucursal_paga_id}) as ok`;
     if (!ok.ok) return { ok: false as const, error: "sin_permiso" as const };

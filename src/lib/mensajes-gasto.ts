@@ -41,7 +41,6 @@ export const MENSAJES: Record<ErrorGasto, string> = {
   comprobante: "Elige ticket, nota o factura, o «Sin comprobante» con motivo (si ya quedó «sin comprobante», lo revisa Dirección).",
   folio: "El folio puede tener hasta 60 caracteres.",
   no_excede: "Ese importe no pasa de lo autorizado: registra el pago directamente.",
-  excedente_obligacion: "Gastaste más que el anticipo. Aquí no se puede pedir el excedente: usa «Hay un error en esta obligación» para avisar a Dirección.",
   restringido_pendiente: "Pendiente: pagar de la bolsa o el cajón y entregar anticipos para egresos restringidos todavía no está disponible. Usa transferencia o tarjeta; si el pago en efectivo ya se hizo, regístralo como gasto ya pagado.",
   con_anticipo: "Este gasto ya tiene un anticipo entregado: se paga al comprobar el anticipo.",
   lugar: "Elige de dónde sale el anticipo: bolsa de visitas o cajón de mensualidades.",

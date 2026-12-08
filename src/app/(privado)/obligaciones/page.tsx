@@ -2,6 +2,7 @@ import Link from "next/link";
 import { CabeceraMarca } from "@/components/CabeceraMarca";
 import {
   FormularioAvisarError, FormularioComprobarObligacion, FormularioConfirmarRecepcion, FormularioConfirmarReembolsoObligacion, FormularioRecibirCambioObligacion,
+  FormularioRegistrarExcedente,
 } from "@/components/Obligaciones";
 import { obtenerBaseDatos } from "@/lib/db";
 import { misObligaciones, type Obligacion } from "@/lib/obligaciones";
@@ -17,10 +18,13 @@ const LUGAR = { bolsa_visitas: "bolsa de visitas", cajon_mensualidades: "cajón 
 const TITULO: Record<Obligacion["paso"], string> = {
   confirmar_recepcion: "Anticipo por confirmar", comprobar: "Anticipo por comprobar", devolver_cambio: "Cambio por devolver",
   recibir_cambio: "Cambio por recibir", confirmar_reembolso: "Reembolso por confirmar",
+  excedente_por_autorizar: "Excedente por autorizar", registrar_excedente: "Excedente por registrar",
 };
 const AVISO: Record<string, string> = {
   recibido: "Quedó confirmado que recibiste el anticipo. Ahora está a tu cargo hasta comprobarlo.",
   comprobado: "Anticipo comprobado.",
+  comprobado_excedente: "Anticipo comprobado. La diferencia que cubriste con dinero personal quedó pedida como otra solicitud de la misma compra: falta que la autorice quien tiene acceso.",
+  excedente_registrado: "Quedó registrado que pagaste el excedente con dinero personal. El reembolso se decide aparte.",
   comprobado_cambio: "Anticipo comprobado. El cambio queda por devolver: entra a caja cuando la responsable lo cuente y lo reciba.",
   cambio_recibido: "Cambio recibido: entró a caja una sola vez.",
   reembolso_recibido: "Quedó confirmado que recibiste el reembolso. No se registró otro pago.",
@@ -65,6 +69,12 @@ export default async function PaginaObligaciones({ searchParams }: { searchParam
             </p>
           ) : null}
           {o.paso === "recibir_cambio" ? <FormularioRecibirCambioObligacion referencia={o.referencia} pendiente={o.pendiente!} entrega={o.contraparte ?? ""} /> : null}
+          {o.paso === "excedente_por_autorizar" ? (
+            <p className="aviso aviso-info" data-testid="obligacion-excedente-por-autorizar">
+              Declaraste que cubriste {pesos.format(Number(o.excedente))} con dinero personal. Falta que lo autorice quien tiene acceso y facultad; después registras ese pago aquí.
+            </p>
+          ) : null}
+          {o.paso === "registrar_excedente" ? <FormularioRegistrarExcedente referencia={o.referencia} importe={o.excedente!} /> : null}
           {o.paso === "confirmar_reembolso" ? <FormularioConfirmarReembolsoObligacion referencia={o.referencia} importe={o.importe} /> : null}
           {o.avisos.length ? (
             <ul className="lista-simple" data-testid="avisos-obligacion">
