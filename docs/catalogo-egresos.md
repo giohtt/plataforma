@@ -214,6 +214,28 @@ Anticipos, cambio devuelto, reembolsos, retiros, depósitos bancarios y transfer
 
 Más adelante, cada subcuenta podría vincularse a una o varias cuentas del catálogo contable, con fecha de vigencia. Ese vínculo lo definirá quien lleve la contabilidad. El tipo de egreso solo sirve como referencia para organizar esa revisión y no decide nada automáticamente.
 
+## Revisión en el sitio de pruebas (8 dic 2026, 10:00–10:05)
+
+**Revisado por Dirección desde su cuenta** (Dirección (prueba), con fotos). No se guardó nada:
+
+| Qué | Resultado |
+|---|---|
+| Acceso: «Dirección en todas las sucursales, incluidas las que se creen después» en «Tus accesos vigentes» | Correcto |
+| La pantalla muestra solo el grupo 00 con las cinco categorías de prueba («Se puede usar») y el aviso de que el catálogo real no se ha cargado | Correcto |
+| Vista previa de un grupo («Gastos operativos»): código 10 asignado por la plataforma, ubicación y aclaración de que el tipo de egreso no decide cómo se contabiliza; nada se guarda sin «Confirmar y guardar» | Correcto |
+| Sin motivo no hay vista previa ni botón de confirmar; lo elegido y escrito se conserva | Correcto |
+| Sin grupos reales: «Primero crea un grupo» y «Primero crea una cuenta principal»; historial «Todavía no hay cambios» y «El historial no se edita ni se borra»; sin secciones de renombrar, desactivar o reactivar | Correcto |
+
+**Comprobado solo con pruebas automáticas** (datos ficticios, todavía no revisado en pantalla). No se probó en el sitio porque guardar ocuparía un código para siempre; se revisará al cargar el catálogo real:
+- Guardar grupos, cuentas y subcuentas, y que el historial registre cada cambio con su motivo.
+- Renombrar sin reescribir lo registrado, desactivar y reactivar.
+- Un cambio entre la vista previa y la confirmación no se guarda.
+- **Quién no puede usarlo:**
+  - Encargado y Dirección de una sola sucursal **no ven el botón** y, al entrar directamente, reciben «No encontrada» (prueba de navegador). Para Recepción y Administración con alcance general, el servidor no entrega la pantalla (prueba de integración).
+  - Recepción, Encargado, Dirección de una sola sucursal y Administración con alcance general **no pueden modificarlo**: el servidor rechaza la vista previa y la confirmación directa, y la base rechaza el registro aunque se salte la pantalla.
+
+**Pendiente menor:** en la fila del grupo 00 se repite «Categorías de prueba · Categorías de prueba» (nombre y tipo). Se corrige junto con el próximo cambio de esa pantalla.
+
 ## 10. Falta decidir antes de cargar el catálogo real
 
 Resueltos el 7 dic a las 12:20: remuneraciones en efectivo, otras cuentas restringidas, subcuentas con periodo, desglose al pagar el mismo importe, cambios al pagar, y conservar por ahora los nombres de mercancía (60.01) e impuestos (70.01), sin cálculos contables ni fiscales.
