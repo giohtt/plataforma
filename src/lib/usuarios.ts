@@ -109,22 +109,38 @@ export async function resumenPermisos(db: Sql | Tx, usuarioId: string): Promise<
               and vigente(f.vigente_desde, f.vigente_hasta, f.revocada_en)) end as limite_futuras
     from permiso p order by p.clave`;
   // Cada permiso en cada sucursal, con el límite que aplica ahí (el mismo cálculo que usa la autorización).
+  // permisos_por_sucursal da los mismos pares que tiene_permiso, calculados de una sola vez (0068, 7 dic 2026).
   const celdas = await db<{ clave: string; sucursal: string; ok: boolean; limite: string | null }[]>`
     -- Descargar el reporte de caja (o el de gastos) solo tiene efecto donde también puede consultarlo (21 y 28 nov 2026).
+    -- Pares con permiso de una sola vez y límites solo de los permisos de autorización (los demás no llevan límite). Así la
+    -- base estima bien el costo y no compila la consulta (JIT), que costaba más que calcularla (7 dic 2026).
+    with t as materialized (select permiso, sucursal_id from permisos_por_sucursal(${usuarioId})),
+         lim as materialized (
+           select p.clave, s.id as sucursal_id,
+                  case when p.clave = 'autorizacion.gasto' then (select case when g.sin_limite then 'sin' else g.limite_monto::text || '|' || g.limite_diario::text end
+                                                                 from facultad_gasto(${usuarioId}, s.id) g)
+                       else (select max(f.limite_monto)::text from facultad_otorgada f
+                             where f.usuario_id = ${usuarioId} and f.permiso = p.clave and (f.sucursal_id = s.id or f.todas_las_sucursales)
+                               and vigente(f.vigente_desde, f.vigente_hasta, f.revocada_en)) end as limite
+           from permiso p cross join sucursal s
+           where p.ambito = 'sucursal' and (p.es_autorizacion or p.clave = 'autorizacion.gasto'))
     select p.clave, s.nombre as sucursal,
-           tiene_permiso(${usuarioId}, p.clave, s.id) and (p.clave <> 'reporte.caja_descargar' or tiene_permiso(${usuarioId}, 'reporte.caja', s.id))
-             and (p.clave <> 'reporte.gastos_descargar' or tiene_permiso(${usuarioId}, 'gasto.consultar', s.id)) as ok,
-           case when p.clave = 'autorizacion.gasto' then (select case when g.sin_limite then 'sin' else g.limite_monto::text || '|' || g.limite_diario::text end
-                                                          from facultad_gasto(${usuarioId}, s.id) g)
-                when p.es_autorizacion then (select max(f.limite_monto)::text from facultad_otorgada f
-                where f.usuario_id = ${usuarioId} and f.permiso = p.clave and (f.sucursal_id = s.id or f.todas_las_sucursales)
-                  and vigente(f.vigente_desde, f.vigente_hasta, f.revocada_en)) end as limite
-    from permiso p cross join sucursal s where p.ambito = 'sucursal' order by s.nombre`;
+           (t1.permiso is not null)
+             and (p.clave <> 'reporte.caja_descargar' or t2.permiso is not null)
+             and (p.clave <> 'reporte.gastos_descargar' or t3.permiso is not null) as ok,
+           lim.limite
+    from permiso p cross join sucursal s
+    left join t t1 on t1.permiso = p.clave and t1.sucursal_id = s.id
+    left join t t2 on t2.permiso = 'reporte.caja' and t2.sucursal_id = s.id
+    left join t t3 on t3.permiso = 'gasto.consultar' and t3.sucursal_id = s.id
+    left join lim on lim.clave = p.clave and lim.sucursal_id = s.id
+    where p.ambito = 'sucursal' order by s.nombre`;
   const de = new Map<string, (typeof celdas)[number][]>();
   for (const c of celdas) de.set(c.clave, [...(de.get(c.clave) ?? []), c]);
   const [s] = await db<{ sucursales: string[]; excepto: string[]; todas: boolean }[]>`
-    select coalesce(array(select s.nombre from sucursal s where tiene_permiso(${usuarioId}, 'sucursal.consultar', s.id) order by s.nombre), '{}') as sucursales,
-           coalesce(array(select s.nombre from sucursal s where not tiene_permiso(${usuarioId}, 'sucursal.consultar', s.id) order by s.nombre), '{}') as excepto,
+    with c as (select sucursal_id from permisos_por_sucursal(${usuarioId}) where permiso = 'sucursal.consultar')
+    select coalesce(array(select s.nombre from sucursal s where s.id in (select sucursal_id from c) order by s.nombre), '{}') as sucursales,
+           coalesce(array(select s.nombre from sucursal s where s.id not in (select sucursal_id from c) order by s.nombre), '{}') as excepto,
            exists (select 1 from usuario u where u.id = ${usuarioId} and u.activo)
              and exists (select 1 from alcance_general g where g.usuario_id = ${usuarioId} and vigente(g.vigente_desde, g.vigente_hasta, g.revocado_en))
              and not permiso_restringido(${usuarioId}, 'sucursal.consultar', null) as todas`;
