@@ -102,6 +102,8 @@ test("reporte de gastos: total una vez, vistas, aparte, detalle y descarga; la c
   await page.getByTestId("ir-reporte-gastos").click();
   await page.goto(`/reportes/gastos?sucursal=${codigo}`);
   await expect(page.getByTestId("total-gastado")).toHaveText("$550.00");
+  // Leyenda fija (8 dic 2026): siempre visible, haya o no egresos restringidos.
+  await expect(page.getByTestId("leyenda-restringidos")).toHaveText("No incluye egresos de acceso restringido.");
   await expect(page.getByTestId("renglones-estado").getByTestId("renglon-vista")).toHaveCount(2);
   await expect(page.getByTestId("renglones-estado")).toContainText("Pagado sin autorización previa o no comprobada");
   await expect(page.getByTestId("aparte-anticipos")).toContainText("$100.00");
@@ -176,6 +178,9 @@ test("reporte de gastos: total una vez, vistas, aparte, detalle y descarga; la c
   await page.goto(`/reportes/caja/mas?sucursal=${codigo}&vista=movimientos`);
   await expect(page.getByTestId("mov-gastos")).toContainText("−$200.00");
   await expect(page.getByTestId("mov-anticipos")).toContainText("−$100.00");
+  // Siempre presente, en cero sin egresos restringidos ocultos (no revela si los hay).
+  await expect(page.getByTestId("mov-restringidas")).toContainText("Salidas restringidas");
+  await expect(page.getByTestId("mov-restringidas")).toContainText("$0.00");
 
   // Recepción no consulta el reporte de gastos.
   await entrar(page, rec.correo);

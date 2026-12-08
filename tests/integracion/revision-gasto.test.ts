@@ -114,7 +114,7 @@ describe.skipIf(!URL_ADMIN)("revisión de Dirección", () => {
     const d = await detalle(clave);
     expect(d.gasto).toMatchObject({ comprobacion: "sin_comprobante", revisionComprobante: "aceptado_sin_comprobante", reembolso: "por_decidir", revisionAutorizacion: null });
     expect(d.revisar).toEqual({ autorizacion: ["procede", "observacion_pendiente", "observacion_atendida"], comprobante: [] });
-    const caja = await sql.begin((tx) => gastosCaja(tx, S.id, new Date(Date.now() - 86_400_000), new Date().toISOString()));
+    const caja = await sql.begin((tx) => gastosCaja(tx, u.dir, S.id, new Date(Date.now() - 86_400_000), new Date().toISOString()));
     const lista = (k: string) => caja.pendientes.find((p) => p.clave === k)!.lista.map((x) => x.clave);
     expect(lista("comprobante")).not.toContain(clave);
     expect(lista("sin_autorizacion")).toContain(clave);

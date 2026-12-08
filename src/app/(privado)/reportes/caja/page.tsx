@@ -128,6 +128,10 @@ function GastosEnCaja({ c }: { c: CajaSucursal }) {
           </span>
           <span className="renglon-importe" data-testid="fuera-de-caja-importe">{$(((Math.round(Number(fuera.anticipos.importe) * 100) + Math.round(Number(fuera.cambio.importe) * 100)) / 100).toFixed(2))}</span>
         </li>
+        {Number(g.restringidas.fueraDeCaja) ? (
+          <li data-testid="fuera-de-caja-restringido"><span>Fuera de caja: egresos restringidos que no puedes consultar<span className="renglon-detalle">Sin detalle · no se suma al efectivo en la sucursal</span></span>
+            <span className="renglon-importe">{$(g.restringidas.fueraDeCaja)}</span></li>
+        ) : null}
         {conPendientes.map((p) => (
           <li key={p.clave} data-testid={`gasto-pendiente-${p.clave}`}>
             <details>
@@ -145,6 +149,7 @@ function GastosEnCaja({ c }: { c: CajaSucursal }) {
           ? <>Gastos con algún pendiente: <b>{g.totalPendientes.n}</b> · <b>{$(g.totalPendientes.importe)}</b>. Un gasto con varios pendientes se suma una sola vez.</>
           : "Sin gastos pendientes al corte."}
         {" "}Las salidas por gastos, anticipos y reembolsos ya están dentro del efectivo de la bolsa o el cajón.
+        {" "}Los pendientes no incluyen egresos de acceso restringido que no puedas consultar.
       </p>
     </section>
   );

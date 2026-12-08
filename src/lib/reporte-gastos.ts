@@ -30,6 +30,12 @@ const pesos = (c: number) => (c / 100).toFixed(2);
 const fechaCorta = (d: Date) => new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_City", dateStyle: "medium", timeStyle: "short" }).format(d);
 
 /** Grupo del resumen por estado: un gasto en uno solo (el primero que le aplica), aunque tenga varios pendientes. */
+/**
+ * Leyenda fija de los reportes de gastos (8 dic 2026): aparece siempre, haya o no egresos restringidos, para no revelar
+ * que existen. Lo restringido que la persona no puede consultar no se cuenta ni se detalla.
+ */
+export const LEYENDA_RESTRINGIDOS = "No incluye egresos de acceso restringido";
+
 export type GrupoEstado = "sin_autorizacion" | "reembolso" | "comprobante" | "comprobado";
 export const NOMBRE_GRUPO: Record<GrupoEstado, string> = {
   sin_autorizacion: "Pagado sin autorización previa o no comprobada",
@@ -196,7 +202,7 @@ async function ventanaGastos(tx: Tx, filtros: { desde?: string; hasta?: string; 
   return { p, inicio, fin, corte: valido ? pedido! : ahora, corteInvalido: !!c && !valido, ahora };
 }
 
-async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: Date, desde: string, hasta: string): Promise<Omit<ReporteGastos, "sucursales" | "codigo" | "desde" | "hasta" | "periodoInvalido" | "corte" | "corteInvalido" | "inicio" | "generadoEn" | "descargables">> {
+async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, fin: Date, corte: Date, desde: string, hasta: string): Promise<Omit<ReporteGastos, "sucursales" | "codigo" | "desde" | "hasta" | "periodoInvalido" | "corte" | "corteInvalido" | "inicio" | "generadoEn" | "descargables">> {
   const c = hastaElCorte(corte);
   const filasBd = await tx<(Omit<FilaGasto, "grupo" | "pendientes" | "revisado" | "anticipo"> & { anticipoEntregado: Date | null; anticipoComprobado: Date | null })[]>`
     select g.id, g.clave, b.codigo, v.concepto, nombre_subcuenta_al(v.categoria, v.en) as categoria, b.nombre as beneficiada, pa.nombre as paga, g.sucursal_paga_id <> g.sucursal_id as "pagaOtra",
@@ -223,6 +229,7 @@ async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: D
     left join anticipo_gasto a on a.gasto_id = g.id
     left join anticipo_comprobado k on k.pago_id = p.id
     where g.sucursal_id = any(${ids}::uuid[]) and p.en <= ${c}::text::timestamptz and p.pagado_el between ${desde}::date and ${hasta}::date
+      and egreso_visible(${usuarioId}, g.id)
     order by p.pagado_el, g.clave`;
   const filas: FilaGasto[] = filasBd.map(({ anticipoEntregado, anticipoComprobado, ...f }) => {
     const base = { ...f, anticipo: anticipoEntregado && anticipoComprobado ? { entregadoEn: anticipoEntregado, comprobadoEn: anticipoComprobado } : null };
@@ -255,7 +262,7 @@ async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: D
       join usuario uv on uv.id = v.registrada_por
       left join decision_gasto d on d.gasto_id = g.id and d.version = v.version and d.en <= ${c}::text::timestamptz
       left join usuario ud on ud.id = d.por
-      where g.sucursal_id = any(${ids}::uuid[]) and g.solicitado_en <= ${c}::text::timestamptz)
+      where g.sucursal_id = any(${ids}::uuid[]) and g.solicitado_en <= ${c}::text::timestamptz and egreso_visible(${usuarioId}, g.id))
     select clave, codigo, concepto, beneficiada, importe::text as importe, version, decision, decidido_en, decidio, motivo, pagado, con_anticipo, ya_pagado, solicito, version_en
     from g
     where (decision is null and not pagado and not ya_pagado)
@@ -277,7 +284,7 @@ async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: D
     join gasto_version v on v.gasto_id = g.id and v.version = a.version
     join usuario ur on ur.id = a.recibe
     left join anticipo_comprobado k on k.anticipo_id = a.id and k.en <= ${c}::text::timestamptz
-    where g.sucursal_id = any(${ids}::uuid[]) and a.en <= ${c}::text::timestamptz
+    where g.sucursal_id = any(${ids}::uuid[]) and a.en <= ${c}::text::timestamptz and egreso_visible(${usuarioId}, g.id)
     order by a.en, g.clave`;
   const aparteDetalle: FilaAparte[] = [];
   for (const x of gastosAparte) {
@@ -327,7 +334,8 @@ async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: D
            k.en as k_en, k.gastado::text as gastado, to_char(p.pagado_el, 'YYYY-MM-DD') as pagado_el, p.importe::text as con_anticipo,
            coalesce(k.cambio, 0)::text as cambio,
            (select coalesce(sum(x.importe), 0) from anticipo_cambio x where x.anticipo_id = a.id and x.en <= ${c}::text::timestamptz)::numeric(12, 2)::text as devuelto,
-           x.clave as exc_clave, k.excedente::text as exc_importe,
+           -- El excedente es otro gasto: sus datos solo si también puede consultarlo.
+           case when egreso_visible(${usuarioId}, x.id) then x.clave end as exc_clave, k.excedente::text as exc_importe,
            (select d.decision from decision_gasto d where d.gasto_id = x.id and d.en <= ${c}::text::timestamptz order by d.version desc limit 1) as exc_decision,
            (select px.importe::text from pago_gasto px where px.gasto_id = x.id and px.en <= ${c}::text::timestamptz) as exc_pago,
            (select px.id from pago_gasto px where px.gasto_id = x.id and px.en <= ${c}::text::timestamptz) as exc_pago_id
@@ -337,7 +345,7 @@ async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: D
     left join anticipo_comprobado k on k.anticipo_id = a.id and k.en <= ${c}::text::timestamptz
     left join pago_gasto p on p.id = k.pago_id
     left join gasto x on x.id = k.excedente_gasto_id
-    where g.sucursal_id = any(${ids}::uuid[]) and a.en <= ${c}::text::timestamptz
+    where g.sucursal_id = any(${ids}::uuid[]) and a.en <= ${c}::text::timestamptz and egreso_visible(${usuarioId}, g.id)
       and ((a.en >= ${inicio} and a.en < ${fin}) or (k.en >= ${inicio} and k.en < ${fin}) or k.anticipo_id is null
            or k.cambio > (select coalesce(sum(x.importe), 0) from anticipo_cambio x where x.anticipo_id = a.id and x.en <= ${c}::text::timestamptz))
     order by a.en`;
@@ -382,6 +390,7 @@ async function calcular(tx: Tx, ids: string[], inicio: Date, fin: Date, corte: D
     left join reembolso_gasto rg on rg.pago_id = p.id and rg.en <= ${c}::text::timestamptz
     left join usuario ru on ru.id = rg.pagado_por
     where g.sucursal_id = any(${ids}::uuid[]) and p.origen = 'dinero_personal' and p.en <= ${c}::text::timestamptz
+      and egreso_visible(${usuarioId}, g.id)
       and (p.pagado_el between ${desde}::date and ${hasta}::date
            or reembolso_estado_al(p.id, ${c}::text::timestamptz) <> 'recibido'
            or (dr.en >= ${inicio} and dr.en < ${fin}) or (rg.en >= ${inicio} and rg.en < ${fin}))
@@ -410,7 +419,7 @@ export async function reporteGastos(
     if (codigo !== null && !sucursales.some((s) => s.codigo === codigo)) return null;
     const v = await ventanaGastos(tx, filtros);
     const ids = sucursales.filter((s) => codigo === null || s.codigo === codigo).map((s) => s.id);
-    const datos = await calcular(tx, ids, v.inicio, v.fin, v.corte, v.p.desde, v.p.hasta);
+    const datos = await calcular(tx, usuarioId, ids, v.inicio, v.fin, v.corte, v.p.desde, v.p.hasta);
     return {
       sucursales: sucursales.map(({ codigo, nombre }) => ({ codigo, nombre })), codigo, desde: v.p.desde, hasta: v.p.hasta, periodoInvalido: v.p.invalido,
       corte: v.corte, corteInvalido: v.corteInvalido, inicio: v.inicio, generadoEn: v.ahora,
@@ -420,7 +429,7 @@ export async function reporteGastos(
 }
 
 /** Historial de cada gasto del reporte (incluidas las partidas de «Aparte») hasta el corte (una fila por evento). Solo en la descarga con detalle. */
-async function historial(tx: Tx, claves: string[], corte: Date): Promise<EventoGasto[]> {
+async function historial(tx: Tx, usuarioId: string, claves: string[], corte: Date): Promise<EventoGasto[]> {
   if (!claves.length) return [];
   const c = hastaElCorte(corte);
   return [...(await tx<(EventoGasto & { o: number })[]>`
@@ -503,6 +512,8 @@ async function historial(tx: Tx, claves: string[], corte: Date): Promise<EventoG
       -- Posible compra dividida (5 dic 2026): la detección y la decisión posterior, por separado.
       select g.clave, e.en, e.texto, coalesce(u.nombre, 'La plataforma'), null, 16 + e.orden as o
       from g cross join lateral eventos_compra_dividida(g.id) e left join usuario u on u.id = e.por
+      -- Mencionan otras solicitudes y el total: solo si puede consultar toda la compra (8 dic 2026).
+      where compra_visible(${usuarioId}, g.id)
     ) e where e.en <= ${c}::text::timestamptz order by e.clave, e.en, e.o`)].map((x) => ({ clave: x.clave, en: x.en, evento: x.evento, persona: x.persona, importe: x.importe }));
 }
 
@@ -532,13 +543,13 @@ export async function prepararDescargaGastos(
     if (!elegidas.length) return { ok: false as const, error: "sin_descarga" as const };
     const excluidas = pedidas.filter((s) => !s.descargar);
     const v = await ventanaGastos(tx, pedido);
-    const datos = await calcular(tx, elegidas.map((s) => s.id), v.inicio, v.fin, v.corte, v.p.desde, v.p.hasta);
+    const datos = await calcular(tx, usuarioId, elegidas.map((s) => s.id), v.inicio, v.fin, v.corte, v.p.desde, v.p.hasta);
     const reporte: ReporteGastos = {
       sucursales: elegidas.map(({ codigo, nombre }) => ({ codigo, nombre })), codigo, desde: v.p.desde, hasta: v.p.hasta, periodoInvalido: v.p.invalido,
       corte: v.corte, corteInvalido: v.corteInvalido, inicio: v.inicio, generadoEn: v.ahora, descargables: elegidas.map((s) => s.codigo), ...datos,
     };
     const claves = [...new Set([...datos.filas.map((f) => f.clave), ...datos.aparteDetalle.map((x) => x.clave), ...datos.anticipos.map((a) => a.clave), ...datos.reembolsos.map((r) => r.clave)])];
-    const eventos = pedido.contenido === "detalle" ? await historial(tx, claves, v.corte) : null;
+    const eventos = pedido.contenido === "detalle" ? await historial(tx, usuarioId, claves, v.corte) : null;
     const [{ en, por }] = await tx<{ en: Date; por: string }[]>`
       insert into descarga_reporte_gastos (usuario_id, sucursales, excluidas, desde, hasta, corte, formato, contenido)
       values (${usuarioId}, ${elegidas.map((s) => s.id)}::uuid[], ${excluidas.map((s) => s.id)}::uuid[], ${v.p.desde}, ${v.p.hasta}, ${v.corte}, ${pedido.formato}, ${pedido.contenido})

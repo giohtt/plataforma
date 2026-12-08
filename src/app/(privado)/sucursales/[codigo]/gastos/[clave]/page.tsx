@@ -90,11 +90,14 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
           {g.partes.length ? (
             <><dt>Partes de esta compra</dt><dd data-testid="partes">{g.partes.map((x) => `${x.clave} (${pesos.format(Number(x.importe))})`).join(", ")}</dd></>
           ) : null}
-          {g.partes.length || g.compraDe ? <><dt>Total de la compra</dt><dd data-testid="total-compra">{pesos.format(Number(g.totalCompra))} · se compara con el límite por gasto</dd></> : null}
+          {g.partes.length || g.compraDe ? <><dt>Total de la compra</dt><dd data-testid="total-compra">{g.totalCompra === null
+            ? "No disponible: la compra incluye movimientos que no puedes consultar"
+            : `${pesos.format(Number(g.totalCompra))} · se compara con el límite por gasto`}</dd></> : null}
           {(g.partes.length || g.compraDe) && d.pagosCompra.length ? (
             <><dt>Pagado de la compra</dt>
               <dd data-testid="pagado-compra">{pesos.format(Number(d.totalPagadoCompra))}
-                <span className="sub"> · {d.pagosCompra.map((p) => `${p.clave}: ${pesos.format(Number(p.importe))} (${NOMBRE_ORIGEN[p.origen]})`).join(" + ")}</span></dd></>
+                <span className="sub"> · {d.pagosCompra.map((p) => `${p.clave}: ${pesos.format(Number(p.importe))} (${NOMBRE_ORIGEN[p.origen]})`).join(" + ")}
+                  {" "}· No incluye egresos de acceso restringido que no puedas consultar</span></dd></>
           ) : null}
           <dt>{d.yaPagado ? "Registró" : "Solicitó"}</dt><dd>{g.solicitadoPor} · {fechaHora.format(g.solicitadoEn)}</dd>
           {g.nota ? <><dt>Nota</dt><dd>{g.nota}</dd></> : null}
@@ -212,7 +215,15 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
           {d.puedeComprobar ? <FormularioComprobante codigo={codigo} clave={g.clave} /> : null}
         </section>
       ) : null}
-      {d.compraDividida ? (
+      {d.compraDividida?.oculta ? (
+        <section className="tarjeta" aria-labelledby="t-compra-dividida" data-testid="compra-dividida-oculta">
+          <h2 id="t-compra-dividida" className="titulo-seccion">{d.compraDividida.pendiente ? "Posible compra dividida" : "Compra dividida: revisada"}</h2>
+          <p className="sub">
+            La compra incluye movimientos que no puedes consultar. La resuelve alguien con acceso y facultad suficientes.
+            {d.compraDividida.pendiente ? " Mientras no se resuelva, esta solicitud no se puede autorizar." : ""}
+          </p>
+        </section>
+      ) : d.compraDividida ? (
         <section className="tarjeta" aria-labelledby="t-compra-dividida" data-testid="compra-dividida">
           <h2 id="t-compra-dividida" className="titulo-seccion">{d.compraDividida.pendiente ? "Posible compra dividida" : "Compra dividida: revisada"}</h2>
           <p className="sub">Solicitudes del mismo día, con el mismo proveedor y alguna sucursal en común. Es solo una alerta: nada se liga solo.

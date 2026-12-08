@@ -306,6 +306,12 @@ export default async function Turno({ params, searchParams }: PageProps<"/sucurs
                       <dd data-testid="reembolsos-pagados">− {pesos.format(-Number(l.reembolsos))}</dd>
                     </>
                   ) : null}
+                  {Number(l.restringidos) ? (
+                    <>
+                      <dt>Movimientos restringidos (egresos que no puedes consultar)</dt>
+                      <dd data-testid="movimientos-restringidos">{Number(l.restringidos) < 0 ? "−" : "+"} {pesos.format(Math.abs(Number(l.restringidos)))}</dd>
+                    </>
+                  ) : null}
                   <dt>Efectivo esperado</dt>
                   <dd data-testid="esperado" className={l.esperado === null ? "dd-largo" : undefined}>
                     {l.esperado !== null ? <strong>{pesos.format(Number(l.esperado))}</strong> : "No calculado: faltan datos de Open Desk"}

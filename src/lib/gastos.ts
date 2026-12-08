@@ -43,7 +43,8 @@ export type ErrorGasto =
   | "motivo_sin_comprobante" | "no_rechazado" | "nota"
   | "pagado_por" | "turno" | "turno_abierto" | "motivo_ya_pagado" | "hora"
   | "revision" | "revision_no_aplica" | "motivo_revision"
-  | "relacion" | "relacion_no_aplica" | "ya_relacionado";
+  | "relacion" | "relacion_no_aplica" | "ya_relacionado"
+  | "restringido_pendiente";
 
 
 
@@ -224,8 +225,12 @@ export type PantallaGastos = {
 export async function pantallaGastos(sql: Sql, usuarioId: string, codigo: string, pagaYaPagado = ""): Promise<PantallaGastos | null> {
   const s = await sucursalDe(sql, usuarioId, codigo);
   if (!s) return null;
+  // Una subcuenta restringida solo se ofrece a quien tiene acceso vigente a ella en esta sucursal (8 dic 2026); la base
+  // vuelve a exigirlo, también para la sucursal que paga.
   const categorias = await sql<Categoria[]>`
-    select clave, nombre, de_prueba as "dePrueba" from categoria_gasto where subcuenta_seleccionable(clave) order by codigo`;
+    select c.clave, c.nombre, c.de_prueba as "dePrueba" from categoria_gasto c join catalogo_cuenta cu on cu.id = c.cuenta_id
+    where subcuenta_seleccionable(c.clave) and (not cu.restringida or acceso_restringido_en(${usuarioId}, cu.id, ${s.id}))
+    order by c.codigo`;
   const sucursalesPaga = s.solicitar ? await sql<SucursalOpcion[]>`
     select id, codigo, nombre from sucursal x
     where tiene_permiso(${usuarioId}, 'gasto.solicitar', x.id) and tiene_permiso(${usuarioId}, 'sucursal.consultar', x.id)
@@ -234,13 +239,14 @@ export async function pantallaGastos(sql: Sql, usuarioId: string, codigo: string
     select g.id, g.clave, v.concepto from gasto g
     join lateral (select concepto from gasto_version x where x.gasto_id = g.id order by x.version desc limit 1) v on true
     where g.sucursal_id = ${s.id} and g.compra_de is null and g.solicitado_en > now() - interval '30 days'
-      and (${s.consultar} or g.solicitado_por = ${usuarioId})
+      and (${s.consultar} or g.solicitado_por = ${usuarioId}) and egreso_visible(${usuarioId}, g.id)
     order by g.numero desc limit 50` : [];
   const gastos = await sql<GastoResumen[]>`
     ${RESUMEN(sql, usuarioId)}
     where (g.sucursal_id = ${s.id} or g.sucursal_paga_id = ${s.id})
       and (tiene_permiso(${usuarioId}, 'gasto.consultar', g.sucursal_id) or tiene_permiso(${usuarioId}, 'gasto.consultar', g.sucursal_paga_id)
            or g.solicitado_por = ${usuarioId} or ${VE_PARA_PAGAR(sql, usuarioId)})
+      and egreso_visible(${usuarioId}, g.id)
     order by g.solicitado_en desc, g.numero desc limit 200`;
   return {
     sucursal: { id: s.id, codigo: s.codigo, nombre: s.nombre }, puedeSolicitar: s.solicitar, consultaTodos: s.consultar,
@@ -258,7 +264,9 @@ export type DecisionGasto = {
   sinLimite: boolean; limite: string | null; diario: string | null;
 };
 export type DetalleGasto = {
-  gasto: GastoResumen & { categoriaClave: string; proveedor: string | null; nota: string | null; partes: { clave: string; importe: string }[]; totalCompra: string };
+  gasto: GastoResumen & { categoriaClave: string; proveedor: string | null; nota: string | null; partes: { clave: string; importe: string }[];
+    /** null: la compra incluye solicitudes que no puede consultar (no se revela el total). */
+    totalCompra: string | null };
   versiones: VersionGasto[];
   decisiones: DecisionGasto[];
   /** Quiénes pueden decidir la versión vigente ahora (solo si está por autorizar). */
@@ -322,6 +330,12 @@ export type DetalleGasto = {
 };
 export type CompraDividida = {
   pendiente: boolean;
+  /**
+   * La compra incluye solicitudes que esta persona no puede consultar (egresos restringidos, 8 dic 2026): no se muestra
+   * ningún dato de la compra (ni total, claves o importes) y la resuelve alguien con acceso y facultad suficientes. El
+   * cálculo de límites y de la alerta no cambia.
+   */
+  oculta: boolean;
   /** Total revisado: cada solicitud una vez, en su versión vigente, sin rechazadas (la compra de esta y de las posibles partes sin resolver). */
   total: string;
   miembros: { clave: string; importe: string; proveedor: string | null; estado: EstadoGasto; pagado: boolean; estaSolicitud: boolean; pendiente: boolean; decision: "misma" | "independientes" | null }[];
@@ -388,7 +402,8 @@ async function opcionesPago(db: Sql | Tx, usuarioId: string, gastoId: string): P
                    where r.turno_id = (select id from t) and r.hasta is null and r.usuario_id = ${usuarioId} and l.tipo = 'cajon_mensualidades') as cajon,
            exists (select 1 from entrega_turno e where e.turno_id = (select id from t) and e.estado in ('pendiente', 'recuento')) as entrega,
            exists (select 1 from anticipo_gasto a where a.gasto_id = ${gastoId}) as anticipo,
-           (select x.clave from anticipo_comprobado k join anticipo_gasto a on a.id = k.anticipo_id join gasto x on x.id = a.gasto_id
+           (select case when egreso_visible(${usuarioId}, x.id) then x.clave end
+            from anticipo_comprobado k join anticipo_gasto a on a.id = k.anticipo_id join gasto x on x.id = a.gasto_id
             where k.excedente_gasto_id = ${gastoId}) as de_anticipo,
            (select to_char(p.pagado_el, 'YYYY-MM-DD') from anticipo_comprobado k join pago_gasto p on p.id = k.pago_id
             where k.excedente_gasto_id = ${gastoId}) as pagado_proveedor,
@@ -416,7 +431,7 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
     from (${RESUMEN(sql, usuarioId)} where g.clave = ${clave}) r
     join gasto g2 on g2.id = r.id
     join lateral (select * from gasto_version x where x.gasto_id = g2.id order by x.version desc limit 1) v on true
-    where g2.sucursal_id = ${s.id} or g2.sucursal_paga_id = ${s.id}`;
+    where (g2.sucursal_id = ${s.id} or g2.sucursal_paga_id = ${s.id}) and egreso_visible(${usuarioId}, g2.id)`;
   if (!g) return null;
   const [{ paraPagar }] = await sql<{ paraPagar: boolean }[]>`select ${VE_PARA_PAGAR(sql, usuarioId)} as "paraPagar" from gasto g where g.id = ${g.id}`;
   const ve = g.propia || paraPagar || (await puedeConsultar(sql, usuarioId, g.sucursalId)) || (await puedeConsultar(sql, usuarioId, g.pagaId));
@@ -429,9 +444,11 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
   const partes = await sql<{ clave: string; importe: string }[]>`
     select p.clave, v.importe::text as importe from gasto p
     join lateral (select importe from gasto_version x where x.gasto_id = p.id order by x.version desc limit 1) v on true
-    where p.compra_de = ${g.id} order by p.numero`;
+    where p.compra_de = ${g.id} and egreso_visible(${usuarioId}, p.id) order by p.numero`;
   const categorias = g.propia ? await sql<Categoria[]>`
-    select clave, nombre, de_prueba as "dePrueba" from categoria_gasto where subcuenta_seleccionable(clave) order by codigo` : [];
+    select c.clave, c.nombre, c.de_prueba as "dePrueba" from categoria_gasto c join catalogo_cuenta cu on cu.id = c.cuenta_id
+    where subcuenta_seleccionable(c.clave) and (not cu.restringida or acceso_restringido_en(${usuarioId}, cu.id, ${g.sucursalId}))
+    order by c.codigo` : [];
   const decisiones = await sql<DecisionGasto[]>`
     select d.version, d.decision, d.importe::text as importe, u.nombre as por, d.en, d.motivo, d.sin_limite as "sinLimite",
            d.limite_monto::text as limite, d.limite_diario::text as diario
@@ -441,7 +458,10 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
     where exists (select 1 from facultad_otorgada f where f.usuario_id = u.id and f.permiso = 'autorizacion.gasto' and f.revocada_en is null)
       and impedimento_decision_gasto(u.id, ${g.id}) is null
     order by u.nombre`).map((x) => x.nombre) : [];
-  const [{ total }] = await sql<{ total: string }[]>`select total_compra_gasto(${g.id})::text as total`;
+  // Si la compra incluye solicitudes que esta persona no puede consultar, no se muestra su total (lo revelaría).
+  const [{ total }] = await sql<{ total: string | null }[]>`
+    select case when bool_and(egreso_visible(${usuarioId}, x)) then total_compra_gasto(${g.id})::text end as total
+    from gastos_de_la_compra(${g.id}) x`;
   const [pago] = await sql<NonNullable<DetalleGasto["pago"]>[]>`
     select p.origen, p.importe::text as importe, to_char(p.pagado_el, 'YYYY-MM-DD') as "pagadoEl", a.nombre as "pagadoPor",
            r.nombre as "registradoPor", p.en, p.a_quien as "aQuien", p.cuenta, p.referencia, p.posterior,
@@ -464,7 +484,8 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
   const [anticipoFila] = await sql<(Omit<Anticipo, "comprobado" | "cambio"> & { gastado: string | null; cambioComprobado: string | null; excedente: string | null;
                                     excedenteClave: string | null; comprobadoEn: Date | null; id: string })[]>`
     select a.lugar, a.importe::text as importe, e.nombre as "entregadoPor", r.nombre as recibe, a.recibe as "recibeId", a.en, ar.en as "recibidoEn",
-           k.gastado::text as gastado, k.cambio::text as "cambioComprobado", k.excedente::text as excedente, x.clave as "excedenteClave", k.en as "comprobadoEn",
+           k.gastado::text as gastado, k.cambio::text as "cambioComprobado", k.excedente::text as excedente,
+           case when egreso_visible(${usuarioId}, x.id) then x.clave end as "excedenteClave", k.en as "comprobadoEn",
            a.id
     from anticipo_gasto a join usuario e on e.id = a.entregado_por join usuario r on r.id = a.recibe
     left join anticipo_recibido ar on ar.anticipo_id = a.id
@@ -491,8 +512,9 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
     ? await responsableVigente(sql, usuarioId, g.pagaId, anticipo.lugar) : false;
   const pagosCompra = await sql<{ clave: string; origen: OrigenPago; importe: string }[]>`
     select x.clave, p.origen, p.importe::text as importe from gasto x join pago_gasto p on p.gasto_id = x.id
-    where coalesce(x.compra_de, x.id) = (select coalesce(compra_de, id) from gasto where id = ${g.id}) order by x.numero`;
-  const reembolsoDetalle = pago?.origen === "dinero_personal" ? await detalleReembolso(sql, g.id, g.reembolso!) : null;
+    where coalesce(x.compra_de, x.id) = (select coalesce(compra_de, id) from gasto where id = ${g.id}) and egreso_visible(${usuarioId}, x.id)
+    order by x.numero`;
+  const reembolsoDetalle = pago?.origen === "dinero_personal" ? await detalleReembolso(sql, usuarioId, g.id, g.reembolso!) : null;
   const reembolsoAcciones = reembolsoDetalle ? await accionesReembolso(sql, usuarioId, g.id) : null;
   const totalPagadoCompra = (pagosCompra.reduce((n, p) => n + Math.round(Number(p.importe) * 100), 0) / 100).toFixed(2);
   const [{ comprueba }] = await sql<{ comprueba: boolean }[]>`
@@ -509,7 +531,8 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
     select exists (select 1 from perfiles_en_sucursal(${usuarioId}, ${g.pagaId}) r where r = 'direccion')
            and tiene_permiso(${usuarioId}, 'gasto.consultar', ${g.pagaId}) as relaciona`;
   const compraDividida = await detalleCompraDividida(sql, usuarioId, g.id);
-  const eventosCompra = await sql<DetalleGasto["eventosCompra"]>`
+  const [{ compraVisible }] = await sql<{ compraVisible: boolean }[]>`select compra_visible(${usuarioId}, ${g.id}) as "compraVisible"`;
+  const eventosCompra = compraDividida?.oculta || !compraVisible ? [] : await sql<DetalleGasto["eventosCompra"]>`
     select e.en, e.texto, u.nombre as por from eventos_compra_dividida(${g.id}) e left join usuario u on u.id = e.por order by e.en, e.orden`;
   const { sucursalId, pagaId, ...resto } = g;
   void pagaId;
@@ -575,7 +598,7 @@ export async function revisarGasto(
     const s = await sucursalDe(tx, usuarioId, codigo);
     if (!s) return { ok: false as const, error: "no_encontrada" as const };
     const [g] = await tx<{ id: string }[]>`
-      select id from gasto where clave = ${d.clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) for update`;
+      select id from gasto where clave = ${d.clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) and egreso_visible(${usuarioId}, id) for update`;
     if (!g) return { ok: false as const, error: "no_encontrada" as const };
     const op = await opcionesRevision(tx, usuarioId, g.id);
     if (!op.autorizacion.length && !op.comprobante.length) {
@@ -603,6 +626,7 @@ export async function anticiposVencidosParaAviso(sql: Sql, usuarioId: string): P
       and (a.recibe = ${usuarioId}
            or exists (select 1 from decision_gasto d where d.gasto_id = a.gasto_id and d.version = a.version and d.decision = 'autorizado' and d.por = ${usuarioId})
            or direccion_vigente_en(${usuarioId}, false, g.sucursal_paga_id))
+      and egreso_visible(${usuarioId}, g.id)
     order by a.recibe = ${usuarioId} desc, g.clave
     limit 50`];
 }
@@ -677,13 +701,16 @@ async function detalleCompraDividida(db: Sql | Tx, usuarioId: string, gastoId: s
     from ids join gasto g on g.id = ids.id
     join lateral (select version, importe, proveedor from gasto_version x where x.gasto_id = g.id order by x.version desc limit 1) v on true
     order by g.solicitado_en, g.clave`;
+  const [{ todas }] = await db<{ todas: boolean }[]>`
+    select bool_and(egreso_visible(${usuarioId}, x)) as todas from unnest(${miembros.map((m) => m.id)}::uuid[]) x`;
+  if (!todas) return { pendiente: pendientes.size > 0, oculta: true, total: "", miembros: [], puedeResolver: false };
   const [r] = await db<{ total: string; puede: boolean }[]>`
     select (select total::text from revision_compra_dividida(${gastoId})) as total,
            puede_resolver_compra_dividida(${usuarioId}, ${gastoId}) as puede`;
   const total = pendientes.size ? r.total
     : (miembros.filter((m) => m.estado !== "rechazado").reduce((n, m) => n + Math.round(Number(m.importe) * 100), 0) / 100).toFixed(2);
   return {
-    pendiente: pendientes.size > 0, total,
+    pendiente: pendientes.size > 0, oculta: false, total,
     miembros: miembros.map((m) => ({ clave: m.clave, importe: m.importe, proveedor: m.proveedor, estado: m.estado, pagado: m.pagado, estaSolicitud: m.propia,
                                      pendiente: pendientes.has(m.id), decision: decididas.get(m.id) ?? null })),
     puedeResolver: r.puede,
@@ -708,11 +735,15 @@ export async function resolverCompraDividida(
       const s = await sucursalDe(tx, usuarioId, codigo);
       if (!s) return { ok: false as const, error: "no_encontrada" as const };
       const [g] = await tx<{ id: string }[]>`
-        select id from gasto where clave = ${d.clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) for update`;
+        select id from gasto where clave = ${d.clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) and egreso_visible(${usuarioId}, id) for update`;
       if (!g) return { ok: false as const, error: "no_encontrada" as const };
       const pend = await tx<{ otro: string }[]>`select otro_id as otro from posible_compra_dividida(${g.id}) where decision_id is null`;
       if (!pend.length) return { ok: false as const, error: "sin_alerta" as const };
-      const [{ puede }] = await tx<{ puede: boolean }[]>`select puede_resolver_compra_dividida(${usuarioId}, ${g.id}) as puede`;
+      const [{ puede }] = await tx<{ puede: boolean }[]>`
+        select puede_resolver_compra_dividida(${usuarioId}, ${g.id})
+               and not exists (select 1 from (select gastos_de_la_compra(${g.id}) as x
+                                              union select gastos_de_la_compra(p.otro_id) from posible_compra_dividida(${g.id}) p) t
+                               where not egreso_visible(${usuarioId}, t.x)) as puede`;
       if (!puede) return { ok: false as const, error: "no_resuelve_compra" as const };
       const [{ total }] = await tx<{ total: string }[]>`select total::text from revision_compra_dividida(${g.id})`;
       const [{ lote }] = await tx<{ lote: string }[]>`select gen_random_uuid() as lote`;
@@ -760,7 +791,7 @@ export async function relacionarDiferencia(
       if (!s) return { ok: false as const, error: "no_encontrada" as const };
       const [g] = await tx<{ id: string; paga: string; pago: string | null }[]>`
         select g.id, g.sucursal_paga_id as paga, (select p.id from pago_gasto p where p.gasto_id = g.id and p.turno_cerrado_id is not null) as pago
-        from gasto g where g.clave = ${d.clave} and (g.sucursal_id = ${s.id} or g.sucursal_paga_id = ${s.id})`;
+        from gasto g where g.clave = ${d.clave} and (g.sucursal_id = ${s.id} or g.sucursal_paga_id = ${s.id}) and egreso_visible(${usuarioId}, g.id)`;
       if (!g) return { ok: false as const, error: "no_encontrada" as const };
       const [{ direccion }] = await tx<{ direccion: boolean }[]>`
         select exists (select 1 from perfiles_en_sucursal(${usuarioId}, ${g.paga}) r where r = 'direccion')
@@ -781,6 +812,25 @@ export async function relacionarDiferencia(
 }
 
 /** Registra una solicitud con su versión 1 y su clave. Idempotente por la clave de envío del formulario. */
+/**
+ * Subcuenta restringida (8 dic 2026): solo la elige quien tiene acceso vigente a su cuenta en la sucursal beneficiada y
+ * en la que paga (además de poder solicitar). La base lo exige también; esto da el mensaje.
+ */
+async function subcuentaSinAcceso(tx: Tx, usuarioId: string, categoria: string, sucursalId: string, pagaId: string) {
+  const [x] = await tx<{ no: boolean }[]>`
+    select exists (select 1 from categoria_gasto c join catalogo_cuenta cu on cu.id = c.cuenta_id
+                   where c.clave = ${categoria} and cu.restringida
+                     and not (acceso_restringido_en(${usuarioId}, cu.id, ${sucursalId}) and acceso_restringido_en(${usuarioId}, cu.id, ${pagaId}))) as no`;
+  return x.no;
+}
+/** Efectivo y anticipos de egresos restringidos: bloqueados hasta que exista su flujo (8 dic 2026). */
+async function subcuentaRestringida(tx: Tx, categoria: string) {
+  const [x] = await tx<{ si: boolean }[]>`
+    select exists (select 1 from categoria_gasto c join catalogo_cuenta cu on cu.id = c.cuenta_id where c.clave = ${categoria} and cu.restringida) as si`;
+  return x.si;
+}
+const gastoRestringido = async (tx: Tx, gastoId: string) => (await tx<{ si: boolean }[]>`select gasto_restringido(${gastoId}) as si`)[0].si;
+
 export async function solicitarGasto(
   sql: Sql, usuarioId: string, codigo: string,
   d: CamposGasto & { pagaId: string; compraDe: string; envio: string },
@@ -801,6 +851,7 @@ export async function solicitarGasto(
     const [paga] = await tx<{ ok: boolean }[]>`
       select tiene_permiso(${usuarioId}, 'gasto.solicitar', ${pagaId}) and tiene_permiso(${usuarioId}, 'sucursal.consultar', ${pagaId}) as ok`;
     if (!paga?.ok) return { ok: false as const, error: "sucursal_paga" as const };
+    if (await subcuentaSinAcceso(tx, usuarioId, v.v.categoria, s.id, pagaId)) return { ok: false as const, error: "categoria" as const };
     let compraDe: string | null = null;
     if (d.compraDe) {
       if (!esIdentificadorValido(d.compraDe)) return { ok: false as const, error: "compra" as const };
@@ -831,7 +882,7 @@ export async function corregirGasto(
     const s = await sucursalDe(tx, usuarioId, codigo);
     if (!s) return { ok: false as const, error: "no_encontrada" as const };
     const [g] = await tx<{ id: string; solicitado_por: string }[]>`
-      select id, solicitado_por from gasto where clave = ${d.clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) for update`;
+      select id, solicitado_por from gasto where clave = ${d.clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) and egreso_visible(${usuarioId}, id) for update`;
     if (!g) return { ok: false as const, error: "no_encontrada" as const };
     if (g.solicitado_por !== usuarioId) return { ok: false as const, error: "sin_permiso" as const };
     if ((await tx`select 1 from pago_gasto where gasto_id = ${g.id}`).length) return { ok: false as const, error: "ya_pagado" as const };
@@ -842,6 +893,8 @@ export async function corregirGasto(
     if (u.version !== d.version) return { ok: false as const, error: "version" as const };
     const v = await validar(tx, d);
     if (!v.ok) return v;
+    const [lugar] = await tx<{ sucursal_id: string; sucursal_paga_id: string }[]>`select sucursal_id, sucursal_paga_id from gasto where id = ${g.id}`;
+    if (await subcuentaSinAcceso(tx, usuarioId, v.v.categoria, lugar.sucursal_id, lugar.sucursal_paga_id)) return { ok: false as const, error: "categoria" as const };
     const motivo = d.motivo.trim();
     if (motivo.length < 5 || motivo.length > 300) return { ok: false as const, error: "motivo" as const };
     if (v.v.concepto === u.concepto && v.v.categoria === u.categoria && v.v.importe === u.importe && v.v.proveedor === u.proveedor && v.v.nota === u.nota) {
@@ -873,7 +926,7 @@ export async function decidirGasto(
       if (!s) return { ok: false as const, error: "no_encontrada" as const };
       const [g] = await tx<{ id: string; sucursal_id: string; sucursal_paga_id: string; solicitado_por: string }[]>`
         select id, sucursal_id, sucursal_paga_id, solicitado_por from gasto
-        where clave = ${d.clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) for update`;
+        where clave = ${d.clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) and egreso_visible(${usuarioId}, id) for update`;
       if (!g) return { ok: false as const, error: "no_encontrada" as const };
       const [v] = await tx<{ version: number; importe: string }[]>`
         select version, importe::text as importe from gasto_version where gasto_id = ${g.id} order by version desc limit 1`;
@@ -919,7 +972,8 @@ export async function bandejaGastos(sql: Sql, usuarioId: string, vista: string):
   const v: VistaBandeja = (["nuevos", "por_autorizar", "tuyos", "autorizados", "rechazados", "reembolsos", "sin_autorizacion", "todos"] as const).find((x) => x === vista) ?? "tuyos";
   const todos = await sql<(GastoResumen & { codigo: string })[]>`
     select r.*, s.codigo from (${RESUMEN(sql, usuarioId)}
-      where tiene_permiso(${usuarioId}, 'gasto.consultar', g.sucursal_id) or tiene_permiso(${usuarioId}, 'gasto.consultar', g.sucursal_paga_id)) r
+      where (tiene_permiso(${usuarioId}, 'gasto.consultar', g.sucursal_id) or tiene_permiso(${usuarioId}, 'gasto.consultar', g.sucursal_paga_id))
+        and egreso_visible(${usuarioId}, g.id)) r
     join gasto g2 on g2.id = r.id join sucursal s on s.id = g2.sucursal_id
     order by r."solicitadoEn" desc limit 500`;
   const filtro: Record<VistaBandeja, (g: GastoResumen) => boolean> = {
@@ -943,7 +997,7 @@ export async function bandejaGastos(sql: Sql, usuarioId: string, vista: string):
 export async function marcarVisto(sql: Sql, usuarioId: string, gastoId: string): Promise<void> {
   await sql`
     insert into gasto_visto (usuario_id, gasto_id)
-    select ${usuarioId}, ${gastoId} where marca_nuevo_aplica(${usuarioId}, ${gastoId})
+    select ${usuarioId}, ${gastoId} where marca_nuevo_aplica(${usuarioId}, ${gastoId}) and egreso_visible(${usuarioId}, ${gastoId})
     on conflict (usuario_id, gasto_id) do update set visto_en = greatest(gasto_visto.visto_en, excluded.visto_en)`;
 }
 
@@ -952,7 +1006,7 @@ export async function nuevosParaTi(sql: Sql, usuarioId: string): Promise<number>
   const [{ n }] = await sql<{ n: number }[]>`
     select count(*)::int as n from gasto g
     where (tiene_permiso(${usuarioId}, 'gasto.consultar', g.sucursal_id) or tiene_permiso(${usuarioId}, 'gasto.consultar', g.sucursal_paga_id))
-      and marca_gasto(${usuarioId}, g.id) is not null`;
+      and egreso_visible(${usuarioId}, g.id) and marca_gasto(${usuarioId}, g.id) is not null`;
   return n;
 }
 
@@ -962,7 +1016,7 @@ export async function gastosPorDecidir(sql: Sql, usuarioId: string, sucursalId: 
     select count(*)::int as n from gasto g
     where (g.sucursal_id = ${sucursalId} or g.sucursal_paga_id = ${sucursalId})
       and exists (select 1 from facultad_otorgada f where f.usuario_id = ${usuarioId} and f.permiso = 'autorizacion.gasto' and f.revocada_en is null)
-      and impedimento_decision_gasto(${usuarioId}, g.id) is null`;
+      and impedimento_decision_gasto(${usuarioId}, g.id) is null and egreso_visible(${usuarioId}, g.id)`;
   return n;
 }
 
@@ -1047,12 +1101,13 @@ export async function registrarPago(
         select id, sucursal_paga_id,
                solicitado_por = ${usuarioId} or tiene_permiso(${usuarioId}, 'gasto.consultar', sucursal_id)
                  or tiene_permiso(${usuarioId}, 'gasto.consultar', sucursal_paga_id) or tiene_permiso(${usuarioId}, 'gasto.pagar', sucursal_paga_id) as ve
-        from gasto where clave = ${d.clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) for update`;
+        from gasto where clave = ${d.clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) and egreso_visible(${usuarioId}, id) for update`;
       if (!g || !g.ve) return { ok: false as const, error: "no_encontrada" as const };
       const [v] = await tx<{ version: number }[]>`select version from gasto_version where gasto_id = ${g.id} order by version desc limit 1`;
       if (v.version !== d.version) return { ok: false as const, error: "version" as const };
       if ((await tx`select 1 from pago_gasto where gasto_id = ${g.id}`).length) return { ok: false as const, error: "ya_pagado" as const };
       if ((await tx`select 1 from anticipo_gasto where gasto_id = ${g.id}`).length) return { ok: false as const, error: "con_anticipo" as const };
+      if (efectivo && await gastoRestringido(tx, g.id)) return { ok: false as const, error: "restringido_pendiente" as const };
       const op = await opcionesPago(tx, usuarioId, g.id);
       if (!op.autorizado) return { ok: false as const, error: "no_autorizado" as const };
       if (Number(i.valor) > Number(op.autorizado)) return { ok: false as const, error: "excede" as const };
@@ -1125,7 +1180,7 @@ export async function registrarComprobante(
              exists (select 1 from sin_comprobante_gasto x where x.gasto_id = g.id)
                and revision_al(g.id, 'comprobante', now()) is distinct from 'comprobante_pedido' as sin
       from gasto g left join pago_gasto p on p.gasto_id = g.id
-      where g.clave = ${d.clave} and (g.sucursal_id = ${s.id} or g.sucursal_paga_id = ${s.id}) for update of g`;
+      where g.clave = ${d.clave} and (g.sucursal_id = ${s.id} or g.sucursal_paga_id = ${s.id}) and egreso_visible(${usuarioId}, g.id) for update of g`;
     if (!g) return { ok: false as const, error: "no_encontrada" as const };
     if (!g.registrado_por) return { ok: false as const, error: "no_autorizado" as const };
     if (usuarioId !== g.registrado_por && usuarioId !== g.solicitado_por) return { ok: false as const, error: "sin_permiso" as const };
@@ -1155,7 +1210,7 @@ export async function pedirExcedente(
            exists (select 1 from pago_gasto p where p.gasto_id = g.id) or exists (select 1 from anticipo_gasto a where a.gasto_id = g.id) as pagado
     from gasto g join sucursal b on b.id = g.sucursal_id
     join lateral (select * from gasto_version x where x.gasto_id = g.id order by x.version desc limit 1) v on true
-    where g.clave = ${d.clave}`;
+    where g.clave = ${d.clave} and egreso_visible(${usuarioId}, g.id)`;
   if (!g) return { ok: false, error: "no_encontrada" };
   if (!g.autorizado || g.pagado) return { ok: false, error: "no_autorizado" };
   const excedente = Math.round((Number(i.valor) - Number(g.autorizado)) * 100) / 100;
@@ -1176,7 +1231,7 @@ export async function gastosPorPagar(sql: Sql, usuarioId: string, sucursalId: st
     where g.sucursal_paga_id = ${sucursalId} and d.por <> ${usuarioId}
       and not exists (select 1 from pago_gasto p where p.gasto_id = g.id)
       and not exists (select 1 from anticipo_gasto a where a.gasto_id = g.id)
-      and tiene_permiso(${usuarioId}, 'gasto.pagar', ${sucursalId})
+      and tiene_permiso(${usuarioId}, 'gasto.pagar', ${sucursalId}) and egreso_visible(${usuarioId}, g.id)
       and exists (select 1 from turno t join responsable_lugar r on r.turno_id = t.id and r.hasta is null
                   where t.sucursal_id = ${sucursalId} and t.cerrado_en is null and r.usuario_id = ${usuarioId})`;
   return n;
@@ -1228,8 +1283,10 @@ async function opcionesAnticipo(db: Sql | Tx, usuarioId: string, gastoId: string
   if (!lugares.length) return null;
   const personas = await db<{ id: string; nombre: string; vencido: string | null }[]>`
     select u.id, u.nombre,
-           (select g2.clave from anticipos_vencidos_de(u.id) x(id) join anticipo_gasto a on a.id = x.id join gasto g2 on g2.id = a.gasto_id
-            order by g2.clave limit 1) as vencido
+           -- La clave solo si puede consultar ese gasto; si no, se dice que hay uno vencido sin revelar cuál (8 dic 2026).
+           (select case when egreso_visible(${usuarioId}, g2.id) then g2.clave else 'un egreso restringido' end
+            from anticipos_vencidos_de(u.id) x(id) join anticipo_gasto a on a.id = x.id join gasto g2 on g2.id = a.gasto_id
+            order by egreso_visible(${usuarioId}, g2.id) desc, g2.clave limit 1) as vencido
     from usuario u
     where u.id <> ${usuarioId} and u.activo and tiene_permiso(u.id, 'gasto.pagar', ${g.paga})
       and (u.id <> ${g.por} or exists (select 1 from perfiles_en_sucursal(u.id, ${g.paga}) r where r = 'direccion'))
@@ -1243,7 +1300,7 @@ async function gastoParaAnticipo(tx: Tx, usuarioId: string, codigo: string, clav
   if (!s) return null;
   const [g] = await tx<{ id: string; sucursal_id: string; sucursal_paga_id: string; compra_de: string | null }[]>`
     select id, sucursal_id, sucursal_paga_id, compra_de from gasto
-    where clave = ${clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) for update`;
+    where clave = ${clave} and (sucursal_id = ${s.id} or sucursal_paga_id = ${s.id}) and egreso_visible(${usuarioId}, id) for update`;
   return g ?? null;
 }
 
@@ -1265,6 +1322,7 @@ export async function entregarAnticipo(
       if (v.version !== d.version) return { ok: false as const, error: "version" as const };
       if ((await tx`select 1 from pago_gasto where gasto_id = ${g.id}`).length) return { ok: false as const, error: "ya_pagado" as const };
       if ((await tx`select 1 from anticipo_gasto where gasto_id = ${g.id}`).length) return { ok: false as const, error: "con_anticipo" as const };
+      if (await gastoRestringido(tx, g.id)) return { ok: false as const, error: "restringido_pendiente" as const };
       const [a] = await tx<{ importe: string }[]>`
         select importe::text as importe from decision_gasto where gasto_id = ${g.id} and version = ${v.version} and decision = 'autorizado'`;
       if (!a) return { ok: false as const, error: "no_autorizado" as const };
@@ -1425,7 +1483,7 @@ export async function anticiposPendientes(sql: Sql, usuarioId: string, sucursalI
                                          where t.sucursal_id = g.sucursal_paga_id and t.cerrado_en is null and l.tipo = a.lugar and rl.usuario_id = ${usuarioId})))::int as cambio
     from anticipo_gasto a join gasto g on g.id = a.gasto_id
     left join anticipo_comprobado k on k.anticipo_id = a.id
-    where g.sucursal_paga_id = ${sucursalId}`;
+    where g.sucursal_paga_id = ${sucursalId} and egreso_visible(${usuarioId}, g.id)`;
   return { aTuCargo: r.a_tu_cargo, cambioPorRecibir: r.cambio };
 }
 
@@ -1438,7 +1496,7 @@ export async function anticiposPendientes(sql: Sql, usuarioId: string, sucursalI
  *   Quien lo recibe no se lo paga a sí misma, y lo confirma desde su cuenta.
  * - No es un gasto nuevo: el gasto ya contó al pagarse con dinero personal.
  */
-async function detalleReembolso(db: Sql | Tx, gastoId: string, estado: EstadoReembolso): Promise<ReembolsoDetalle> {
+async function detalleReembolso(db: Sql | Tx, usuarioId: string, gastoId: string, estado: EstadoReembolso): Promise<ReembolsoDetalle> {
   const [r] = await db<{ pago: string; importe: string; beneficiario: string; pagado_el: string; origen: OrigenReembolso | null; rimporte: string | null;
                          rpor: string | null; cuenta: string | null; referencia: string | null; ren: Date | null; recibido: Date | null;
                          clave: string; concepto: string; compra_de: string | null; apor: string | null; aimporte: string | null; aen: Date | null;
@@ -1446,7 +1504,8 @@ async function detalleReembolso(db: Sql | Tx, gastoId: string, estado: EstadoRee
     select p.id as pago, p.importe::text as importe, b.nombre as beneficiario, to_char(p.pagado_el, 'YYYY-MM-DD') as pagado_el,
            r.origen, r.importe::text as rimporte, ru.nombre as rpor, r.cuenta, r.referencia, r.en as ren, rr.en as recibido,
            g.clave, v.concepto, o.clave as compra_de, au.nombre as apor, dg.importe::text as aimporte, dg.en as aen,
-           (select x.clave from anticipo_comprobado k join anticipo_gasto a on a.id = k.anticipo_id join gasto x on x.id = a.gasto_id
+           (select case when egreso_visible(${usuarioId}, x.id) then x.clave end
+            from anticipo_comprobado k join anticipo_gasto a on a.id = k.anticipo_id join gasto x on x.id = a.gasto_id
             where k.excedente_gasto_id = g.id) as de_anticipo,
            (select s.motivo from sin_comprobante_gasto s where s.gasto_id = g.id) as sin_motivo
     from pago_gasto p join usuario b on b.id = p.pagado_por join gasto g on g.id = p.gasto_id
@@ -1654,7 +1713,7 @@ export async function confirmarReembolso(
 export async function reembolsosPendientes(sql: Sql, usuarioId: string, sucursalId: string): Promise<{ porDecidir: number; porPagar: number; porConfirmar: number }> {
   const filas = await sql<{ id: string }[]>`
     select g.id from gasto g join pago_gasto p on p.gasto_id = g.id and p.origen = 'dinero_personal'
-    where g.sucursal_paga_id = ${sucursalId}
+    where g.sucursal_paga_id = ${sucursalId} and egreso_visible(${usuarioId}, g.id)
       and not exists (select 1 from reembolso_gasto r join reembolso_recibido x on x.reembolso_id = r.id where r.pago_id = p.id)`;
   let porDecidir = 0, porPagar = 0, porConfirmar = 0;
   for (const f of filas) {
@@ -1775,6 +1834,8 @@ export async function registrarGastoPagado(
       const paga = op.pagaId;
       const v = await validar(tx, d);
       if (!v.ok) return v;
+      if (await subcuentaSinAcceso(tx, usuarioId, v.v.categoria, s.id, paga)) return { ok: false as const, error: "categoria" as const };
+      if (efectivo && await subcuentaRestringida(tx, v.v.categoria)) return { ok: false as const, error: "restringido_pendiente" as const };
       if (!op.origenes.includes(origen)) return { ok: false as const, error: efectivo ? "turno" as const : "origen" as const };
       if (!op.personas.some((p) => p.id === d.pagadoPor)) return { ok: false as const, error: "pagado_por" as const };
       if (d.pagadoEl > op.hoy) return { ok: false as const, error: "fecha" as const };
