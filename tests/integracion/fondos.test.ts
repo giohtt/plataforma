@@ -10,6 +10,7 @@ import { cancelarEntrega, recibirTurno, registrarEntrega } from "@/lib/entregas"
 import { abrirTurno, estadoTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
 import { crearBaseTemporal, URL_ADMIN } from "./bd-temporal";
+import { textoSinIdentificadores } from "./texto";
 
 /** Bloque 5, regla 7: fondo fijo de caja ($300 y $300, aprobado el 17 nov 2026), con datos ficticios. */
 let sql: postgres.Sql;
@@ -256,7 +257,7 @@ describe.skipIf(!URL_ADMIN)("fondo fijo de caja", () => {
     const c = (await cierrePendiente(sql, e.sucursalId))!;
     // Conteo a ciegas: la pantalla muestra el monto del fondo, no lo cerrado.
     const p = await pantallaApertura(sql, e.vespertina, e.codigo, "pruebas");
-    expect(JSON.stringify(p)).not.toMatch(/3100|3400/);
+    expect(textoSinIdentificadores(p)).not.toMatch(/3100|3400/);
     expect(await abrir(e, e.vespertina, { bolsa: "1200", cajon: "3350" }, { bolsa: "300", cajon: "300" })).toEqual({ ok: true, resultado: "recuento" });
     const r = await pantallaApertura(sql, e.vespertina, e.codigo, "pruebas");
     expect(r).toMatchObject({ ok: true, recuento: { separado: [
