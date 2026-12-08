@@ -175,7 +175,7 @@ describe.skipIf(!URL_ADMIN)("reporte de gastos y gastos en caja", () => {
     // Anticipos: entrega y comprobación aparte; el excedente y lo cubierto con dinero personal, ligados.
     const ac = r.anticipos.find((x) => x.clave === claves.c)!;
     expect(ac.comprobado).toMatchObject({ gastado: "470.00", pagadoConAnticipo: "400.00", pagadoEl: hoy() });
-    expect(ac.excedente).toMatchObject({ clave: claves.exc, importe: "70.00", estado: "Autorizado", cubiertoPersonal: "70.00", reembolso: "por_decidir" });
+    expect(ac.excedente).toMatchObject({ clave: claves.exc, importe: "70.00", estado: "Autorizado después del pago (no es autorización previa)", cubiertoPersonal: "70.00", reembolso: "por_decidir" });
     expect(r.anticipos.find((x) => x.clave === claves.e)?.estado).toBe("Fuera de caja: entregado, falta que lo confirme quien lo recibe");
     expect(r.reembolsos.map((x) => [x.clave, x.importe, x.estado]).sort()).toEqual([[claves.exc, "70.00", "por_decidir"], [claves.d, "50.00", "por_decidir"]].sort());
   });

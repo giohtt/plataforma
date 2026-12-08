@@ -8,7 +8,9 @@ import { requerirSesion } from "@/lib/sesion-servidor";
 export const metadata = { title: "Catálogo de egresos · Fitnessland" };
 
 const fechaHora = new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_City", dateStyle: "medium", timeStyle: "short" });
-const ACCION: Record<CambioCatalogo["accion"], string> = { crear: "Creó", renombrar: "Renombró", desactivar: "Desactivó", reactivar: "Reactivó" };
+const ACCION: Record<CambioCatalogo["accion"], string> = {
+  crear: "Creó", renombrar: "Renombró", desactivar: "Desactivó", reactivar: "Reactivó", restringir: "Marcó como restringida la", quitar_restriccion: "Quitó la restricción de la",
+};
 const NIVEL: Record<CambioCatalogo["nivel"], string> = { grupo: "grupo", cuenta: "cuenta principal", subcuenta: "subcuenta" };
 
 /** Catálogo operativo de egresos (7 dic 2026): solo Dirección con alcance general; vista previa, motivo e historial. */
@@ -36,6 +38,8 @@ export default async function CatalogoEgresos({ searchParams }: PageProps<"/cata
       ...c.subcuentas.filter((s) => !s.activa).map((s) => ({ valor: s.codigo, texto: `${s.codigo} · ${s.nombre}` })),
     ]),
   ]);
+  const restringibles: Opcion[] = editables.flatMap((g) => g.cuentas.filter((c) => c.activa && !c.restringida).map((c) => ({ valor: c.codigo, texto: `${c.codigo} · ${g.nombre} › ${c.nombre}` })));
+  const restringidas: Opcion[] = editables.flatMap((g) => g.cuentas.filter((c) => c.restringida).map((c) => ({ valor: c.codigo, texto: `${c.codigo} · ${g.nombre} › ${c.nombre}` })));
   const tipos: Opcion[] = TIPOS_CREABLES.map((t) => ({ valor: t, texto: NOMBRE_TIPO[t] }));
   return (
     <main className="contenedor contenedor-medio">
@@ -56,12 +60,14 @@ export default async function CatalogoEgresos({ searchParams }: PageProps<"/cata
             {p.grupos.flatMap((g) => [
               <tr key={g.codigo} data-codigo={g.codigo}>
                 <td><strong>{g.codigo}</strong></td>
-                <td><strong>{g.nombre}</strong> <span className="sub">· {NOMBRE_TIPO[g.tipo]}</span></td>
+                <td><strong>{g.nombre}</strong>{g.nombre !== NOMBRE_TIPO[g.tipo] ? <span className="sub"> · {NOMBRE_TIPO[g.tipo]}</span> : null}</td>
                 <td>{g.dePrueba ? "De prueba · no se modifica aquí" : g.activo ? "Activo" : "Desactivado"}</td>
               </tr>,
               ...g.cuentas.flatMap((c) => [
                 <tr key={c.codigo} data-codigo={c.codigo}>
-                  <td>{c.codigo}</td><td>{c.nombre}</td><td>{g.dePrueba ? "" : !c.activa ? "Desactivada" : g.activo ? "Activa" : "No se puede elegir: su grupo está desactivado"}</td>
+                  <td>{c.codigo}</td><td>{c.nombre}</td>
+                  <td>{g.dePrueba ? "" : !c.activa ? "Desactivada" : g.activo ? "Activa" : "No se puede elegir: su grupo está desactivado"}
+                    {c.restringida ? <> · <strong data-testid="cuenta-restringida">Restringida</strong></> : null}</td>
                 </tr>,
                 ...c.subcuentas.map((s) => (
                   <tr key={s.codigo} data-codigo={s.codigo}>
@@ -98,6 +104,24 @@ export default async function CatalogoEgresos({ searchParams }: PageProps<"/cata
           {inactivos.length
             ? <FormularioCatalogo key={`reactivar-${k}`} accion="reactivar" destinos={inactivos} nombreTipo={NOMBRE_TIPO} />
             : <p className="sub" data-testid="sin-inactivos">No hay nada desactivado.</p>}
+        </section>
+      ) : null}
+
+      {editables.length ? (
+        <section className="tarjeta" aria-labelledby="t-restringidas" data-testid="seccion-restringidas">
+          <h2 id="t-restringidas" className="titulo-seccion">Cuentas restringidas</h2>
+          <p className="sub">
+            Solo cuentas principales. Sus egresos se ocultan a quien no tenga acceso vigente (lo otorga Dirección general expresamente, por persona,
+            cuentas, sucursales y vigencia). No cambia ningún registro.
+          </p>
+          <h3>Marcar como restringida</h3>
+          {restringibles.length
+            ? <FormularioCatalogo key={`restringir-${k}`} accion="restringir" destinos={restringibles} nombreTipo={NOMBRE_TIPO} />
+            : <p className="sub">No hay cuentas activas sin marcar.</p>}
+          <h3>Quitar la restricción</h3>
+          {restringidas.length
+            ? <FormularioCatalogo key={`quitar_restriccion-${k}`} accion="quitar_restriccion" destinos={restringidas} nombreTipo={NOMBRE_TIPO} />
+            : <p className="sub" data-testid="sin-restringidas">No hay cuentas marcadas.</p>}
         </section>
       ) : null}
 

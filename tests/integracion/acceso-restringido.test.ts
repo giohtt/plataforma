@@ -13,7 +13,7 @@ import { crearBaseTemporal, URL_ADMIN } from "./bd-temporal";
  * Catálogo de egresos, PR 4a (acordado el 7 dic 2026, 12:20–13:49, y el 8 dic, 13:27; solo datos ficticios): permiso
  * «Consultar egresos restringidos». Ningún perfil lo da; solo Dirección general lo otorga y lo quita, también a sí
  * misma, por cuentas, sucursales y vigencia; consultar no concede otras acciones; y ninguna cuenta puede quedar
- * restringida todavía (falta el ocultamiento completo, PR 4b).
+ * restringida sin la vista previa, el motivo y el historial de Dirección general (0073).
  */
 let sql: postgres.Sql;
 let cerrar: () => Promise<void>;
@@ -177,14 +177,20 @@ describe.skipIf(!URL_ADMIN)("acceso a egresos restringidos: permiso (PR 4a)", ()
     expect(await acceso(z, cuentas.sueldos, s.TEN)).toBe(true);
   });
 
-  it("ninguna cuenta puede quedar restringida todavía: falta el ocultamiento completo (PR 4b)", async () => {
-    await expect(sql`update catalogo_cuenta set restringida = true where id = ${cuentas.sueldos}`).rejects.toThrow("todavía no está disponible");
-    // Ni siquiera Dirección general con su registro en el historial del catálogo.
+  it("marcar una cuenta solo con Dirección general, su renglón de historial y como cambio aparte (0073); sin eso, la base lo rechaza", async () => {
+    await expect(sql`update catalogo_cuenta set restringida = true where id = ${cuentas.sueldos}`).rejects.toThrow("requiere a Dirección general");
+    // Ni con un renglón de otro cambio, ni junto con otro cambio.
     await expect(sql.begin(async (tx) => {
       await tx`insert into catalogo_cambio (nivel, objeto, accion, codigo, nombre_anterior, nombre_nuevo, motivo, por)
                select 'cuenta', id::text, 'renombrar', codigo, nombre, nombre || ' (r)', ${MOTIVO}, ${general} from catalogo_cuenta where id = ${cuentas.sueldos}`;
       await tx`update catalogo_cuenta set restringida = true, nombre = nombre || ' (r)' where id = ${cuentas.sueldos}`;
-    })).rejects.toThrow("todavía no está disponible");
+    })).rejects.toThrow("cambio aparte");
+    // Quien no es Dirección general no puede registrar el renglón.
+    await expect(sql`insert into catalogo_cambio (nivel, objeto, accion, codigo, motivo, por)
+                     select 'cuenta', id::text, 'restringir', codigo, ${MOTIVO}, ${dirTen} from catalogo_cuenta where id = ${cuentas.sueldos}`).rejects.toThrow("Solo Dirección");
+    // Las de prueba no se marcan.
+    await expect(sql`update catalogo_cuenta set restringida = true where codigo = '00.01'`).rejects.toThrow();
     expect(await sql`select 1 from catalogo_cuenta where restringida`).toHaveLength(0);
   });
+
 });

@@ -143,3 +143,54 @@ test("revocación con la pantalla abierta: no puede actuar ni descargar lo restr
   await expect(reporte.locator("body")).not.toContainText(clave);
   await reporte.close();
 });
+
+test("Dirección general marca y desmarca una cuenta desde el catálogo: vista previa con efectos, motivo, confirmación expresa e historial", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { propia: x } = await sucursalesExclusivas(sql, "Marcar");
+  const dg = await cuenta(`Dirección general marca ${id()}`, [["direccion", x.id]], true);
+  const otro = await cuenta(`Dirección sin acceso marca ${id()}`, [["direccion", x.id]], true);
+  const { cuenta: c, categoria } = await cuentaRestringidaDePrueba(dg.id, MOTIVO);
+  const [{ codigo }] = await sql<{ codigo: string }[]>`select codigo from catalogo_cuenta where id = ${c}`;
+  const clave = await pagado(dg.id, x.codigo, categoria, "Nómina ficticia por marcar");
+  await otorgar(dg.id, dg.id, [c], null);
+
+  await entrar(page, dg.correo);
+  await page.goto("/catalogo-egresos");
+  const f = page.getByTestId("formulario-restringir");
+  await f.locator("select[name=destino]").selectOption(codigo);
+  await f.getByLabel("Motivo (obligatorio)").fill("Prueba ficticia de navegador: sueldos restringidos");
+  await f.getByRole("button", { name: "Ver vista previa" }).click();
+  const v = page.getByTestId("vista-previa-restringir");
+  await expect(v.getByTestId("previa-restriccion")).toContainText("1 gasto(s) registrado(s)");
+  await expect(v.getByTestId("previa-con-acceso")).toContainText(`Dirección general marca`);
+  await expect(v.getByTestId("previa-obligaciones")).toContainText("0 obligación(es)");
+  await v.getByRole("button", { name: "Confirmar y guardar" }).click();
+  await expect(page.getByTestId("aviso-catalogo")).toContainText(`Cambio guardado con tu motivo (${codigo})`);
+  await expect(page.locator(`tr[data-codigo='${codigo}']`).getByTestId("cuenta-restringida")).toHaveText("Restringida");
+  await expect(page.getByTestId("historial-catalogo")).toContainText(`Marcó como restringida la cuenta principal ${codigo}`);
+
+  // Quien no tiene acceso ya no lo encuentra.
+  const otra = await (await page.context().browser()!.newContext()).newPage();
+  await entrar(otra, otro.correo);
+  await otra.goto(`/sucursales/${x.codigo}/gastos`);
+  await expect(otra.locator("main")).not.toContainText(clave);
+
+  // Desmarcar exige marcar la confirmación expresa.
+  const q = page.getByTestId("formulario-quitar_restriccion");
+  await q.locator("select[name=destino]").selectOption(codigo);
+  await q.getByLabel("Motivo (obligatorio)").fill("Prueba ficticia de navegador: ya no es confidencial");
+  await q.getByRole("button", { name: "Ver vista previa" }).click();
+  const vq = page.getByTestId("vista-previa-quitar_restriccion");
+  await expect(vq.getByTestId("previa-restriccion")).toContainText("volverán a verse");
+  await vq.getByRole("button", { name: "Confirmar y guardar" }).click();
+  await expect(page.getByText("marca que entiendes que esos egresos volverán a verse")).toBeVisible();
+  const vq2 = page.getByTestId("vista-previa-quitar_restriccion");
+  await vq2.getByTestId("confirmar-quitar").getByRole("checkbox").check();
+  await vq2.getByRole("button", { name: "Confirmar y guardar" }).click();
+  await expect(page.getByTestId("aviso-catalogo")).toContainText(`(${codigo})`);
+  await expect(page.locator(`tr[data-codigo='${codigo}']`).getByTestId("cuenta-restringida")).toHaveCount(0);
+  await expect(page.getByTestId("historial-catalogo")).toContainText(`Quitó la restricción de la cuenta principal ${codigo}`);
+  await otra.reload();
+  await expect(otra.getByText(clave, { exact: true })).toBeVisible();
+  await otra.context().close();
+});

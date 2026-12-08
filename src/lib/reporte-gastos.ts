@@ -365,7 +365,12 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
       cambio: r.cambio, devuelto: r.devuelto, porDevolver,
       excedente: r.exc_clave ? {
         clave: r.exc_clave, importe: r.exc_importe!,
-        estado: r.exc_decision === "autorizado" ? "Autorizado" : r.exc_decision === "rechazado" ? "Rechazado" : "Por autorizar",
+        // 8 dic 2026, 16:48: desde la comprobación se ve que lo cubrió con dinero personal; la autorización es posterior al
+        // pago y nunca se presenta como previa.
+        estado: r.exc_decision === "autorizado"
+          ? `Autorizado después del pago (no es autorización previa)${r.exc_pago ? "" : " · falta que registre el pago con dinero personal"}`
+          : r.exc_decision === "rechazado" ? "Rechazado"
+          : "Por autorizar · declarado: lo cubrió con dinero personal quien recibió el anticipo",
         cubiertoPersonal: r.exc_pago, reembolso: excReembolso,
       } : null,
       estado,
