@@ -159,9 +159,10 @@ describe.skipIf(!URL_ADMIN)("egresos restringidos: ocultamiento (PR 4b-1)", () =
   });
   afterAll(async () => cerrar?.());
 
-  it("la base todavía impide marcar cuentas restringidas (protección desde la primera publicación)", async () => {
-    await expect(sql`update catalogo_cuenta set restringida = true where id <> ${e.cuenta}`).rejects.toThrow(/falta el ocultamiento completo/);
+  it("la base solo acepta marcar o desmarcar con el renglón de historial de Dirección general (0073)", async () => {
+    await expect(sql`update catalogo_cuenta set restringida = false where id = ${e.cuenta}`).rejects.toThrow(/requiere a Dirección general/);
   });
+
 
   it("sin acceso: no aparece en la lista, el detalle, la bandeja, el reporte ni la descarga; la leyenda es fija", async () => {
     const lista = (await pantallaGastos(sql, e.otro, e.X))!.gastos.map((g) => g.clave);

@@ -27,18 +27,19 @@ const BLOQUE: Record<Exclude<TipoEgreso, "prueba">, [number, number]> = {
 export const TIPOS_CREABLES = Object.keys(BLOQUE) as Exclude<TipoEgreso, "prueba">[];
 
 export type Subcuenta = { codigo: string; clave: string; nombre: string; activa: boolean };
-export type Cuenta = { codigo: string; nombre: string; activa: boolean; subcuentas: Subcuenta[] };
+export type Cuenta = { codigo: string; nombre: string; activa: boolean; restringida: boolean; subcuentas: Subcuenta[] };
 export type Grupo = { codigo: string; nombre: string; tipo: TipoEgreso; activo: boolean; dePrueba: boolean; cuentas: Cuenta[] };
 export type CambioCatalogo = {
-  nivel: "grupo" | "cuenta" | "subcuenta"; accion: "crear" | "renombrar" | "desactivar" | "reactivar"; codigo: string;
+  nivel: "grupo" | "cuenta" | "subcuenta"; accion: "crear" | "renombrar" | "desactivar" | "reactivar" | "restringir" | "quitar_restriccion"; codigo: string;
   nombreAnterior: string | null; nombreNuevo: string | null; motivo: string; por: string; en: Date;
 };
 export type PantallaCatalogo = { grupos: Grupo[]; historial: CambioCatalogo[] };
 
-export type AccionCatalogo = "crear_grupo" | "crear_cuenta" | "crear_subcuenta" | "renombrar" | "desactivar" | "reactivar";
+export type AccionCatalogo = "crear_grupo" | "crear_cuenta" | "crear_subcuenta" | "renombrar" | "desactivar" | "reactivar" | "restringir" | "quitar_restriccion";
 export type ErrorCatalogo =
   | "sin_permiso" | "bloqueado_produccion" | "accion" | "tipo" | "destino" | "prueba" | "nombre" | "nombre_repetido"
-  | "motivo" | "sin_cambio" | "inactivo" | "ya_inactivo" | "ya_activo" | "sin_codigos" | "codigo_cambio";
+  | "motivo" | "sin_cambio" | "inactivo" | "ya_inactivo" | "ya_activo" | "sin_codigos" | "codigo_cambio"
+  | "ya_restringida" | "no_restringida" | "confirmar_quitar";
 export type PreviaCatalogo = {
   accion: AccionCatalogo; codigo: string; nivel: CambioCatalogo["nivel"]; ruta: string[];
   nombreAnterior: string | null; nombreNuevo: string | null; tipo: TipoEgreso | null;
@@ -46,6 +47,19 @@ export type PreviaCatalogo = {
   subcuentasAfectadas: number; gastosRegistrados: number;
   /** Al reactivar: subcuentas que vuelven a poder elegirse, y si un nivel superior sigue desactivado. */
   quedanDisponibles: number; superiorInactivo: boolean;
+  /**
+   * Al marcar o desmarcar una cuenta restringida (8 dic 2026): gastos registrados con sus subcuentas (se ocultan a quien
+   * no tiene acceso, o vuelven a verse), personas con acceso vigente a ella y obligaciones en curso de esos gastos.
+   */
+  restriccion: {
+    gastos: number; obligaciones: number; conAcceso: string[];
+    /** Sucursales de esos gastos (beneficiada o que paga), con cuántos. */
+    sucursales: string[];
+    /** Quienes hoy los consultan y no tienen acceso: dejarán de verlos al marcar (o volverán a verlos al desmarcar). */
+    cambianDeVista: string[];
+    /** Quien marca todavía no tiene acceso vigente a esta cuenta en todas esas sucursales: también dejará de verlos. */
+    sinAccesoQuienMarca: boolean;
+  } | null;
 };
 
 export async function esDireccionGeneral(sql: Sql, usuarioId: string): Promise<boolean> {
@@ -57,8 +71,8 @@ export async function pantallaCatalogo(sql: Sql, usuarioId: string): Promise<Pan
   if (!(await esDireccionGeneral(sql, usuarioId))) return null;
   const grupos = await sql<{ id: string; codigo: string; nombre: string; tipo: TipoEgreso; activo: boolean; dePrueba: boolean }[]>`
     select id, codigo, nombre, tipo::text as tipo, activo, de_prueba as "dePrueba" from catalogo_grupo order by codigo`;
-  const cuentas = await sql<{ id: string; grupoId: string; codigo: string; nombre: string; activa: boolean }[]>`
-    select id, grupo_id as "grupoId", codigo, nombre, activa from catalogo_cuenta order by codigo`;
+  const cuentas = await sql<{ id: string; grupoId: string; codigo: string; nombre: string; activa: boolean; restringida: boolean }[]>`
+    select id, grupo_id as "grupoId", codigo, nombre, activa, restringida from catalogo_cuenta order by codigo`;
   const subs = await sql<{ cuentaId: string; codigo: string; clave: string; nombre: string; activa: boolean }[]>`
     select cuenta_id as "cuentaId", codigo, clave, nombre, activa from categoria_gasto order by codigo`;
   const historial = await sql<CambioCatalogo[]>`
@@ -68,7 +82,7 @@ export async function pantallaCatalogo(sql: Sql, usuarioId: string): Promise<Pan
     grupos: grupos.map((g) => ({
       codigo: g.codigo, nombre: g.nombre, tipo: g.tipo, activo: g.activo, dePrueba: g.dePrueba,
       cuentas: cuentas.filter((c) => c.grupoId === g.id).map((c) => ({
-        codigo: c.codigo, nombre: c.nombre, activa: c.activa,
+        codigo: c.codigo, nombre: c.nombre, activa: c.activa, restringida: c.restringida,
         subcuentas: subs.filter((s) => s.cuentaId === c.id).map(({ codigo, clave, nombre, activa }) => ({ codigo, clave, nombre, activa })),
       })),
     })),
@@ -86,7 +100,8 @@ const siguiente = (usados: string[], min: number, max: number) => {
   return n > max ? null : String(n).padStart(2, "0");
 };
 
-type Elemento = { nivel: CambioCatalogo["nivel"]; id: string; codigo: string; nombre: string; activo: boolean; dePrueba: boolean; ruta: string[]; grupoActivo: boolean; cuentaActiva: boolean };
+type Elemento = { nivel: CambioCatalogo["nivel"]; id: string; codigo: string; nombre: string; activo: boolean; dePrueba: boolean; ruta: string[]; grupoActivo: boolean; cuentaActiva: boolean;
+                  restringida?: boolean };
 
 async function buscar(db: Sql | postgres.TransactionSql, codigo: string, bloquear = false): Promise<Elemento | null> {
   const nivel = nivelDe(codigo);
@@ -98,11 +113,12 @@ async function buscar(db: Sql | postgres.TransactionSql, codigo: string, bloquea
     return g ? { nivel, id: g.id, codigo, nombre: g.nombre, activo: g.activo, dePrueba: g.de_prueba, ruta: [`${codigo} · ${g.nombre}`], grupoActivo: g.activo, cuentaActiva: true } : null;
   }
   if (nivel === "cuenta") {
-    const [c] = await db<{ id: string; nombre: string; activa: boolean; grupo: string; grupo_codigo: string; grupo_activo: boolean; de_prueba: boolean }[]>`
-      select c.id, c.nombre, c.activa, g.nombre as grupo, g.codigo as grupo_codigo, g.activo as grupo_activo, g.de_prueba
+    const [c] = await db<{ id: string; nombre: string; activa: boolean; grupo: string; grupo_codigo: string; grupo_activo: boolean; de_prueba: boolean; restringida: boolean }[]>`
+      select c.id, c.nombre, c.activa, c.restringida, g.nombre as grupo, g.codigo as grupo_codigo, g.activo as grupo_activo, g.de_prueba
       from catalogo_cuenta c join catalogo_grupo g on g.id = c.grupo_id where c.codigo = ${codigo} ${bloquear ? db`for update of c` : db``}`;
     return c ? { nivel, id: c.id, codigo, nombre: c.nombre, activo: c.activa, dePrueba: c.de_prueba,
-                 ruta: [`${c.grupo_codigo} · ${c.grupo}`, `${codigo} · ${c.nombre}`], grupoActivo: c.grupo_activo, cuentaActiva: c.activa } : null;
+                 ruta: [`${c.grupo_codigo} · ${c.grupo}`, `${codigo} · ${c.nombre}`], grupoActivo: c.grupo_activo, cuentaActiva: c.activa,
+                 restringida: c.restringida } : null;
   }
   const [s] = await db<{ clave: string; nombre: string; activa: boolean; cuenta: string; cuenta_codigo: string; cuenta_activa: boolean; grupo: string; grupo_codigo: string; grupo_activo: boolean; de_prueba: boolean }[]>`
     select s.clave, s.nombre, s.activa, c.nombre as cuenta, c.codigo as cuenta_codigo, c.activa as cuenta_activa,
@@ -114,17 +130,21 @@ async function buscar(db: Sql | postgres.TransactionSql, codigo: string, bloquea
                grupoActivo: s.grupo_activo, cuentaActiva: s.cuenta_activa } : null;
 }
 
-type Datos = { accion: string; destino: string; nombre: string; tipo: string; motivo: string; codigoEsperado: string; nombreEsperado?: string; confirmar: boolean };
+type Datos = {
+  accion: string; destino: string; nombre: string; tipo: string; motivo: string; codigoEsperado: string; nombreEsperado?: string; confirmar: boolean;
+  /** Quitar la restricción exige marcar expresamente que se entiende el efecto. */
+  confirmarQuitar?: boolean;
+};
 type Plan = { previa: PreviaCatalogo; padre: Elemento | null; objetivo: Elemento | null };
 
 /** Calcula lo que haría el cambio (código, ruta y efectos), con los datos tal como están en `db`. */
-async function planear(db: Sql | postgres.TransactionSql, d: Datos, bloquear: boolean): Promise<{ ok: true; plan: Plan } | { ok: false; error: ErrorCatalogo }> {
+async function planear(db: Sql | postgres.TransactionSql, d: Datos, bloquear: boolean, usuarioId: string): Promise<{ ok: true; plan: Plan } | { ok: false; error: ErrorCatalogo }> {
   const accion = d.accion as AccionCatalogo;
-  if (!["crear_grupo", "crear_cuenta", "crear_subcuenta", "renombrar", "desactivar", "reactivar"].includes(accion)) return { ok: false, error: "accion" };
+  if (!["crear_grupo", "crear_cuenta", "crear_subcuenta", "renombrar", "desactivar", "reactivar", "restringir", "quitar_restriccion"].includes(accion)) return { ok: false, error: "accion" };
   const nombre = limpiarNombre(d.nombre);
-  const necesitaNombre = accion !== "desactivar" && accion !== "reactivar";
+  const necesitaNombre = !["desactivar", "reactivar", "restringir", "quitar_restriccion"].includes(accion);
   if (necesitaNombre && (nombre.length < 2 || nombre.length > 80)) return { ok: false, error: "nombre" };
-  const base = { accion, subcuentasAfectadas: 0, gastosRegistrados: 0, quedanDisponibles: 0, superiorInactivo: false, tipo: null, nombreAnterior: null } as const;
+  const base = { accion, subcuentasAfectadas: 0, gastosRegistrados: 0, quedanDisponibles: 0, superiorInactivo: false, tipo: null, nombreAnterior: null, restriccion: null } as const;
 
   if (accion === "crear_grupo") {
     const tipo = d.tipo as Exclude<TipoEgreso, "prueba">;
@@ -173,6 +193,51 @@ async function planear(db: Sql | postgres.TransactionSql, d: Datos, bloquear: bo
     } } };
   }
 
+  if (accion === "restringir" || accion === "quitar_restriccion") {
+    if (elemento.nivel !== "cuenta") return { ok: false, error: "destino" };
+    if (accion === "restringir" && elemento.restringida) return { ok: false, error: "ya_restringida" };
+    if (accion === "quitar_restriccion" && !elemento.restringida) return { ok: false, error: "no_restringida" };
+    const [efecto] = await db<{ gastos: number; obligaciones: number }[]>`
+      with gs as (select distinct v.gasto_id from gasto_version v join categoria_gasto s on s.clave = v.categoria where s.cuenta_id = ${elemento.id})
+      select (select count(*)::int from gs) as gastos,
+             (select count(*)::int from anticipo_gasto a
+              where a.gasto_id in (select gasto_id from gs)
+                and (not exists (select 1 from anticipo_comprobado k where k.anticipo_id = a.id)
+                     or exists (select 1 from anticipo_comprobado k where k.anticipo_id = a.id
+                                and k.cambio > (select coalesce(sum(x.importe), 0) from anticipo_cambio x where x.anticipo_id = a.id))))
+             + (select count(*)::int from reembolso_gasto r join pago_gasto p on p.id = r.pago_id
+                where p.gasto_id in (select gasto_id from gs) and not exists (select 1 from reembolso_recibido x where x.reembolso_id = r.id)) as obligaciones`;
+    const conAcceso = (await db<{ texto: string }[]>`
+      select u.nombre || case when a.todas_las_sucursales then ' · todas las sucursales'
+                              else ' · ' || (select string_agg(s.nombre, ', ' order by s.nombre) from sucursal s where s.id = any (a.sucursales)) end as texto
+      from acceso_restringido a join usuario u on u.id = a.usuario_id
+      where a.revocado_en is null and a.vigente_desde <= now() and (a.vigente_hasta is null or a.vigente_hasta > now()) and u.activo
+        and (a.todas_las_cuentas or ${elemento.id}::uuid = any (a.cuentas))
+      order by u.nombre`).map((x) => x.texto);
+    // Sucursales de esos gastos, y quiénes hoy pueden consultarlos en alguna de ellas sin tener acceso a esta cuenta ahí.
+    const sucursales = await db<{ id: string; texto: string }[]>`
+      with gs as (select distinct g.id, g.sucursal_id, g.sucursal_paga_id from gasto g join gasto_version v on v.gasto_id = g.id
+                  join categoria_gasto s on s.clave = v.categoria where s.cuenta_id = ${elemento.id}),
+           ss as (select sucursal_id as id from gs union select sucursal_paga_id from gs)
+      select s.id, s.nombre || ' (' || (select count(*) from gs where gs.sucursal_id = s.id or gs.sucursal_paga_id = s.id) || ')' as texto
+      from sucursal s join ss on ss.id = s.id order by s.nombre`;
+    const ids = sucursales.map((x) => x.id);
+    const cambianDeVista = ids.length ? (await db<{ nombre: string }[]>`
+      select u.nombre from usuario u
+      where u.activo and exists (
+        select 1 from permisos_por_sucursal(u.id) p
+        where p.permiso = 'gasto.consultar' and p.sucursal_id = any (${ids}::uuid[]) and not acceso_restringido_en(u.id, ${elemento.id}, p.sucursal_id))
+      order by u.nombre limit 51`).map((x) => x.nombre) : [];
+    const [{ sin }] = await db<{ sin: boolean }[]>`
+      select ${ids.length ? db`exists (select 1 from unnest(${ids}::uuid[]) x(id) where not acceso_restringido_en(${usuarioId}, ${elemento.id}, x.id))`
+                          : db`not exists (select 1 from acceso_restringido a where a.usuario_id = ${usuarioId} and a.revocado_en is null
+                                           and (a.vigente_hasta is null or a.vigente_hasta > now()) and (a.todas_las_cuentas or ${elemento.id}::uuid = any (a.cuentas)))`} as sin`;
+    return { ok: true, plan: { padre: null, objetivo: elemento, previa: {
+      ...base, codigo: elemento.codigo, nivel: elemento.nivel, ruta: elemento.ruta, nombreNuevo: null,
+      restriccion: { ...efecto, conAcceso, sucursales: sucursales.map((x) => x.texto), cambianDeVista, sinAccesoQuienMarca: sin },
+    } } };
+  }
+
   if (accion === "reactivar") {
     if (elemento.activo) return { ok: false, error: "ya_activo" };
     // Después de reactivar, una subcuenta queda disponible solo si ella y todos sus niveles superiores están activos.
@@ -213,17 +278,18 @@ export async function cambiarCatalogo(
   const motivo = d.motivo.trim();
   if (motivo.length < 5 || motivo.length > 300) return { ok: false, error: "motivo" };
   if (!d.confirmar) {
-    const r = await planear(sql, d, false);
+    const r = await planear(sql, d, false, usuarioId);
     return r.ok ? { ok: true, guardado: false, previa: r.plan.previa } : r;
   }
   return sql.begin(async (tx) => {
-    const r = await planear(tx, d, true);
+    const r = await planear(tx, d, true, usuarioId);
     if (!r.ok) return r;
     const { previa, padre, objetivo } = r.plan;
     // Si el catálogo o lo escrito cambió entre la vista previa y la confirmación, se muestra la vista previa nueva.
     if (previa.codigo !== d.codigoEsperado || (previa.nombreNuevo ?? "") !== (d.nombreEsperado ?? "")) {
       return { ok: false as const, error: "codigo_cambio" as const, previa };
     }
+    if (previa.accion === "quitar_restriccion" && !d.confirmarQuitar) return { ok: false as const, error: "confirmar_quitar" as const, previa };
     const accionHistorial = previa.accion.startsWith("crear") ? "crear" : previa.accion;
     const objeto = previa.accion === "crear_grupo" || previa.accion === "crear_cuenta" ? randomUUID()
       : previa.accion === "crear_subcuenta" ? claveDe(previa.codigo) : objetivo!.id;
@@ -242,7 +308,9 @@ export async function cambiarCatalogo(
       const llave = tx(previa.nivel === "subcuenta" ? "clave" : "id");
       const activo = tx(previa.nivel === "grupo" ? "activo" : "activa");
       if (previa.accion === "renombrar") await tx`update ${tabla} set nombre = ${previa.nombreNuevo} where ${llave} = ${objeto}`;
-      else await tx`update ${tabla} set ${activo} = ${previa.accion === "reactivar"} where ${llave} = ${objeto}`;
+      else if (previa.accion === "restringir" || previa.accion === "quitar_restriccion") {
+        await tx`update catalogo_cuenta set restringida = ${previa.accion === "restringir"} where id = ${objeto}`;
+      } else await tx`update ${tabla} set ${activo} = ${previa.accion === "reactivar"} where ${llave} = ${objeto}`;
     }
     return { ok: true as const, guardado: true, previa };
   });

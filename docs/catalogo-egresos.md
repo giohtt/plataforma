@@ -142,6 +142,15 @@ Anticipos, cambio devuelto, reembolsos, retiros, depósitos bancarios y transfer
 
 **Acordado (13:49): acceso de Dirección general.** La cuenta Dirección (prueba) tiene Dirección en todas las sucursales (registrado el 19 nov 2026). No se crea otra cuenta ni se cambian sus perfiles. Cuando exista el permiso, Dirección general se lo otorga expresamente a sí misma con la guía paso a paso.
 
+**Programado (8 dic 2026, 16:48; PR #112, abierto para revisión):** la pantalla del catálogo permite a Dirección general marcar y desmarcar cuentas principales. La vista previa muestra:
+- cuántos gastos quedan afectados y de qué sucursales;
+- quiénes dejan de verlos (o vuelven a verlos) y quiénes tienen acceso;
+- las obligaciones en curso;
+- un aviso si quien marca todavía no tiene acceso;
+- la advertencia de que lo descargado antes no se recupera.
+
+Marcar y desmarcar piden motivo y quedan en el historial; desmarcar exige además una confirmación expresa. La base lo exige aunque se salte la pantalla. Las categorías de prueba no se marcan.
+
 **Falta decidir:** si un egreso restringido puede pagarse con **anticipo**. No está aprobado prohibirlo. Si se permite, habría que mostrar «Fuera de caja» y el aviso de anticipo vencido sin revelar el detalle.
 
 **Pruebas:** cada salida (turno, cierre, reporte de caja, Excel, PDF, búsqueda, bandeja, historial y enlace directo) se comprobará con una cuenta sin el permiso y con otra que sí lo tenga.

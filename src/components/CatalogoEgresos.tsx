@@ -9,6 +9,7 @@ export type Opcion = { valor: string; texto: string };
 const TITULO: Record<AccionCatalogo, string> = {
   crear_grupo: "Crear grupo", crear_cuenta: "Crear cuenta principal", crear_subcuenta: "Crear subcuenta",
   renombrar: "Renombrar", desactivar: "Desactivar", reactivar: "Reactivar",
+  restringir: "Marcar como restringida", quitar_restriccion: "Quitar la restricción",
 };
 
 function Previa({ p, nombreTipo }: { p: PreviaCatalogo; nombreTipo: Record<TipoEgreso, string> }) {
@@ -27,6 +28,49 @@ function Previa({ p, nombreTipo }: { p: PreviaCatalogo; nombreTipo: Record<TipoE
           las conservan, igual que las solicitudes pendientes; si alguien corrige una, tendrá que elegir una subcuenta activa. No se borra nada
           y se puede reactivar después con motivo.
         </p>
+      ) : null}
+      {p.restriccion && p.accion === "restringir" ? (
+        <div data-testid="previa-restriccion">
+          <p>
+            <strong>{p.restriccion.gastos}</strong> gasto(s) registrado(s) con sus subcuentas dejarán de verse para quien no tenga acceso vigente:
+            en listas, detalle, avisos, reportes y descargas. No cambia ningún registro; en caja sus importes siguen contando, solo agregados.
+          </p>
+          {p.restriccion.sucursales.length ? <p data-testid="previa-sucursales">Sucursales: {p.restriccion.sucursales.join(", ")}.</p> : null}
+          <p data-testid="previa-dejan-de-ver">
+            Dejan de verlos: {p.restriccion.cambianDeVista.length
+              ? `${p.restriccion.cambianDeVista.slice(0, 50).join(", ")}${p.restriccion.cambianDeVista.length > 50 ? " y más" : ""}`
+              : "nadie"}.
+          </p>
+          {p.restriccion.sinAccesoQuienMarca ? (
+            <p className="aviso aviso-error" data-testid="previa-sin-acceso-propio">
+              Tú todavía no tienes acceso vigente a esta cuenta: también dejarás de ver sus egresos. El acceso se otorga aparte, desde la ficha de la persona.
+            </p>
+          ) : null}
+          <p className="sub">Lo descargado antes (Excel o PDF) no se puede recuperar: la restricción solo aplica a lo que se consulte o descargue desde ahora.</p>
+          <p data-testid="previa-con-acceso">
+            Con acceso vigente a esta cuenta: {p.restriccion.conAcceso.length ? p.restriccion.conAcceso.join("; ") : "nadie (ni Dirección general, si no se otorgó expresamente)"}.
+          </p>
+          <p data-testid="previa-obligaciones">
+            {p.restriccion.obligaciones} obligación(es) en curso (anticipos, cambio o reembolsos) se seguirán atendiendo en «Mis obligaciones», sin mostrar el egreso.
+            Mientras exista la restricción no se pagan de la bolsa o el cajón ni se entregan anticipos nuevos de esta cuenta.
+          </p>
+        </div>
+      ) : null}
+      {p.restriccion && p.accion === "quitar_restriccion" ? (
+        <div data-testid="previa-restriccion">
+          <p>
+            <strong>{p.restriccion.gastos}</strong> gasto(s) registrado(s) con sus subcuentas volverán a verse para todas las personas con permiso de consultar
+            gastos en su sucursal, también en reportes y descargas. No cambia ningún registro.
+          </p>
+          {p.restriccion.sucursales.length ? <p data-testid="previa-sucursales">Sucursales: {p.restriccion.sucursales.join(", ")}.</p> : null}
+          <p data-testid="previa-dejan-de-ver">
+            Vuelven a verlos: {p.restriccion.cambianDeVista.length
+              ? `${p.restriccion.cambianDeVista.slice(0, 50).join(", ")}${p.restriccion.cambianDeVista.length > 50 ? " y más" : ""}`
+              : "nadie más"}.
+          </p>
+          <p data-testid="previa-con-acceso">Hoy tienen acceso: {p.restriccion.conAcceso.length ? p.restriccion.conAcceso.join("; ") : "nadie"}.</p>
+          <p data-testid="previa-obligaciones">{p.restriccion.obligaciones} obligación(es) en curso volverán a atenderse en el detalle de cada gasto.</p>
+        </div>
       ) : null}
       {p.accion === "reactivar" ? (
         <p data-testid="previa-efecto">
@@ -62,7 +106,7 @@ export function FormularioCatalogo({ accion, destinos, tipos, nombreTipo }: {
       ) : null}
       {destinos ? (
         <div className="campo">
-          <label htmlFor={id("destino")}>{accion === "crear_cuenta" ? "Grupo" : accion === "crear_subcuenta" ? "Cuenta principal" : "Elemento del catálogo"}</label>
+          <label htmlFor={id("destino")}>{accion === "crear_cuenta" ? "Grupo" : accion === "crear_subcuenta" || accion === "restringir" || accion === "quitar_restriccion" ? "Cuenta principal" : "Elemento del catálogo"}</label>
           <select id={id("destino")} name="destino" defaultValue={v?.destino ?? ""} aria-invalid={estado?.errores?.destino ? true : undefined}>
             <option value="">Elige…</option>
             {destinos.map((t) => <option key={t.valor} value={t.valor}>{t.texto}</option>)}
@@ -70,7 +114,7 @@ export function FormularioCatalogo({ accion, destinos, tipos, nombreTipo }: {
           {estado?.errores?.destino ? <span className="campo-error">{estado.errores.destino}</span> : null}
         </div>
       ) : null}
-      {accion !== "desactivar" && accion !== "reactivar" ? (
+      {!["desactivar", "reactivar", "restringir", "quitar_restriccion"].includes(accion) ? (
         <div className="campo">
           <label htmlFor={id("nombre")}>{accion === "renombrar" ? "Nombre nuevo" : "Nombre"}</label>
           <input id={id("nombre")} name="nombre" maxLength={80} defaultValue={v?.nombre ?? ""} aria-invalid={estado?.errores?.nombre ? true : undefined} />
@@ -88,6 +132,12 @@ export function FormularioCatalogo({ accion, destinos, tipos, nombreTipo }: {
           <input type="hidden" name="confirmar" value="si" />
           <input type="hidden" name="codigoEsperado" value={estado.previa.codigo} />
           <input type="hidden" name="nombreEsperado" value={estado.previa.nombreNuevo ?? ""} />
+          {accion === "quitar_restriccion" ? (
+            <label className="opcion" data-testid="confirmar-quitar">
+              <input type="checkbox" name="confirmarQuitar" value="si" />
+              Entiendo que estos egresos volverán a verse para quien tenga permiso de consultar gastos
+            </label>
+          ) : null}
           <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Guardando…" : "Confirmar y guardar"}</button>
         </div>
       ) : (
