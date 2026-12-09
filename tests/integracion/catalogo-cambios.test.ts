@@ -240,4 +240,49 @@ describe.skipIf(!URL_ADMIN)("catálogo de egresos: pantalla de Dirección genera
     })).rejects.toThrow("desactivar requiere a Dirección general");
     expect(await sql`select activo, nombre from catalogo_grupo where codigo = '11'`).toEqual([{ activo: true, nombre: "Administración" }]);
   });
+
+  it("dos cuentas de Dirección general crean a la vez: nunca el mismo código ni una falla; quien llega después ve la vista previa nueva", async () => {
+    const otra = await cuentaCon("Dirección general catálogo dos", [["direccion", "TEN"]], true);
+    const confirmar = (u: string, p: Pedido, codigoEsperado: string, nombreEsperado: string) =>
+      cambiarCatalogo(sql, u, { destino: "", nombre: "", tipo: "", motivo: MOTIVO, ...p, codigoEsperado, nombreEsperado, confirmar: true }, PRUEBAS);
+    // Las dos vistas previas muestran el mismo código siguiente; confirman al mismo tiempo (conexiones distintas).
+    let g0 = "";
+    for (const [p1, p2] of [
+      [{ accion: "crear_grupo", tipo: "mercancia", nombre: "Mercancía A" }, { accion: "crear_grupo", tipo: "mercancia", nombre: "Mercancía B" }],
+    ] as [Pedido, Pedido][]) {
+      const [v1, v2] = await Promise.all([previa(general, p1), previa(otra, p2)]);
+      if (!v1.ok || !v2.ok) throw new Error("vista previa");
+      expect(v1.previa.codigo).toBe(v2.previa.codigo);
+      g0 = v1.previa.codigo;
+      const r = await Promise.all([
+        confirmar(general, p1, v1.previa.codigo, v1.previa.nombreNuevo ?? ""), confirmar(otra, p2, v2.previa.codigo, v2.previa.nombreNuevo ?? ""),
+      ]);
+      // Una se guarda; la otra no falla: recibe la vista previa con el código siguiente, sin guardar.
+      expect(r.filter((x) => x.ok)).toHaveLength(1);
+      const segunda = r.find((x) => !x.ok)!;
+      expect(segunda).toMatchObject({ ok: false, error: "codigo_cambio", previa: { codigo: String(Number(v1.previa.codigo) + 1) } });
+      // Al confirmar la vista previa nueva, se guarda con ese código.
+      const [quien, pedido] = r[0].ok ? [otra, p2] : [general, p1];
+      const nueva = !segunda.ok ? segunda.previa! : null;
+      expect(await confirmar(quien, pedido, nueva!.codigo, nueva!.nombreNuevo ?? "")).toMatchObject({ ok: true, guardado: true, previa: { codigo: nueva!.codigo } });
+    }
+    const grupos = await sql<{ codigo: string; nombre: string }[]>`select codigo, nombre from catalogo_grupo where nombre like 'Mercancía _' order by codigo`;
+    expect(grupos.map((g) => g.codigo)).toEqual([g0, String(Number(g0) + 1)]);
+    // Lo mismo para cuentas dentro del mismo grupo y subcuentas dentro de la misma cuenta.
+    for (const nivel of [{ accion: "crear_cuenta", destino: g0 }, { accion: "crear_subcuenta", destino: `${g0}.01` }]) {
+      const p1 = { ...nivel, nombre: "Uno" }, p2 = { ...nivel, nombre: "Dos" };
+      const [v1, v2] = await Promise.all([previa(general, p1), previa(otra, p2)]);
+      if (!v1.ok || !v2.ok) throw new Error("vista previa");
+      const r = await Promise.all([confirmar(general, p1, v1.previa.codigo, "Uno"), confirmar(otra, p2, v2.previa.codigo, "Dos")]);
+      expect(r.filter((x) => x.ok)).toHaveLength(1);
+      expect(r.filter((x) => !x.ok && x.error === "codigo_cambio")).toHaveLength(1);
+      for (const [i, x] of r.entries()) {
+        if (!x.ok) expect(await confirmar(i === 0 ? general : otra, i === 0 ? p1 : p2, x.previa!.codigo, x.previa!.nombreNuevo ?? "")).toMatchObject({ ok: true });
+      }
+    }
+    const codigos = (await sql<{ codigo: string }[]>`
+      select codigo from catalogo_cuenta where codigo like ${g0 + ".%"} union all select codigo from categoria_gasto where codigo like ${g0 + ".%"}`).map((x) => x.codigo);
+    expect(new Set(codigos).size).toBe(codigos.length);
+    expect(codigos.sort()).toEqual([`${g0}.01`, `${g0}.01.01`, `${g0}.01.02`, `${g0}.02`]);
+  });
 });

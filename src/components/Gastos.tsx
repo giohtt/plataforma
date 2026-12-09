@@ -173,7 +173,7 @@ function CampoHora({ estado, id }: { estado: EstadoGasto; id: string }) {
     </div>
   );
 }
-function CamposComprobante({ estado, opcional }: { estado: EstadoGasto; opcional: boolean }) {
+export function CamposComprobante({ estado, opcional }: { estado: EstadoGasto; opcional: boolean }) {
   const [tipo, setTipo] = useState(estado?.valores?.tipo ?? "");
   return (
     <fieldset className="campo campo-grupo" data-testid="campos-comprobante">
