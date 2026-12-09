@@ -74,6 +74,7 @@ function filasResumen(c: CajaSucursal, s: ResumenCaja): Fila[] {
   // Gastos que paga la sucursal (bloque 6, PR 9): fuera de caja y pendientes al corte, cada gasto una vez en el total.
   const g = c.gastos;
   const fuera = (Math.round(Number(g.fueraDeCaja.anticipos.importe) * 100) + Math.round(Number(g.fueraDeCaja.cambio.importe) * 100)) / 100;
+  if (Number(g.restringidas.fueraDeCaja)) f.push({ celdas: ["Fuera de caja: egresos restringidos que no puedes consultar", { importe: g.restringidas.fueraDeCaja }, "Aparte: no se suma", "Sin detalle"] });
   if (g.fueraDeCaja.lista.length) f.push({ celdas: ["Fuera de caja: anticipos por comprobar y cambio por devolver", { importe: fuera.toFixed(2) }, "Aparte: no se suma",
                     [`A cargo de quien recibió el anticipo`, ...g.fueraDeCaja.lista.map((x) => `${x.clave} ${dinero(x.importe)} (${x.nota})`)].join(" · ")] });
   for (const p of g.pendientes.filter((x) => x.n > 0)) {
@@ -153,6 +154,9 @@ function tablasSucursal(c: CajaSucursal, s: ResumenCaja, detalles: Detalle[] | u
       { celdas: ["Anticipos entregados", { n: c.gastos.movimientos.anticipos.n }, { importe: c.gastos.movimientos.anticipos.importe }, "Quedan a cargo de quien los recibió hasta comprobarlos"] },
       { celdas: ["Cambio de anticipos recibido", { n: c.gastos.movimientos.cambios.n }, { importe: c.gastos.movimientos.cambios.importe }, "Regresa a la bolsa o el cajón"] },
       { celdas: ["Reembolsos pagados de la bolsa o el cajón", { n: c.gastos.movimientos.reembolsos.n }, { importe: c.gastos.movimientos.reembolsos.importe }, "No son gastos nuevos"] },
+      { celdas: ["Salidas restringidas", "", { importe: c.gastos.restringidas.salidas }, "Egresos que no puedes consultar · ya dentro del efectivo del lugar"] },
+      ...(Number(c.gastos.restringidas.entradas) ? [{ celdas: ["Entradas restringidas", "", { importe: c.gastos.restringidas.entradas }, "Regresos de egresos que no puedes consultar"] }] : []),
+      ...(Number(c.gastos.restringidas.turnosCerrados) ? [{ celdas: ["Aparte: pagos restringidos de turnos cerrados", "", { importe: c.gastos.restringidas.turnosCerrados }, "No cambian el esperado"] }] : []),
       { celdas: ["Aparte: pagos de turnos cerrados registrados", { n: c.gastos.turnosCerrados.n }, { importe: c.gastos.turnosCerrados.importe },
                  `No cambian el esperado ni se vuelven a descontar${c.gastos.turnosCerrados.lista.length ? ` · ${c.gastos.turnosCerrados.lista.map((x) => x.clave).join(", ")}` : ""}`] },
       { celdas: ["Mensualidades", "", "No calculado", "Faltan datos de Open Desk"] },

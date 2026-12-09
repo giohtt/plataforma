@@ -1,0 +1,47 @@
+import { randomUUID } from "node:crypto";
+import { sql } from "./bd";
+import { cambiarCatalogo } from "../../src/lib/catalogo-egresos";
+
+const PRUEBAS = { entorno: "pruebas" as const };
+
+/**
+ * Cuenta ficticia del catálogo para una prueba de egresos restringidos, creada por Dirección general con vista previa y
+ * confirmación. La marca se simula aparte (marcarRestringida).
+ *
+ * Los códigos de grupo se asignan por tipo (el siguiente libre): si dos pruebas crean un grupo del mismo tipo a la vez,
+ * la confirmación de una puede encontrar otro código («codigo_cambio», como en la pantalla). Para no interferir con la
+ * prueba del catálogo (gastos operativos), estas usan otro tipo (equipo y obras) y se turnan con un candado de la base,
+ * sin reintentos.
+ */
+export async function cuentaRestringidaDePrueba(dg: string, motivo: string) {
+  const paso = async (accion: string, destino: string, nombre: string, tipo = "") => {
+    const base = { accion, destino, nombre, tipo, motivo };
+    const v = await cambiarCatalogo(sql, dg, { ...base, codigoEsperado: "", confirmar: false }, PRUEBAS);
+    if (!v.ok) throw new Error(v.error);
+    const r = await cambiarCatalogo(sql, dg, { ...base, codigoEsperado: v.previa.codigo, nombreEsperado: v.previa.nombreNuevo ?? "", confirmar: true }, PRUEBAS);
+    if (!r.ok) throw new Error(r.error);
+    return r.previa.codigo;
+  };
+  const candado = await sql.reserve();
+  let g: string;
+  try {
+    await candado`select pg_advisory_lock(hashtext('pruebas: grupos de equipo y obras'))`;
+    g = await paso("crear_grupo", "", `Remuneraciones ficticias ${randomUUID().slice(0, 6)}`, "equipo_obras");
+  } finally {
+    await candado`select pg_advisory_unlock(hashtext('pruebas: grupos de equipo y obras'))`;
+    candado.release();
+  }
+  const c = await paso("crear_cuenta", g, "Sueldos ficticios");
+  const s = await paso("crear_subcuenta", c, "Nómina ficticia");
+  const [{ cuenta }] = await sql<{ cuenta: string }[]>`select id as cuenta from catalogo_cuenta where codigo = ${c}`;
+  const [{ categoria }] = await sql<{ categoria: string }[]>`select clave as categoria from categoria_gasto where codigo = ${s}`;
+  return { cuenta, categoria };
+}
+
+/** Simulación de la marca (la base todavía la impide): solo en la cuenta creada para la prueba. */
+export async function marcarRestringida(cuenta: string) {
+  await sql.begin(async (tx) => {
+    await tx`set local session_replication_role = replica`;
+    await tx`update catalogo_cuenta set restringida = true where id = ${cuenta}`;
+  });
+}

@@ -24,6 +24,11 @@ export const TEXTO_PENDIENTE_GASTO: Record<ClavePendienteGasto, string> = {
 };
 export type GastosCaja = {
   movimientos: { gastos: Grupo; anticipos: Grupo; cambios: Grupo; reembolsos: Grupo };
+  /**
+   * Egresos restringidos que esta persona no puede consultar (8 dic 2026): sus importes siguen dentro del efectivo y
+   * se muestran solo agregados, sin conteo, clave, concepto ni persona. Siempre presentes (pueden ser 0.00).
+   */
+  restringidas: { salidas: string; entradas: string; turnosCerrados: string; fueraDeCaja: string };
   turnosCerrados: Grupo & { lista: (GastoEnlace & { lugar: LugarAnticipo; registradoEn: Date })[] };
   fueraDeCaja: { anticipos: Grupo; cambio: Grupo; lista: GastoEnlace[] };
   pendientes: { clave: ClavePendienteGasto; n: number; importe: string; lista: GastoEnlace[] }[];
@@ -34,35 +39,38 @@ export type GastosCaja = {
 const pesos = (c: number) => (c / 100).toFixed(2);
 const cent = (v: string) => Math.round(Number(v) * 100);
 
-export async function gastosCaja(tx: Tx, sucursalId: string, inicio: Date, corteBd: string): Promise<GastosCaja> {
-  const [m] = await tx<{ g: string; ng: number; a: string; na: number; c: string; nc: number; r: string; nr: number }[]>`
-    select coalesce(sum(me.importe) filter (where me.tipo = 'salida_pago_gasto'), 0)::numeric(12, 2)::text as g,
-           (count(*) filter (where me.tipo = 'salida_pago_gasto'))::int as ng,
-           coalesce(sum(me.importe) filter (where me.tipo = 'salida_anticipo_gasto'), 0)::numeric(12, 2)::text as a,
-           (count(*) filter (where me.tipo = 'salida_anticipo_gasto'))::int as na,
-           coalesce(sum(me.importe) filter (where me.tipo = 'entrada_cambio_anticipo'), 0)::numeric(12, 2)::text as c,
-           (count(*) filter (where me.tipo = 'entrada_cambio_anticipo'))::int as nc,
-           coalesce(sum(me.importe) filter (where me.tipo = 'salida_reembolso_gasto'), 0)::numeric(12, 2)::text as r,
-           (count(*) filter (where me.tipo = 'salida_reembolso_gasto'))::int as nr
-    from movimiento_efectivo me join lugar_efectivo l on l.id = me.lugar_id
-    where l.sucursal_id = ${sucursalId} and me.en >= ${inicio} and me.en <= ${corteBd}::text::timestamptz`;
-  const cerrados = await tx<(GastoEnlace & { lugar: LugarAnticipo; registradoEn: Date })[]>`
-    select g.clave, b.codigo, v.concepto, p.importe::text as importe, p.origen as lugar, p.en as "registradoEn",
+export async function gastosCaja(tx: Tx, usuarioId: string, sucursalId: string, inicio: Date, corteBd: string): Promise<GastosCaja> {
+  const [m] = await tx<{ g: string; ng: number; a: string; na: number; c: string; nc: number; r: string; nr: number; rs: string; re: string }[]>`
+    select coalesce(sum(importe) filter (where tipo = 'salida_pago_gasto' and not oculto), 0)::numeric(12, 2)::text as g,
+           (count(*) filter (where tipo = 'salida_pago_gasto' and not oculto))::int as ng,
+           coalesce(sum(importe) filter (where tipo = 'salida_anticipo_gasto' and not oculto), 0)::numeric(12, 2)::text as a,
+           (count(*) filter (where tipo = 'salida_anticipo_gasto' and not oculto))::int as na,
+           coalesce(sum(importe) filter (where tipo = 'entrada_cambio_anticipo' and not oculto), 0)::numeric(12, 2)::text as c,
+           (count(*) filter (where tipo = 'entrada_cambio_anticipo' and not oculto))::int as nc,
+           coalesce(sum(importe) filter (where tipo = 'salida_reembolso_gasto' and not oculto), 0)::numeric(12, 2)::text as r,
+           (count(*) filter (where tipo = 'salida_reembolso_gasto' and not oculto))::int as nr,
+           coalesce(sum(importe) filter (where oculto and tipo like 'salida%'), 0)::numeric(12, 2)::text as rs,
+           coalesce(sum(importe) filter (where oculto and tipo like 'entrada%'), 0)::numeric(12, 2)::text as re
+    from (select me.tipo, me.importe, movimiento_oculto(${usuarioId}, me.pago_gasto_id, me.anticipo_id, me.cambio_anticipo_id, me.reembolso_id) as oculto
+          from movimiento_efectivo me join lugar_efectivo l on l.id = me.lugar_id
+          where l.sucursal_id = ${sucursalId} and me.en >= ${inicio} and me.en <= ${corteBd}::text::timestamptz) x`;
+  const cerrados = await tx<(GastoEnlace & { lugar: LugarAnticipo; registradoEn: Date; visible: boolean })[]>`
+    select egreso_visible(${usuarioId}, g.id) as visible, g.clave, b.codigo, v.concepto, p.importe::text as importe, p.origen as lugar, p.en as "registradoEn",
            'Del turno del ' || to_char(t.abierto_en at time zone s.zona_horaria, 'DD/MM/YYYY HH24:MI') || ' (cerrado): no cambia su esperado ni el del turno actual' as nota
     from pago_gasto p join gasto g on g.id = p.gasto_id join sucursal b on b.id = g.sucursal_id join sucursal s on s.id = g.sucursal_paga_id
     join turno t on t.id = p.turno_cerrado_id join gasto_version v on v.gasto_id = g.id and v.version = p.version
     where g.sucursal_paga_id = ${sucursalId} and p.turno_cerrado_id is not null and p.en >= ${inicio} and p.en <= ${corteBd}::text::timestamptz
     order by p.en`;
-  const fuera = await tx<(GastoEnlace & { tipo: "anticipo" | "cambio" })[]>`
+  const fuera = await tx<(GastoEnlace & { tipo: "anticipo" | "cambio"; visible: boolean })[]>`
     select * from (
-      select 'anticipo' as tipo, g.clave, b.codigo, v.concepto, a.importe::text as importe,
+      select 'anticipo' as tipo, egreso_visible(${usuarioId}, g.id) as visible, g.clave, b.codigo, v.concepto, a.importe::text as importe,
              'A cargo de ' || u.nombre || ' desde el ' || to_char(a.en at time zone s.zona_horaria, 'DD/MM/YYYY') as nota
       from anticipo_gasto a join gasto g on g.id = a.gasto_id join sucursal b on b.id = g.sucursal_id join sucursal s on s.id = g.sucursal_paga_id
       join gasto_version v on v.gasto_id = g.id and v.version = a.version join usuario u on u.id = a.recibe
       where g.sucursal_paga_id = ${sucursalId} and a.en <= ${corteBd}::text::timestamptz
         and not exists (select 1 from anticipo_comprobado k where k.anticipo_id = a.id and k.en <= ${corteBd}::text::timestamptz)
       union all
-      select 'cambio', g.clave, b.codigo, v.concepto,
+      select 'cambio', egreso_visible(${usuarioId}, g.id), g.clave, b.codigo, v.concepto,
              (k.cambio - (select coalesce(sum(x.importe), 0) from anticipo_cambio x where x.anticipo_id = a.id and x.en <= ${corteBd}::text::timestamptz))::numeric(12, 2)::text,
              'Cambio por devolver, a cargo de ' || u.nombre
       from anticipo_gasto a join anticipo_comprobado k on k.anticipo_id = a.id and k.en <= ${corteBd}::text::timestamptz
@@ -71,9 +79,11 @@ export async function gastosCaja(tx: Tx, sucursalId: string, inicio: Date, corte
       where g.sucursal_paga_id = ${sucursalId}
         and k.cambio > (select coalesce(sum(x.importe), 0) from anticipo_cambio x where x.anticipo_id = a.id and x.en <= ${corteBd}::text::timestamptz)
     ) f order by clave`;
-  const ant = fuera.filter((f) => f.tipo === "anticipo");
-  const cam = fuera.filter((f) => f.tipo === "cambio");
   const suma = (l: { importe: string }[]) => ({ n: l.length, importe: pesos(l.reduce((n, x) => n + cent(x.importe), 0)) });
+  const fueraVisible = fuera.filter((f) => f.visible);
+  const ant = fueraVisible.filter((f) => f.tipo === "anticipo");
+  const cam = fueraVisible.filter((f) => f.tipo === "cambio");
+  const cerradosVisibles = cerrados.filter((c) => c.visible).map(({ visible, ...c }) => { void visible; return c; });
 
   // Estado al corte de cada gasto que paga esta sucursal (solo los que tienen algo al corte).
   const estados = await tx<{ clave: string; codigo: string; concepto: string; importe: string; previa: string | null; comprobacion: string | null; reembolso: string | null; anticipo: boolean;
@@ -89,7 +99,7 @@ export async function gastosCaja(tx: Tx, sucursalId: string, inicio: Date, corte
                    and not exists (select 1 from anticipo_comprobado k where k.anticipo_id = a.id and k.en <= ${corteBd}::text::timestamptz)) as anticipo
     from gasto g join sucursal b on b.id = g.sucursal_id
     join lateral (select * from gasto_version x where x.gasto_id = g.id and x.en <= ${corteBd}::text::timestamptz order by x.version desc limit 1) v on true
-    where g.sucursal_paga_id = ${sucursalId} and g.solicitado_en <= ${corteBd}::text::timestamptz
+    where g.sucursal_paga_id = ${sucursalId} and g.solicitado_en <= ${corteBd}::text::timestamptz and egreso_visible(${usuarioId}, g.id)
     order by g.clave`;
   const NOTA_PREVIA: Record<string, string> = {
     sin_autorizacion_previa: "Pagado sin autorización previa", no_comprobada: "Autorización previa no comprobada", pendiente: "Pagado · autorización pendiente",
@@ -117,8 +127,13 @@ export async function gastosCaja(tx: Tx, sucursalId: string, inicio: Date, corte
     movimientos: {
       gastos: { n: m.ng, importe: m.g }, anticipos: { n: m.na, importe: m.a }, cambios: { n: m.nc, importe: m.c }, reembolsos: { n: m.nr, importe: m.r },
     },
-    turnosCerrados: { ...suma(cerrados), lista: [...cerrados] },
-    fueraDeCaja: { anticipos: suma(ant), cambio: suma(cam), lista: fuera.map((x) => ({ clave: x.clave, codigo: x.codigo, concepto: x.concepto, importe: x.importe, nota: x.nota })) },
+    restringidas: {
+      salidas: m.rs, entradas: m.re,
+      turnosCerrados: suma(cerrados.filter((c) => !c.visible)).importe,
+      fueraDeCaja: suma(fuera.filter((f) => !f.visible)).importe,
+    },
+    turnosCerrados: { ...suma(cerradosVisibles), lista: cerradosVisibles },
+    fueraDeCaja: { anticipos: suma(ant), cambio: suma(cam), lista: fueraVisible.map((x) => ({ clave: x.clave, codigo: x.codigo, concepto: x.concepto, importe: x.importe, nota: x.nota })) },
     pendientes,
     totalPendientes: { n: distintos.size, importe: pesos([...distintos.values()].reduce((n, v) => n + cent(v), 0)) },
   };

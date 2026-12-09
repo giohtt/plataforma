@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
 import { NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO } from "@/lib/datos-gasto";
-import { NOMBRE_APARTE, NOMBRE_GRUPO, NOMBRE_VISTA, TIPOS_APARTE, VISTAS, type ArchivoGastos, type ReporteGastos } from "@/lib/reporte-gastos";
+import { LEYENDA_RESTRINGIDOS, NOMBRE_APARTE, NOMBRE_GRUPO, NOMBRE_VISTA, TIPOS_APARTE, VISTAS, type ArchivoGastos, type ReporteGastos } from "@/lib/reporte-gastos";
 
 /**
  * Archivos del reporte de gastos (bloque 6, PR 9; acordado el 28 nov 2026). Mismo corte y mismas claves que la
@@ -145,6 +145,7 @@ function notas(a: ArchivoGastos): [string, string][] {
     ...(a.excluidas.length ? [["No incluidas (sin permiso de descarga)", a.excluidas.join(", ")] as [string, string]] : []),
     ["Periodo", `${dia(r.desde)} al ${dia(r.hasta)}, por la fecha del pago al proveedor`],
     ["Corte", `${fechaHora(r.corte)}: solo lo registrado hasta ese momento (puede ser posterior al fin del periodo)`],
+    ["Restringidos", `${LEYENDA_RESTRINGIDOS}.`],
     ["Descargado por", `${a.por} el ${fechaHora(a.en)}`],
     ["Contenido", a.contenido === "detalle" ? "Con detalle (historial de gastos)" : "Resumen"],
     ["Reglas", "Cada gasto se suma una sola vez, por lo pagado, aunque tenga varios pendientes. Anticipo y reembolso son pasos del mismo dinero. Gastos sigue a la sucursal a la que se carga; Caja, a la que paga. Nada registrado después del corte."],

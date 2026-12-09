@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO } from "@/lib/datos-gasto";
 import { obtenerBaseDatos } from "@/lib/db";
-import { NOMBRE_GRUPO, NOMBRE_VISTA, reporteGastos, TIPOS_APARTE, VISTAS, type TipoAparte, type Vista } from "@/lib/reporte-gastos";
+import { LEYENDA_RESTRINGIDOS, NOMBRE_GRUPO, NOMBRE_VISTA, reporteGastos, TIPOS_APARTE, VISTAS, type TipoAparte, type Vista } from "@/lib/reporte-gastos";
 import { requerirSesion } from "@/lib/sesion-servidor";
 import { $, fecha, hora, texto } from "../caja/comun";
 import { PanelDescarga } from "../caja/panel-descarga";
@@ -55,6 +55,7 @@ export default async function ReporteGastosPagina({ searchParams }: PageProps<"/
           <p className="sub" data-testid="corte">
             <b>{nombre}</b> · periodo {fecha(r.desde)} al {fecha(r.hasta)} (por la fecha del pago al proveedor) · corte <b>{hora.format(r.corte)}</b> (lo registrado hasta entonces)
           </p>
+          <p className="sub" data-testid="leyenda-restringidos">{LEYENDA_RESTRINGIDOS}.</p>
         </div>
         {r.descargables.length ? (
           <PanelDescarga sucursal={base.sucursal} desde={r.desde} hasta={r.hasta} corte={base.corte} corteTexto={hora.format(r.corte)}

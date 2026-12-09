@@ -565,7 +565,7 @@ async function calcularSucursal(tx: Tx, usuarioId: string, s: { id: string; codi
   return {
     id: s.id, codigo: s.codigo, nombre: s.nombre, recogedor, lugares, sobres, pendientes, confirmados, depositos, diferencias: difVisibles, investigar, movimientos,
     entradas, porDevolver: { n: pd.n, importe: pd.importe }, origenes, visible: pesos(visible), ocultos, sinDatos: lugares.filter((l) => l.estado === "sin_datos").length, anotadosSinContar: !recogedor && sinContar,
-    gastos: await gastosCaja(tx, s.id, inicio, corteBd),
+    gastos: await gastosCaja(tx, usuarioId, s.id, inicio, corteBd),
   };
 }
 
@@ -681,10 +681,14 @@ async function armarDetalle(tx: Tx, usuarioId: string, sucursalId: string, caja:
       const [t] = await tx<{ id: string }[]>`
         select t.id from turno t where t.sucursal_id = ${sucursalId} and t.abierto_en <= ${corteBd}::text::timestamptz order by t.abierto_en desc limit 1`;
       filas.push({ etiqueta: `Contado al abrir (${fechaHora(l.base!.en)}, ${l.base!.por})`, valor: l.base!.importe });
-      for (const mv of await tx<{ tipo: string; importe: string; en: Date; por: string }[]>`
-        select me.tipo, me.importe::text as importe, me.en, u.nombre as por from movimiento_efectivo me join usuario u on u.id = me.registrado_por
+      for (const mv of await tx<{ tipo: string; importe: string; en: Date; por: string; oculto: boolean }[]>`
+        select me.tipo, me.importe::text as importe, me.en, u.nombre as por,
+               movimiento_oculto(${usuarioId}, me.pago_gasto_id, me.anticipo_id, me.cambio_anticipo_id, me.reembolso_id) as oculto
+        from movimiento_efectivo me join usuario u on u.id = me.registrado_por
         where me.turno_id = ${t.id} and me.lugar_id = ${id} order by me.en`) {
-        eventos.push(ev(mv.en, `${TIPO_MOVIMIENTO[mv.tipo] ?? mv.tipo}: ${signo(mv.importe)}`, mv.por));
+        // Egreso restringido sin acceso (8 dic 2026): el importe sigue contando; sin tipo de gasto ni persona.
+        if (mv.oculto) eventos.push(ev(mv.en, `${mv.tipo.startsWith("entrada") ? "Entrada" : "Salida"} restringida: ${signo(mv.importe)}`, null));
+        else eventos.push(ev(mv.en, `${TIPO_MOVIMIENTO[mv.tipo] ?? mv.tipo}: ${signo(mv.importe)}`, mv.por));
       }
       filas.push({ etiqueta: `Movimientos registrados hasta el corte (${l.cuantos})`, valor: l.movimientos });
       filas.push({ etiqueta: l.tipo === "bolsa_visitas" ? "Esperado al corte" : "Registrado al corte", valor: l.importe,
@@ -913,7 +917,7 @@ async function armarDetalle(tx: Tx, usuarioId: string, sucursalId: string, caja:
       if (x.entregada_en) eventos.push(ev(x.entregada_en, `Devolución entregada a ${x.visitante}: ${dinero(x.importe)} · salida de la bolsa (no cambia el ingreso)`, x.entrego));
     }
     const k = await eventosClave(tx, [{ clase: "turno", id }], ev);
-    eventos.push(...k.eventos, ...(await eventosRelacion(tx, [{ clase: "turno", id }], ev)));
+    eventos.push(...k.eventos, ...(await eventosRelacion(tx, usuarioId, [{ clase: "turno", id }], ev)));
     // Si la diferencia ya no está en la lista al corte (anterior al periodo y cerrada), su estado se calcula igual.
     const estado = d?.estado ?? (await estadoDiferenciaAlCorte(tx, id, corte));
     return {
@@ -985,7 +989,7 @@ async function armarDetalle(tx: Tx, usuarioId: string, sucursalId: string, caja:
   }
   const esperadas = (await tx<{ id: string }[]>`select id from diferencia_retiro where retiro_id = ${id}`).map((x) => ({ clase: "retiro_esperado", id: x.id }));
   const k = await eventosClave(tx, [{ clase: "retiro_importe", id }, ...esperadas], ev);
-  eventos.push(...k.eventos, ...(await eventosRelacion(tx, esperadas, ev)));
+  eventos.push(...k.eventos, ...(await eventosRelacion(tx, usuarioId, esperadas, ev)));
   const deps = await tx<{ id: string; importe: string; en: Date; referencia: string; por: string; corrige: string | null }[]>`
     select d.id, d.importe::text as importe, d.en, d.referencia, u.nombre as por, d.corrige_id as corrige
     from deposito_retiro d join usuario u on u.id = d.registrado_por where d.retiro_id = ${id} order by d.en`;
@@ -1032,15 +1036,19 @@ async function eventosClave(tx: Tx, casos: { clase: string; id: string }[], ev: 
  * Decisiones de Dirección que relacionan un faltante con el pago de un turno cerrado (1 dic 2026), en el historial del
  * caso. Una fila por decisión; lo posterior al corte queda marcado (en la descarga se omite). No cambian importes.
  */
-async function eventosRelacion(tx: Tx, casos: { clase: string; id: string }[], ev: (en: Date, texto: string, persona?: string | null) => Evento) {
+async function eventosRelacion(tx: Tx, usuarioId: string, casos: { clase: string; id: string }[], ev: (en: Date, texto: string, persona?: string | null) => Evento) {
   if (!casos.length) return [];
-  const filas = await tx<{ en: Date; decision: string; motivo: string; por: string; diferencia: string; gasto: string }[]>`
-    select x.en, x.decision, x.motivo, u.nombre as por, k.clave as diferencia, g.clave as gasto
+  // Con un egreso restringido que esta persona no consulta (8 dic 2026): la diferencia y la decisión siguen a la vista;
+  // la clave del gasto y el motivo no.
+  const filas = await tx<{ en: Date; decision: string; motivo: string; por: string; diferencia: string; gasto: string; visible: boolean }[]>`
+    select x.en, x.decision, x.motivo, u.nombre as por, k.clave as diferencia, g.clave as gasto, egreso_visible(${usuarioId}, g.id) as visible
     from relacion_gasto_diferencia x join usuario u on u.id = x.por join pago_gasto p on p.id = x.pago_id join gasto g on g.id = p.gasto_id
     join clave_diferencia k on k.clase = x.clase and k.caso_id = x.caso_id
     where (x.clase, x.caso_id) in (select c.clase, c.id from unnest(${casos.map((c) => c.clase)}::text[], ${casos.map((c) => c.id)}::uuid[]) as c(clase, id))
     order by x.en`;
-  return filas.map((x) => ev(x.en, `Decisión de Dirección: ${x.diferencia} ${x.decision === "relacionado" ? "relacionado con" : "sin relación con"} ${x.gasto} · «${x.motivo}» · no cambia importes ni cierra la diferencia`, x.por));
+  return filas.map((x) => ev(x.en, x.visible
+    ? `Decisión de Dirección: ${x.diferencia} ${x.decision === "relacionado" ? "relacionado con" : "sin relación con"} ${x.gasto} · «${x.motivo}» · no cambia importes ni cierra la diferencia`
+    : `Decisión de Dirección: ${x.diferencia} ${x.decision === "relacionado" ? "relacionada con una salida restringida" : "sin relación con una salida restringida"} · no cambia importes ni cierra la diferencia`, x.por));
 }
 
 const DECISION: Record<string, string> = { absorbe_sucursal: "Lo absorbe la sucursal", queda_en_bolsa: "Queda en la bolsa", origen_identificado: "Origen identificado",

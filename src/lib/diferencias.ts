@@ -258,6 +258,11 @@ export type Desglose = {
   cambiosAnticipo: { cuantos: number; importe: string };
   /** Reembolsos pagados de la bolsa (bloque 6). */
   reembolsos: { cuantos: number; importe: string };
+  /**
+   * Movimientos de egresos restringidos que quien consulta no puede ver (8 dic 2026), en neto. Siguen dentro del
+   * calculado; no se cuentan en las líneas anteriores ni se detallan.
+   */
+  restringidos: string;
   /** Calculado aquí con los movimientos hasta la entrega. Debe coincidir con el esperado guardado al entregar. */
   calculado: string;
 };
@@ -331,8 +336,14 @@ export type DetalleDiferencias = {
    * esperado ni los importes del turno: se muestran aparte para que Dirección los tenga a la vista al revisar.
    */
   pagosPosteriores: { clave: string; lugar: TipoLugar; importe: string; pagadoEl: string; pagadoPor: string; registradoEn: Date }[];
+  /** Suma de los pagos posteriores de egresos restringidos que quien consulta no puede ver (8 dic 2026), sin detalle. */
+  pagosPosterioresRestringidos: string;
   /** Decisiones de Dirección sobre si un faltante de este caso se relaciona con un pago de turno cerrado (1 dic 2026). */
-  relacionesGasto: { claveDiferencia: string; claveGasto: string; decision: "relacionado" | "sin_relacion"; motivo: string; por: string; en: Date }[];
+  /**
+   * Con un egreso restringido que quien consulta no puede ver (8 dic 2026): claveGasto y motivo en null. La decisión y
+   * la diferencia siguen a la vista.
+   */
+  relacionesGasto: { claveDiferencia: string; claveGasto: string | null; decision: "relacionado" | "sin_relacion"; motivo: string | null; por: string; en: Date }[];
 };
 
 export async function detalleDiferencias(sql: Sql, usuarioId: string, codigo: string, entregaId: string): Promise<DetalleDiferencias | null> {
@@ -363,7 +374,7 @@ export async function detalleDiferencias(sql: Sql, usuarioId: string, codigo: st
                           cancelaciones: number; importe_cancelaciones: string; retiros: number; importe_retiros: string;
                           fondos: number; importe_fondos: string; sobres: number; importe_sobres: string; devoluciones: number; importe_devoluciones: string;
                           gastos: number; importe_gastos: string; anticipos: number; importe_anticipos: string; cambios: number; importe_cambios: string;
-                          reembolsos: number; importe_reembolsos: string }[]>`
+                          reembolsos: number; importe_reembolsos: string; importe_restringidos: string }[]>`
     select t.abierto_en, u.nombre as abierto_por, c.importe::text as contado,
            (count(m.id) filter (where m.tipo = 'entrada_cobro_visita'))::int as cobros,
            coalesce(sum((select count(*) from pase_visita p join cobro_visita cv on cv.operacion_id = p.operacion_id where cv.id = m.cobro_id))
@@ -379,24 +390,26 @@ export async function detalleDiferencias(sql: Sql, usuarioId: string, codigo: st
            coalesce(sum(m.importe) filter (where m.tipo = 'salida_sobre'), 0)::numeric(12, 2)::text as importe_sobres,
            (count(m.id) filter (where m.tipo = 'salida_devolucion_cambio'))::int as devoluciones,
            coalesce(sum(m.importe) filter (where m.tipo = 'salida_devolucion_cambio'), 0)::numeric(12, 2)::text as importe_devoluciones,
-           (count(m.id) filter (where m.tipo = 'salida_pago_gasto'))::int as gastos,
-           coalesce(sum(m.importe) filter (where m.tipo = 'salida_pago_gasto'), 0)::numeric(12, 2)::text as importe_gastos,
-           (count(m.id) filter (where m.tipo = 'salida_anticipo_gasto'))::int as anticipos,
-           coalesce(sum(m.importe) filter (where m.tipo = 'salida_anticipo_gasto'), 0)::numeric(12, 2)::text as importe_anticipos,
-           (count(m.id) filter (where m.tipo = 'entrada_cambio_anticipo'))::int as cambios,
-           coalesce(sum(m.importe) filter (where m.tipo = 'entrada_cambio_anticipo'), 0)::numeric(12, 2)::text as importe_cambios,
-           (count(m.id) filter (where m.tipo = 'salida_reembolso_gasto'))::int as reembolsos,
-           coalesce(sum(m.importe) filter (where m.tipo = 'salida_reembolso_gasto'), 0)::numeric(12, 2)::text as importe_reembolsos
+           (count(m.id) filter (where m.tipo = 'salida_pago_gasto' and not m.oculto))::int as gastos,
+           coalesce(sum(m.importe) filter (where m.tipo = 'salida_pago_gasto' and not m.oculto), 0)::numeric(12, 2)::text as importe_gastos,
+           (count(m.id) filter (where m.tipo = 'salida_anticipo_gasto' and not m.oculto))::int as anticipos,
+           coalesce(sum(m.importe) filter (where m.tipo = 'salida_anticipo_gasto' and not m.oculto), 0)::numeric(12, 2)::text as importe_anticipos,
+           (count(m.id) filter (where m.tipo = 'entrada_cambio_anticipo' and not m.oculto))::int as cambios,
+           coalesce(sum(m.importe) filter (where m.tipo = 'entrada_cambio_anticipo' and not m.oculto), 0)::numeric(12, 2)::text as importe_cambios,
+           (count(m.id) filter (where m.tipo = 'salida_reembolso_gasto' and not m.oculto))::int as reembolsos,
+           coalesce(sum(m.importe) filter (where m.tipo = 'salida_reembolso_gasto' and not m.oculto), 0)::numeric(12, 2)::text as importe_reembolsos,
+           coalesce(sum(m.importe) filter (where m.oculto), 0)::numeric(12, 2)::text as importe_restringidos
     from turno t join usuario u on u.id = t.abierto_por
     join lugar_efectivo l on l.sucursal_id = t.sucursal_id and l.tipo = 'bolsa_visitas'
     join conteo_efectivo c on c.turno_id = t.id and c.lugar_id = l.id and c.momento = 'apertura'
-    left join movimiento_efectivo m on m.turno_id = t.id and m.lugar_id = l.id and m.en <= ${e.creada_en}
+    left join (select x.*, movimiento_oculto(${usuarioId}, x.pago_gasto_id, x.anticipo_id, x.cambio_anticipo_id, x.reembolso_id) as oculto
+               from movimiento_efectivo x) m on m.turno_id = t.id and m.lugar_id = l.id and m.en <= ${e.creada_en}
     where t.id = ${e.turno_id}
     group by t.abierto_en, u.nombre, c.importe`;
   const centavos = (v: string) => Math.round(Number(v) * 100);
   const calculado = ((centavos(d.contado) + centavos(d.importe_cobros) + centavos(d.importe_cancelaciones) + centavos(d.importe_retiros) + centavos(d.importe_fondos)
                      + centavos(d.importe_sobres) + centavos(d.importe_devoluciones) + centavos(d.importe_gastos)
-                     + centavos(d.importe_anticipos) + centavos(d.importe_cambios) + centavos(d.importe_reembolsos)) / 100).toFixed(2);
+                     + centavos(d.importe_anticipos) + centavos(d.importe_cambios) + centavos(d.importe_reembolsos) + centavos(d.importe_restringidos)) / 100).toFixed(2);
 
   const difs = (await DIFERENCIAS(sql, [e.id])).map(aDiferencia);
   const incidencias = (await INCIDENCIAS(sql, [e.id])).map(aIncidencia);
@@ -468,7 +481,8 @@ export async function detalleDiferencias(sql: Sql, usuarioId: string, codigo: st
   const RESULTADO = { aclarada: "Aclarada", faltante_confirmado: "Faltante confirmado", sobrante_confirmado: "Sobrante confirmado" } as const;
   const dinero = (v: string) => (Number(v) < 0 ? "−" : "+") + "$" + Math.abs(Number(v)).toLocaleString("es-MX", { minimumFractionDigits: 2 });
   const relacionesGasto = [...(await sql<DetalleDiferencias["relacionesGasto"]>`
-      select k.clave as "claveDiferencia", g.clave as "claveGasto", x.decision, x.motivo, u.nombre as por, x.en
+      select k.clave as "claveDiferencia", case when egreso_visible(${usuarioId}, g.id) then g.clave end as "claveGasto", x.decision,
+             case when egreso_visible(${usuarioId}, g.id) then x.motivo end as motivo, u.nombre as por, x.en
       from relacion_gasto_diferencia x join pago_gasto p on p.id = x.pago_id join gasto g on g.id = p.gasto_id join usuario u on u.id = x.por
       join clave_diferencia k on k.clase = x.clase and k.caso_id = x.caso_id
       where (x.clase = 'turno' and x.caso_id in (select d.id from diferencia_efectivo d where d.entrega_id = ${e.id}))
@@ -533,7 +547,9 @@ export async function detalleDiferencias(sql: Sql, usuarioId: string, codigo: st
     // Decisión de Dirección sobre un pago de turno cerrado (1 dic 2026): queda en el historial, sin cambiar importes ni estado.
     ...relacionesGasto.map((x) => ({
       en: x.en,
-      que: `Decisión de Dirección · ${x.claveDiferencia} ${x.decision === "relacionado" ? "relacionado con" : "sin relación con"} ${x.claveGasto}. Motivo: «${x.motivo}» · no cambia importes ni cierra la diferencia`,
+      que: x.claveGasto === null
+        ? `Decisión de Dirección · ${x.claveDiferencia} ${x.decision === "relacionado" ? "relacionada con una salida restringida" : "sin relación con una salida restringida"} · no cambia importes ni cierra la diferencia`
+        : `Decisión de Dirección · ${x.claveDiferencia} ${x.decision === "relacionado" ? "relacionado con" : "sin relación con"} ${x.claveGasto}. Motivo: «${x.motivo}» · no cambia importes ni cierra la diferencia`,
       cuenta: x.por,
     })),
   ]).sort((a, b) => a.en.getTime() - b.en.getTime());
@@ -551,7 +567,7 @@ export async function detalleDiferencias(sql: Sql, usuarioId: string, codigo: st
       sobres: { cuantos: d.sobres, importe: d.importe_sobres }, devoluciones: { cuantas: d.devoluciones, importe: d.importe_devoluciones },
       gastos: { cuantos: d.gastos, importe: d.importe_gastos },
       anticipos: { cuantos: d.anticipos, importe: d.importe_anticipos }, cambiosAnticipo: { cuantos: d.cambios, importe: d.importe_cambios },
-      reembolsos: { cuantos: d.reembolsos, importe: d.importe_reembolsos }, calculado,
+      reembolsos: { cuantos: d.reembolsos, importe: d.importe_reembolsos }, restringidos: d.importe_restringidos, calculado,
     },
     fueraDeLaBolsa: ventasDelTurno(await cobrosDelTurno(sql, e.turno_id)),
     deRetiros: [...(await sql<DetalleDiferencias["deRetiros"]>`
@@ -561,7 +577,10 @@ export async function detalleDiferencias(sql: Sql, usuarioId: string, codigo: st
     pagosPosteriores: [...(await sql<DetalleDiferencias["pagosPosteriores"]>`
       select g.clave, p.origen as lugar, p.importe::text as importe, to_char(p.pagado_el, 'YYYY-MM-DD') as "pagadoEl", u.nombre as "pagadoPor", p.en as "registradoEn"
       from pago_gasto p join gasto g on g.id = p.gasto_id join usuario u on u.id = p.pagado_por
-      where p.turno_cerrado_id = ${e.turno_id} order by p.en`)],
+      where p.turno_cerrado_id = ${e.turno_id} and egreso_visible(${usuarioId}, g.id) order by p.en`)],
+    pagosPosterioresRestringidos: (await sql<{ s: string }[]>`
+      select coalesce(sum(p.importe), 0)::numeric(12, 2)::text as s from pago_gasto p
+      where p.turno_cerrado_id = ${e.turno_id} and not egreso_visible(${usuarioId}, p.gasto_id)`)[0].s,
     relacionesGasto,
   };
 }

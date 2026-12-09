@@ -329,6 +329,11 @@ export default async function CasoDiferencia({ params, searchParams }: PageProps
                   <td>{c.desglose.reembolsos.cuantos} {c.desglose.reembolsos.cuantos === 1 ? "reembolso" : "reembolsos"} · no son gastos nuevos</td>
                   <td>− {pesos.format(Math.abs(Number(c.desglose.reembolsos.importe)))}</td></tr>
               ) : null}
+              {Number(c.desglose.restringidos) ? (
+                <tr data-testid="desglose-restringidos"><td>Movimientos restringidos</td>
+                  <td>Egresos que no puedes consultar · sin detalle</td>
+                  <td>{Number(c.desglose.restringidos) < 0 ? "−" : "+"} {pesos.format(Math.abs(Number(c.desglose.restringidos)))}</td></tr>
+              ) : null}
               <tr><td><strong>Saldo esperado al entregar</strong></td><td></td><td data-testid="desglose-total"><strong>{pesos.format(Number(c.desglose.calculado))}</strong></td></tr>
             </tbody>
           </table>
@@ -338,7 +343,7 @@ export default async function CasoDiferencia({ params, searchParams }: PageProps
             El desglose ({pesos.format(Number(c.desglose.calculado))}) no coincide con el esperado guardado al entregar ({pesos.format(Number(c.lugares.bolsa_visitas.esperado))}). Revísalo con Dirección.
           </p>
         ) : null}
-        {c.pagosPosteriores.length ? (
+        {c.pagosPosteriores.length || Number(c.pagosPosterioresRestringidos) ? (
           <div className="aviso aviso-info" data-testid="pagos-posteriores">
             <strong>Pagos de este turno registrados después del cierre</strong> (no cambian el esperado ni los importes de este turno):
             <ul className="lista-simple">
@@ -348,6 +353,9 @@ export default async function CasoDiferencia({ params, searchParams }: PageProps
                   {pesos.format(Number(p.importe))} · pagó {p.pagadoPor} · registrado {hora.format(p.registradoEn)}
                 </li>
               ))}
+              {Number(c.pagosPosterioresRestringidos) ? (
+                <li data-testid="pagos-posteriores-restringidos">Pagos restringidos (egresos que no puedes consultar) · {pesos.format(Number(c.pagosPosterioresRestringidos))}</li>
+              ) : null}
             </ul>
           </div>
         ) : null}
@@ -357,8 +365,12 @@ export default async function CasoDiferencia({ params, searchParams }: PageProps
             <ul className="lista-simple">
               {c.relacionesGasto.map((x, i) => (
                 <li key={i}>
-                  {x.claveDiferencia} · {x.decision === "relacionado" ? "Relacionado con" : "Sin relación con"}{" "}
-                  <Link href={`/sucursales/${codigo}/gastos/${x.claveGasto}`}>{x.claveGasto}</Link> · «{x.motivo}» · {x.por} · {hora.format(x.en)}
+                  {x.claveGasto === null ? (
+                    <>{x.claveDiferencia} · {x.decision === "relacionado" ? "Relacionada con una salida restringida" : "Sin relación con una salida restringida"} · {x.por} · {hora.format(x.en)}</>
+                  ) : (
+                    <>{x.claveDiferencia} · {x.decision === "relacionado" ? "Relacionado con" : "Sin relación con"}{" "}
+                      <Link href={`/sucursales/${codigo}/gastos/${x.claveGasto}`}>{x.claveGasto}</Link> · «{x.motivo}» · {x.por} · {hora.format(x.en)}</>
+                  )}
                 </li>
               ))}
             </ul>

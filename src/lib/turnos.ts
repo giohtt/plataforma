@@ -54,6 +54,11 @@ export type LugarEnTurno = {
   reembolsos: string;
   cantidadReembolsos: number;
   /**
+   * Movimientos de egresos restringidos que quien consulta no puede ver (8 dic 2026), en neto: siguen dentro del
+   * esperado; no se cuentan en las líneas de gastos, anticipos, cambio ni reembolsos y no se detallan.
+   */
+  restringidos: string;
+  /**
    * Diferencias contra el esperado registradas al retirar (lo contado − el esperado) y cuántas. No cambian el esperado:
    * se vinculan a la diferencia contra el esperado del cambio de turno, sin duplicarse.
    */
@@ -87,7 +92,11 @@ async function sucursalVisible(tx: Tx | Sql, usuarioId: string, codigo: string) 
   return s ?? null;
 }
 
-export async function turnoAbiertoDe(tx: Tx | Sql, sucursalId: string): Promise<TurnoAbierto | null> {
+/**
+ * `usuarioId`: quien consulta, para separar los egresos restringidos que no puede ver. Sin él (cálculos internos de
+ * cierres, entregas y retiros) todo cuenta en su línea; el esperado es el mismo en ambos casos.
+ */
+export async function turnoAbiertoDe(tx: Tx | Sql, sucursalId: string, usuarioId: string | null = null): Promise<TurnoAbierto | null> {
   const [t] = await tx<{ id: string; abierto_por: string; abierto_en: Date }[]>`
     select t.id, u.nombre as abierto_por, t.abierto_en
     from turno t join usuario u on u.id = t.abierto_por
@@ -104,9 +113,9 @@ export async function turnoAbiertoDe(tx: Tx | Sql, sucursalId: string): Promise<
            m.gastos::text as gastos, m.cuantos_gastos as "cantidadGastos",
            m.anticipos::text as anticipos, m.cuantos_anticipos as "cantidadAnticipos",
            m.cambios::text as "cambiosAnticipo", m.cuantos_cambios as "cantidadCambiosAnticipo",
-           m.reembolsos::text as reembolsos, m.cuantos_reembolsos as "cantidadReembolsos",
+           m.reembolsos::text as reembolsos, m.cuantos_reembolsos as "cantidadReembolsos", m.restringidos::text as restringidos,
            dr.suma::text as "diferenciaRetiros", dr.cuantas as "cantidadDiferenciasRetiro",
-           case when l.tipo = 'bolsa_visitas' then (c.importe + m.suma + m.ajustes + m.salidas + m.fondos + m.devoluciones + m.gastos + m.anticipos + m.cambios + m.reembolsos)::text end as esperado
+           case when l.tipo = 'bolsa_visitas' then (c.importe + m.suma + m.ajustes + m.salidas + m.fondos + m.devoluciones + m.gastos + m.anticipos + m.cambios + m.reembolsos + m.restringidos)::text end as esperado
     from lugar_efectivo l
     join conteo_efectivo c on c.lugar_id = l.id and c.turno_id = ${t.id} and c.momento = 'apertura'
     join responsable_lugar r on r.lugar_id = l.id and r.turno_id = ${t.id} and r.hasta is null
@@ -124,15 +133,17 @@ export async function turnoAbiertoDe(tx: Tx | Sql, sucursalId: string): Promise<
              (count(*) filter (where me.tipo = 'entrada_fondo'))::int as cuantos_fondos,
              coalesce(sum(me.importe) filter (where me.tipo = 'salida_devolucion_cambio'), 0)::numeric(12, 2) as devoluciones,
              (count(*) filter (where me.tipo = 'salida_devolucion_cambio'))::int as cuantas_devoluciones,
-             coalesce(sum(me.importe) filter (where me.tipo = 'salida_pago_gasto'), 0)::numeric(12, 2) as gastos,
-             (count(*) filter (where me.tipo = 'salida_pago_gasto'))::int as cuantos_gastos,
-             coalesce(sum(me.importe) filter (where me.tipo = 'salida_anticipo_gasto'), 0)::numeric(12, 2) as anticipos,
-             (count(*) filter (where me.tipo = 'salida_anticipo_gasto'))::int as cuantos_anticipos,
-             coalesce(sum(me.importe) filter (where me.tipo = 'entrada_cambio_anticipo'), 0)::numeric(12, 2) as cambios,
-             (count(*) filter (where me.tipo = 'entrada_cambio_anticipo'))::int as cuantos_cambios,
-             coalesce(sum(me.importe) filter (where me.tipo = 'salida_reembolso_gasto'), 0)::numeric(12, 2) as reembolsos,
-             (count(*) filter (where me.tipo = 'salida_reembolso_gasto'))::int as cuantos_reembolsos
-      from movimiento_efectivo me where me.turno_id = ${t.id} and me.lugar_id = l.id
+             coalesce(sum(me.importe) filter (where me.tipo = 'salida_pago_gasto' and not me.oculto), 0)::numeric(12, 2) as gastos,
+             (count(*) filter (where me.tipo = 'salida_pago_gasto' and not me.oculto))::int as cuantos_gastos,
+             coalesce(sum(me.importe) filter (where me.tipo = 'salida_anticipo_gasto' and not me.oculto), 0)::numeric(12, 2) as anticipos,
+             (count(*) filter (where me.tipo = 'salida_anticipo_gasto' and not me.oculto))::int as cuantos_anticipos,
+             coalesce(sum(me.importe) filter (where me.tipo = 'entrada_cambio_anticipo' and not me.oculto), 0)::numeric(12, 2) as cambios,
+             (count(*) filter (where me.tipo = 'entrada_cambio_anticipo' and not me.oculto))::int as cuantos_cambios,
+             coalesce(sum(me.importe) filter (where me.tipo = 'salida_reembolso_gasto' and not me.oculto), 0)::numeric(12, 2) as reembolsos,
+             (count(*) filter (where me.tipo = 'salida_reembolso_gasto' and not me.oculto))::int as cuantos_reembolsos,
+             coalesce(sum(me.importe) filter (where me.oculto), 0)::numeric(12, 2) as restringidos
+      from (select x.*, ${usuarioId === null ? tx`false` : tx`movimiento_oculto(${usuarioId}::uuid, x.pago_gasto_id, x.anticipo_id, x.cambio_anticipo_id, x.reembolso_id)`} as oculto
+            from movimiento_efectivo x) me where me.turno_id = ${t.id} and me.lugar_id = l.id
     ) m
     cross join lateral (
       select coalesce(sum(x.importe), 0)::numeric(12, 2) as suma, count(*)::int as cuantas
@@ -148,7 +159,7 @@ export async function estadoTurno(sql: Sql, usuarioId: string, codigo: string): 
   if (!s) return null;
   return {
     sucursal: { id: s.id, codigo: s.codigo, nombre: s.nombre, inactiva: s.inactiva },
-    turno: await turnoAbiertoDe(sql, s.id),
+    turno: await turnoAbiertoDe(sql, s.id, usuarioId),
     puedeAbrir: s.puede_abrir,
   };
 }

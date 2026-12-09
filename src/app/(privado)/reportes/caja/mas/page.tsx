@@ -176,6 +176,10 @@ function Movimientos({ r, c, varias }: { r: ReporteCaja; c: CajaSucursal; varias
         <li data-testid="mov-anticipos"><span>Anticipos entregados ({c.gastos.movimientos.anticipos.n})</span><span className="renglon-importe">{$(c.gastos.movimientos.anticipos.importe)}</span></li>
         <li data-testid="mov-cambios"><span>Cambio de anticipos recibido ({c.gastos.movimientos.cambios.n})</span><span className="renglon-importe">{$(c.gastos.movimientos.cambios.importe)}</span></li>
         <li data-testid="mov-reembolsos"><span>Reembolsos pagados de la bolsa o el cajón ({c.gastos.movimientos.reembolsos.n}) · no son gastos nuevos</span><span className="renglon-importe">{$(c.gastos.movimientos.reembolsos.importe)}</span></li>
+        <li data-testid="mov-restringidas"><span>Salidas restringidas · egresos que no puedes consultar · ya dentro del efectivo</span><span className="renglon-importe">{$(c.gastos.restringidas.salidas)}</span></li>
+        {Number(c.gastos.restringidas.entradas) ? (
+          <li data-testid="mov-restringidas-entradas"><span>Entradas restringidas · regresos de egresos que no puedes consultar</span><span className="renglon-importe">{$(c.gastos.restringidas.entradas)}</span></li>
+        ) : null}
         <li data-testid="mov-turnos-cerrados">
           <details>
             <summary>Aparte: pagos de turnos cerrados registrados en el periodo ({c.gastos.turnosCerrados.n}) · no cambian el esperado ni se vuelven a descontar</summary>
@@ -185,6 +189,9 @@ function Movimientos({ r, c, varias }: { r: ReporteCaja; c: CajaSucursal; varias
           </details>
           <span className="renglon-importe sin-corte">{$(c.gastos.turnosCerrados.importe)}</span>
         </li>
+        {Number(c.gastos.restringidas.turnosCerrados) ? (
+          <li data-testid="mov-turnos-cerrados-restringidos"><span>Aparte: pagos restringidos de turnos cerrados · no cambian el esperado</span><span className="renglon-importe sin-corte">{$(c.gastos.restringidas.turnosCerrados)}</span></li>
+        ) : null}
       </ul>
       <p className="sub">
         Son pasos del mismo dinero: no se suman entre sí ni con los saldos. Los cobros de visitas están en el{" "}
