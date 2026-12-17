@@ -170,7 +170,7 @@ export default async function ReporteGastosPagina({ searchParams }: PageProps<"/
                 {r.filas.map((f) => (
                   <tr key={f.id} data-testid="fila-gasto">
                     <td data-etiqueta="Clave"><Link prefetch={false} href={`/sucursales/${f.codigo}/gastos/${f.clave}`}><span className="clave-caso">{f.clave}</span></Link></td>
-                    <td data-etiqueta="Concepto">{f.concepto}<br /><span className="sub">{f.categoria}{f.compraDe ? ` · parte de ${f.compraDe}` : ""}</span></td>
+                    <td data-etiqueta="Concepto">{f.concepto}<br /><span className="sub">{f.categoria}{f.periodo ? ` · periodo ${f.periodo.desde} a ${f.periodo.hasta}` : ""}{f.compraDe ? ` · parte de ${f.compraDe}` : ""}</span></td>
                     <td data-etiqueta="Se carga a">{f.beneficiada}{f.pagaOtra ? <><br /><span className="sub">Pagó {f.paga}</span></> : null}</td>
                     <td data-etiqueta="Origen">{NOMBRE_ORIGEN[f.origen]}{f.origen === "anticipo" && f.lugar ? ` · ${LUGAR[f.lugar]}` : ""}{f.turnoCerrado ? <><br /><span className="sub">Turno cerrado</span></> : null}
                       {f.anticipo ? <><br /><span className="sub">Entregado {hora.format(f.anticipo.entregadoEn)} · comprobado {hora.format(f.anticipo.comprobadoEn)}</span></> : null}</td>

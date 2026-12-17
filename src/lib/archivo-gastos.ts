@@ -78,7 +78,7 @@ function hojas(a: ArchivoGastos): Hoja[] {
       { titulo: "Fotos", ancho: 8, pdf: 0, derecha: true },
     ],
     filas: r.filas.map((f) => ({ celdas: [
-      f.clave, f.concepto + (f.compraDe ? ` (parte de ${f.compraDe})` : ""), f.categoria, f.beneficiada, f.paga,
+      f.clave, f.concepto + (f.compraDe ? ` (parte de ${f.compraDe})` : ""), f.categoria + (f.periodo ? ` · periodo ${f.periodo.desde} a ${f.periodo.hasta}` : ""), f.beneficiada, f.paga,
       NOMBRE_ORIGEN[f.origen] + (f.lugar && f.origen === "anticipo" ? ` · ${LUGAR[f.lugar]}` : "") + (f.turnoCerrado ? " · turno cerrado" : ""),
       f.autorizo ?? "Sin autorización", NOMBRE_AUTORIZACION_PREVIA[f.autorizacionPrevia],
       f.pagadoEl + (f.horaDeclarada ? ` ${f.horaDeclarada} (declarada)` : ""), fechaHora(f.registradoEn),

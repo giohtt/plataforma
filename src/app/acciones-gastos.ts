@@ -18,7 +18,7 @@ export type EstadoGasto = { error?: string; errores?: Partial<Record<string, str
 
 const CAMPO: Partial<Record<ErrorGasto, string>> = {
   concepto: "concepto", categoria: "categoria", importe: "importe", proveedor: "proveedor", nota: "nota",
-  sucursal_paga: "paga", compra: "compra", motivo: "motivo",
+  sucursal_paga: "paga", compra: "compra", motivo: "motivo", periodo: "periodo", periodo_requerido: "periodo",
   origen: "origen", excede: "importe", fecha: "pagadoEl", cuenta: "cuenta", referencia: "referencia", a_quien: "aQuien", comprobante: "tipo", folio: "folio",
   no_excede: "importeReal",
   pagado_por: "pagadoPor", turno: "turno", turno_abierto: "turno", motivo_ya_pagado: "motivoPagado", hora: "hora",
@@ -42,6 +42,7 @@ function conError(error: ErrorGasto, valores: Record<string, string>, intento: n
 }
 const campos = (leer: ReturnType<typeof lector>) => ({
   concepto: leer("concepto", 200), categoria: leer("categoria", 40), importe: leer("importe", 20), proveedor: leer("proveedor", 200), nota: leer("nota", 400),
+  periodoDesde: leer("periodoDesde", 10), periodoHasta: leer("periodoHasta", 10),
 });
 
 export async function accionSolicitarGasto(previo: EstadoGasto, datos: FormData): Promise<EstadoGasto> {

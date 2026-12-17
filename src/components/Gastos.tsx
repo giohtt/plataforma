@@ -25,9 +25,11 @@ function CamposVersion({ estado, categorias, inicial, prefijo = "" }: {
   estado: EstadoGasto; categorias: Categoria[];
   /** Para ids únicos cuando hay dos formularios en la misma página. */
   prefijo?: string;
-  inicial?: { concepto: string; categoria: string; importe: string; proveedor: string | null; nota: string | null };
+  inicial?: { concepto: string; categoria: string; importe: string; proveedor: string | null; nota: string | null; periodo?: { desde: string; hasta: string } | null };
 }) {
   const v = (c: string, d = "") => estado?.valores?.[c] ?? d;
+  const [categoria, setCategoria] = useState(v("categoria", inicial?.categoria));
+  const requiere = categorias.find((c) => c.clave === categoria)?.requierePeriodo ?? false;
   return (
     <>
       <div className="campo">
@@ -38,9 +40,9 @@ function CamposVersion({ estado, categorias, inicial, prefijo = "" }: {
       <div className="campos-fila">
         <div className="campo">
           <label htmlFor={`${prefijo}categoria`}>Categoría</label>
-          <select id={`${prefijo}categoria`} name="categoria" defaultValue={v("categoria", inicial?.categoria)} aria-invalid={estado?.errores?.categoria ? true : undefined}>
+          <select id={`${prefijo}categoria`} name="categoria" value={categoria} onChange={(e) => setCategoria(e.target.value)} aria-invalid={estado?.errores?.categoria ? true : undefined}>
             <option value="">Elige una categoría…</option>
-            {categorias.map((c) => <option key={c.clave} value={c.clave}>{c.nombre}</option>)}
+            {categorias.map((c) => <option key={c.clave} value={c.clave}>{c.nombre}{c.requierePeriodo ? " · requiere periodo" : ""}</option>)}
           </select>
           {categorias.some((c) => c.dePrueba) ? <span className="sub">Categorías de prueba: la lista real está pendiente.</span> : null}
           <ErrorCampo estado={estado} campo="categoria" />
@@ -53,6 +55,21 @@ function CamposVersion({ estado, categorias, inicial, prefijo = "" }: {
           <ErrorCampo estado={estado} campo="importe" />
         </div>
       </div>
+      <fieldset className="campo" data-testid="periodo" aria-invalid={estado?.errores?.periodo ? true : undefined}>
+        <legend>Periodo que cubre {requiere ? "(obligatorio en esta categoría)" : "(opcional)"}</legend>
+        <div className="campos-fila">
+          <div className="campo">
+            <label htmlFor={`${prefijo}periodoDesde`}>Desde</label>
+            <input id={`${prefijo}periodoDesde`} name="periodoDesde" type="date" defaultValue={v("periodoDesde", inicial?.periodo?.desde ?? "")} />
+          </div>
+          <div className="campo">
+            <label htmlFor={`${prefijo}periodoHasta`}>Hasta</label>
+            <input id={`${prefijo}periodoHasta`} name="periodoHasta" type="date" defaultValue={v("periodoHasta", inicial?.periodo?.hasta ?? "")} />
+          </div>
+        </div>
+        <span className="sub">Por ejemplo, la renta de diciembre: del 1 al 31. Puede ser una fecha futura. No cambia la fecha del pago.</span>
+        <ErrorCampo estado={estado} campo="periodo" />
+      </fieldset>
       <div className="campo">
         <label htmlFor={`${prefijo}proveedor`}>Proveedor o a quién se paga (opcional)</label>
         <input id={`${prefijo}proveedor`} name="proveedor" maxLength={120} defaultValue={v("proveedor", inicial?.proveedor ?? "")} aria-invalid={estado?.errores?.proveedor ? true : undefined} />
@@ -111,7 +128,7 @@ export function FormularioSolicitud({ codigo, sucursalId, categorias, sucursales
 
 export function FormularioCorreccion({ codigo, clave, version, categorias, actual }: {
   codigo: string; clave: string; version: number; categorias: Categoria[];
-  actual: { concepto: string; categoria: string; importe: string; proveedor: string | null; nota: string | null };
+  actual: { concepto: string; categoria: string; importe: string; proveedor: string | null; nota: string | null; periodo?: { desde: string; hasta: string } | null };
 }) {
   const [estado, accion, enviando] = useActionState(accionCorregirGasto, null);
   const [abierto, setAbierto] = useState(false);

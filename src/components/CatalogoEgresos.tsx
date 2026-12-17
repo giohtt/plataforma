@@ -10,6 +10,7 @@ const TITULO: Record<AccionCatalogo, string> = {
   crear_grupo: "Crear grupo", crear_cuenta: "Crear cuenta principal", crear_subcuenta: "Crear subcuenta",
   renombrar: "Renombrar", desactivar: "Desactivar", reactivar: "Reactivar",
   restringir: "Marcar como restringida", quitar_restriccion: "Quitar la restricción",
+  requerir_periodo: "Indicar «Requiere periodo»", quitar_periodo: "Quitar «Requiere periodo»",
 };
 
 function Previa({ p, nombreTipo }: { p: PreviaCatalogo; nombreTipo: Record<TipoEgreso, string> }) {
@@ -28,6 +29,22 @@ function Previa({ p, nombreTipo }: { p: PreviaCatalogo; nombreTipo: Record<TipoE
           las conservan, igual que las solicitudes pendientes; si alguien corrige una, tendrá que elegir una subcuenta activa. No se borra nada
           y se puede reactivar después con motivo.
         </p>
+      ) : null}
+      {p.accion === "crear_subcuenta" ? (
+        <p data-testid="previa-requiere-periodo">{p.requierePeriodo ? "Requiere periodo: sí (fecha inicial y final en cada solicitud)." : "Requiere periodo: no (el periodo es opcional)."}</p>
+      ) : null}
+      {p.periodo ? (
+        <div data-testid="previa-periodo">
+          <p>
+            {p.accion === "requerir_periodo"
+              ? "Desde ahora, cada solicitud o corrección con esta subcuenta deberá indicar el periodo que cubre (fecha inicial y final)."
+              : "Desde ahora, el periodo será opcional en esta subcuenta."}
+          </p>
+          <p>
+            No modifica ni invalida lo ya registrado: <strong>{p.periodo.sinPagar}</strong> solicitud(es) sin pagar la usan y quedan como están; si se
+            corrigen, se aplica la regla vigente y se conserva la versión anterior.
+          </p>
+        </div>
       ) : null}
       {p.restriccion && p.accion === "restringir" ? (
         <div data-testid="previa-restriccion">
@@ -106,7 +123,8 @@ export function FormularioCatalogo({ accion, destinos, tipos, nombreTipo }: {
       ) : null}
       {destinos ? (
         <div className="campo">
-          <label htmlFor={id("destino")}>{accion === "crear_cuenta" ? "Grupo" : accion === "crear_subcuenta" || accion === "restringir" || accion === "quitar_restriccion" ? "Cuenta principal" : "Elemento del catálogo"}</label>
+          <label htmlFor={id("destino")}>{accion === "crear_cuenta" ? "Grupo" : accion === "crear_subcuenta" || accion === "restringir" || accion === "quitar_restriccion" ? "Cuenta principal"
+            : accion === "requerir_periodo" || accion === "quitar_periodo" ? "Subcuenta" : "Elemento del catálogo"}</label>
           <select id={id("destino")} name="destino" defaultValue={v?.destino ?? ""} aria-invalid={estado?.errores?.destino ? true : undefined}>
             <option value="">Elige…</option>
             {destinos.map((t) => <option key={t.valor} value={t.valor}>{t.texto}</option>)}
@@ -114,12 +132,18 @@ export function FormularioCatalogo({ accion, destinos, tipos, nombreTipo }: {
           {estado?.errores?.destino ? <span className="campo-error">{estado.errores.destino}</span> : null}
         </div>
       ) : null}
-      {!["desactivar", "reactivar", "restringir", "quitar_restriccion"].includes(accion) ? (
+      {!["desactivar", "reactivar", "restringir", "quitar_restriccion", "requerir_periodo", "quitar_periodo"].includes(accion) ? (
         <div className="campo">
           <label htmlFor={id("nombre")}>{accion === "renombrar" ? "Nombre nuevo" : "Nombre"}</label>
           <input id={id("nombre")} name="nombre" maxLength={80} defaultValue={v?.nombre ?? ""} aria-invalid={estado?.errores?.nombre ? true : undefined} />
           {estado?.errores?.nombre ? <span className="campo-error">{estado.errores.nombre}</span> : null}
         </div>
+      ) : null}
+      {accion === "crear_subcuenta" ? (
+        <label className="opcion" data-testid="requiere-periodo">
+          <input type="checkbox" name="requierePeriodo" value="si" defaultChecked={v?.requierePeriodo === "si"} />
+          Requiere periodo: cada solicitud con esta subcuenta debe indicar el periodo que cubre (fecha inicial y final)
+        </label>
       ) : null}
       <div className="campo">
         <label htmlFor={id("motivo")}>Motivo (obligatorio)</label>
@@ -132,6 +156,7 @@ export function FormularioCatalogo({ accion, destinos, tipos, nombreTipo }: {
           <input type="hidden" name="confirmar" value="si" />
           <input type="hidden" name="codigoEsperado" value={estado.previa.codigo} />
           <input type="hidden" name="nombreEsperado" value={estado.previa.nombreNuevo ?? ""} />
+          <input type="hidden" name="requierePeriodoEsperado" value={estado.previa.requierePeriodo ? "si" : ""} />
           {accion === "quitar_restriccion" ? (
             <label className="opcion" data-testid="confirmar-quitar">
               <input type="checkbox" name="confirmarQuitar" value="si" />

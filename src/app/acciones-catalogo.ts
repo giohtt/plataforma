@@ -27,6 +27,8 @@ const MENSAJES: Record<ErrorCatalogo, string> = {
   ya_restringida: "Esa cuenta ya está marcada como restringida.",
   no_restringida: "Esa cuenta no está marcada como restringida.",
   confirmar_quitar: "Para quitar la restricción, marca que entiendes que esos egresos volverán a verse.",
+  ya_requiere: "Esa subcuenta ya requiere periodo.",
+  no_requiere: "Esa subcuenta no requiere periodo.",
   codigo_cambio: "Algo cambió desde la vista previa (el catálogo o lo que escribiste): revisa la vista previa actualizada y confirma de nuevo.",
 };
 const CAMPO: Partial<Record<ErrorCatalogo, string>> = {
@@ -39,9 +41,11 @@ export async function accionCatalogo(previo: EstadoCatalogo, datos: FormData): P
   const sql = obtenerBaseDatos();
   if (!sql) throw new Error("Sin base de datos");
   const leer = (c: string, max = 100) => { const v = datos.get(c); return typeof v === "string" ? v.slice(0, max) : ""; };
-  const valores = { accion: leer("accion", 20), destino: leer("destino", 10), nombre: leer("nombre", 120), tipo: leer("tipo", 20), motivo: leer("motivo", 400) };
+  const valores = { accion: leer("accion", 20), destino: leer("destino", 10), nombre: leer("nombre", 120), tipo: leer("tipo", 20), motivo: leer("motivo", 400),
+                    requierePeriodo: leer("requierePeriodo", 2) };
   const intento = (previo?.intento ?? 0) + 1;
-  const r = await cambiarCatalogo(sql, sesion.usuarioId, { ...valores, codigoEsperado: leer("codigoEsperado", 10), nombreEsperado: leer("nombreEsperado", 120), confirmar: leer("confirmar", 2) === "si", confirmarQuitar: leer("confirmarQuitar", 2) === "si" }, { entorno: leerEntorno() });
+  const r = await cambiarCatalogo(sql, sesion.usuarioId, { ...valores, codigoEsperado: leer("codigoEsperado", 10), nombreEsperado: leer("nombreEsperado", 120), confirmar: leer("confirmar", 2) === "si", confirmarQuitar: leer("confirmarQuitar", 2) === "si",
+    requierePeriodo: leer("requierePeriodo", 2) === "si", requierePeriodoEsperado: leer("requierePeriodoEsperado", 2) === "si" }, { entorno: leerEntorno() });
   if (!r.ok) {
     const campo = CAMPO[r.error];
     if (r.previa) return { error: MENSAJES[r.error], valores, previa: r.previa, intento };
