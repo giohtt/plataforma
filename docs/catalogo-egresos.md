@@ -162,10 +162,14 @@ Marcar y desmarcar piden motivo y quedan en el historial; desmarcar exige ademá
 - Es un dato separado de la fecha del pago y de la de registro, y no cambia por sí solo cómo se calcula el reporte actual.
 - **Es obligatorio** en renta (13.01), servicios (14.01), remuneraciones (12.01), seguros (20.02), suscripciones (16.01) e impuestos (70.01), las subcuentas marcadas [P]. En las demás es opcional (12:20).
 
-**Propuesta:**
-- Se captura por partida, porque un solo pago puede cubrir periodos distintos.
-- La fecha inicial no puede ser posterior a la final.
-- Al crear una subcuenta, Dirección general indica si pide periodo.
+**Acordado (17 dic 2026, 14:14):**
+- El periodo se captura **por partida**.
+- La fecha inicial es igual o anterior a la final. Puede cubrir fechas futuras, por ejemplo una renta anticipada.
+- Dirección general indica «Requiere periodo» al crear una subcuenta y puede cambiarlo después desde el catálogo, con vista previa, motivo e historial. Se mantienen como obligatorias las subcuentas acordadas el 7 dic.
+- Activar «Requiere periodo» no modifica ni invalida solicitudes anteriores. Al corregirlas se aplican las reglas vigentes y se conserva la versión anterior.
+- El periodo capturado no calcula por sí solo el gasto contable de cada mes.
+
+**Programado (PR 5, abierto para revisión):** periodo por partida; la marca «Requiere periodo» en el catálogo; código, nombre y ruta históricos en cada partida; los gastos existentes quedan con una partida por su importe, sin periodo. **Varias partidas siguen bloqueadas** en la base hasta que el pago y la comprobación de anticipos conserven el desglose real (PR 6).
 
 ## 6. Partidas y pagos
 
@@ -190,6 +194,15 @@ Marcar y desmarcar piden motivo y quedan en el historial; desmarcar exige ademá
 **Acordado (12:41):**
 - **Cambio real que aún no se paga:** requiere **nueva autorización antes de entregar dinero**. Quien solicitó corrige la solicitud (versión nueva) y esa versión se autoriza como cualquier otra.
 - **Cambio real ya pagado** (al pagar o al comprobar un anticipo): se registra lo que ocurrió y queda **«Cambio en lo comprado · por revisar»** para revisión posterior. **No se presenta como autorización previa** ni vuelve a descontar el dinero.
+
+**Acordado (17 dic 2026, 14:14):**
+- Cada partida guarda su código, su nombre y su ruta históricos, además del periodo capturado.
+- Los gastos existentes quedan con una partida por su importe, sin inventar periodos.
+- Las partidas suman exactamente el total. Los límites y la compra dividida siguen revisando la compra completa.
+- No se mezclan partidas restringidas con no restringidas. Si hay varias cuentas restringidas, consultar la solicitud completa exige acceso a todas ellas y a ambas sucursales; no se muestra un desglose parcial que permita deducir información oculta.
+- **Remuneraciones va en una solicitud aparte:** no se mezcla con limpieza, asesoría legal ni otras compras, aunque también sean restringidas.
+
+**Falta decidir:** cómo identifica la plataforma la cuenta de remuneraciones para esa regla. Propuesta: una marca de la cuenta, «Va en solicitud aparte», que Dirección general indica con vista previa, motivo e historial. Se programa con las varias partidas (PR 6), antes de habilitarlas.
 
 **Propuesta:**
 - La revisión posterior la hace, con motivo, quien tenga facultad suficiente para el gasto, nunca quien pagó o recibió el anticipo (salvo Dirección con lo propio). Puede darlo por revisado o, si solo fue clasificación, pedir a Dirección la reclasificación.

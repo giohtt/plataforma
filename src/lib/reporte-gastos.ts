@@ -80,6 +80,8 @@ export type FilaGasto = {
    * aunque falten su autorización y el registro de su pago. Al registrarse el pago, esa fila lo sustituye (una sola vez).
    */
   declarado: boolean;
+  /** Periodo que cubre la partida (17 dic 2026; AAAA-MM-DD). Es un dato aparte: no reparte el gasto por meses. */
+  periodo: { desde: string; hasta: string } | null;
 };
 export type Renglon = { etiqueta: string; n: number; importe: string };
 export type Aparte = { n: number; importe: string };
@@ -224,7 +226,9 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
            reembolso_estado_al(p.id, ${c}::text::timestamptz) as reembolso,
            revision_al(g.id, 'autorizacion', ${c}::text::timestamptz) as "revisionAutorizacion",
            revision_al(g.id, 'comprobante', ${c}::text::timestamptz) as "revisionComprobante",
-           0 as fotos, false as declarado
+           0 as fotos, false as declarado,
+           (select case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end
+            from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as periodo
     from pago_gasto p join gasto g on g.id = p.gasto_id
     join sucursal b on b.id = g.sucursal_id join sucursal pa on pa.id = g.sucursal_paga_id
     left join gasto o on o.id = g.compra_de
@@ -249,7 +253,9 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
            null as reembolso,
            revision_al(g.id, 'autorizacion', ${c}::text::timestamptz) as "revisionAutorizacion",
            revision_al(g.id, 'comprobante', ${c}::text::timestamptz) as "revisionComprobante",
-           0 as fotos, true as declarado
+           0 as fotos, true as declarado,
+           (select case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end
+            from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as periodo
     from anticipo_comprobado k join pago_gasto pk on pk.id = k.pago_id join gasto g on g.id = k.excedente_gasto_id
     join sucursal b on b.id = g.sucursal_id join sucursal pa on pa.id = g.sucursal_paga_id
     left join gasto o on o.id = g.compra_de

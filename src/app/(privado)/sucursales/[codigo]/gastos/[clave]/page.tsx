@@ -49,6 +49,9 @@ const hoyMx = () => hoyDe(new Date());
 const CLASE_ESTADO = { por_autorizar: "chip-programada", autorizado: "chip-vigente", rechazado: "chip-revocada", sin_autorizacion_previa: "chip-programada" } as const;
 
 /** Detalle de una solicitud con todas sus versiones. Sin permiso, «No encontrada». */
+/** Fecha de un periodo (AAAA-MM-DD), sin zona horaria: «1 dic 2026». */
+const fechaCorta = (f: string) => new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${f}T00:00:00Z`));
+
 export default async function Gasto({ params, searchParams }: PageProps<"/sucursales/[codigo]/gastos/[clave]">) {
   const sesion = await requerirSesion();
   const { codigo, clave } = await params;
@@ -86,7 +89,8 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
         {g.motivoDecision ? <p className="sub" data-testid="motivo-decision">Motivo: «{g.motivoDecision}»</p> : null}
         <dl className="datos-expediente">
           <dt>Importe</dt><dd data-testid="importe-gasto">{pesos.format(Number(g.importe))}</dd>
-          <dt>Categoría</dt><dd>{g.categoria}</dd>
+          <dt>Categoría</dt><dd>{g.categoria}{ultima.codigo ? <span className="sub" data-testid="ruta-partida"> · {ultima.codigo} · {ultima.ruta}</span> : null}</dd>
+          {ultima.periodo ? <><dt>Periodo que cubre</dt><dd data-testid="periodo-gasto">{fechaCorta(ultima.periodo.desde)} al {fechaCorta(ultima.periodo.hasta)}</dd></> : null}
           <dt>Proveedor</dt><dd>{g.proveedor ?? <span className="sub">Sin indicar</span>}</dd>
           <dt>Sucursal beneficiada</dt><dd>{g.beneficiada}</dd>
           <dt>Sucursal que paga</dt><dd data-testid="paga-gasto">{g.paga}{g.pagaOtra ? " (otra sucursal)" : ""}</dd>
@@ -133,7 +137,7 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
         {d.puedePedirExcedente && d.autorizado ? <FormularioExcedente codigo={codigo} clave={g.clave} autorizado={pesos.format(Number(d.autorizado))} /> : null}
         {d.puedeCorregir ? (
           <FormularioCorreccion codigo={codigo} clave={g.clave} version={ultima.version} categorias={d.categorias}
-            actual={{ concepto: ultima.concepto, categoria: g.categoriaClave, importe: ultima.importe, proveedor: ultima.proveedor, nota: ultima.nota }} />
+            actual={{ concepto: ultima.concepto, categoria: g.categoriaClave, importe: ultima.importe, proveedor: ultima.proveedor, nota: ultima.nota, periodo: ultima.periodo }} />
         ) : null}
       </section>
       {d.anticipo ? (
@@ -388,7 +392,7 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
                   <tr key={`v${v.version}`} data-testid="version-gasto">
                     <td data-etiqueta="Fecha y hora">{fechaHora.format(v.en)}</td>
                     <td data-etiqueta="Qué pasó">
-                      {v.version === 1 ? (d.yaPagado ? "Registro de gasto ya pagado" : "Solicitud") : `Corrección · versión ${v.version}`}: {v.concepto} · {v.categoria} · {pesos.format(Number(v.importe))}
+                      {v.version === 1 ? (d.yaPagado ? "Registro de gasto ya pagado" : "Solicitud") : `Corrección · versión ${v.version}`}: {v.concepto} · {v.categoria}{v.periodo ? ` · periodo ${fechaCorta(v.periodo.desde)} al ${fechaCorta(v.periodo.hasta)}` : ""} · {pesos.format(Number(v.importe))}
                       {v.proveedor ? ` · ${v.proveedor}` : ""}{v.motivo ? <><br /><span className="sub">Motivo: «{v.motivo}»</span></> : null}
                     </td>
                     <td data-etiqueta="Cuenta">{v.registradaPor}</td>
