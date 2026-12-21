@@ -27,6 +27,8 @@ const MENSAJES: Record<ErrorCatalogo, string> = {
   ya_restringida: "Esa cuenta ya está marcada como restringida.",
   no_restringida: "Esa cuenta no está marcada como restringida.",
   confirmar_quitar: "Para quitar la restricción, marca que entiendes que esos egresos volverán a verse.",
+  ya_aparte: "Esa cuenta ya va en solicitud aparte.",
+  no_aparte: "Esa cuenta no está marcada para ir en solicitud aparte.",
   ya_requiere: "Esa subcuenta ya requiere periodo.",
   no_requiere: "Esa subcuenta no requiere periodo.",
   codigo_cambio: "Algo cambió desde la vista previa (el catálogo o lo que escribiste): revisa la vista previa actualizada y confirma de nuevo.",

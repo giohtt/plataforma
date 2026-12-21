@@ -202,7 +202,13 @@ Marcar y desmarcar piden motivo y quedan en el historial; desmarcar exige ademá
 - No se mezclan partidas restringidas con no restringidas. Si hay varias cuentas restringidas, consultar la solicitud completa exige acceso a todas ellas y a ambas sucursales; no se muestra un desglose parcial que permita deducir información oculta.
 - **Remuneraciones va en una solicitud aparte:** no se mezcla con limpieza, asesoría legal ni otras compras, aunque también sean restringidas.
 
-**Falta decidir:** cómo identifica la plataforma la cuenta de remuneraciones para esa regla. Propuesta: una marca de la cuenta, «Va en solicitud aparte», que Dirección general indica con vista previa, motivo e historial. Se programa con las varias partidas (PR 6), antes de habilitarlas.
+**Acordado (20 dic 2026, 21:41):** la marca de la cuenta principal **«Va en solicitud aparte»**.
+- Solo Dirección general la indica o la quita, con vista previa, motivo e historial. Todas sus subcuentas la heredan.
+- Una solicitud puede tener varias partidas de esa misma cuenta, pero ninguna de otra cuenta, aunque también sea restringida.
+- Es independiente de la restricción: una cuenta puede ser restringida, ir aparte, ambas o ninguna.
+- Remuneraciones la llevará cuando se cargue el catálogo real.
+- Cambiarla después no reescribe lo registrado; las correcciones aplican la regla vigente y conservan la versión anterior.
+- Programada en el PR 6 (migración 0075). Varias partidas siguen bloqueadas hasta completar y verificar el desglose real al pagar y al comprobar anticipos.
 
 **Propuesta:**
 - La revisión posterior la hace, con motivo, quien tenga facultad suficiente para el gasto, nunca quien pagó o recibió el anticipo (salvo Dirección con lo propio). Puede darlo por revisado o, si solo fue clasificación, pedir a Dirección la reclasificación.
