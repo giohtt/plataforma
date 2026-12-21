@@ -5,12 +5,13 @@ import { randomUUID } from "node:crypto";
 import postgresCliente from "postgres";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { excelGastos } from "@/lib/archivo-gastos";
+import { inflateSync } from "node:zlib";
+import { excelGastos, pdfGastos } from "@/lib/archivo-gastos";
 import { cambiarCatalogo, pantallaCatalogo } from "@/lib/catalogo-egresos";
 import {
   comprobarAnticipo, confirmarAnticipo, corregirGasto, decidirGasto, detalleGasto, entregarAnticipo, pantallaGastos, solicitarGasto,
 } from "@/lib/gastos";
-import { prepararDescargaGastos, reporteGastos } from "@/lib/reporte-gastos";
+import { clasificacion, prepararDescargaGastos, reporteGastos } from "@/lib/reporte-gastos";
 import { abrirTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
 import { aplicarMigraciones, DIRECTORIO_MIGRACIONES } from "../../scripts/migrar.mjs";
@@ -24,6 +25,17 @@ import { plazosDePrueba } from "./plazos-prueba";
 const PRUEBAS = { entorno: "pruebas" as const };
 const D = "@prueba.fitnessland.invalid";
 const MOTIVO = "Prueba ficticia de partidas y periodo";
+function textoPdf(b: Buffer) {
+  const crudo = b.toString("latin1");
+  const partes: string[] = [];
+  for (const m of crudo.matchAll(/\/Length (\d+)[^>]*>>\s*stream\r?\n/g)) {
+    const datos = crudo.slice(m.index! + m[0].length, m.index! + m[0].length + Number(m[1]));
+    let flujo: string;
+    try { flujo = inflateSync(Buffer.from(datos, "latin1")).toString("latin1"); } catch { flujo = datos; }
+    for (const t of flujo.matchAll(/<([0-9A-Fa-f]+)> Tj/g)) partes.push(new TextDecoder("windows-1252").decode(Buffer.from(t[1], "hex")));
+  }
+  return partes.join(" ");
+}
 const hoy = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date());
 
 describe.skipIf(!URL_ADMIN)("partidas y periodo", () => {
@@ -239,7 +251,17 @@ describe.skipIf(!URL_ADMIN)("partidas y periodo", () => {
     await libro.xlsx.load((await excelGastos(d.archivo)) as unknown as ArrayBuffer);
     const lineas: string[] = [];
     libro.eachSheet((h) => h.eachRow((f) => lineas.push((f.values as unknown[]).slice(1).map((x) => String(x ?? "")).join(" | "))));
-    expect(lineas.join("\n")).toContain("Arrendamiento ficticio · periodo 2026-12-01 a 2027-02-28");
+    // Pantalla (el reporte), Excel y PDF: la misma clasificación histórica que el detalle (código · ruta) y el periodo.
+    const esperado = `${e.rentaCodigo} · Instalaciones ficticias › Inmueble ficticio › Arrendamiento ficticio · periodo 2026-12-01 a 2027-02-28`;
+    expect(filas.map((f) => clasificacion(f))).toEqual([esperado, esperado]);
+    expect(lineas.join("\n")).toContain(esperado);
+    const pdf = textoPdf(await pdfGastos({ ...d.archivo, formato: "pdf" })).replace(/\s+/g, " ");
+    // El PDF usa las letras de su tipografía estándar: «›» se escribe «>».
+    expect(pdf).toContain(esperado.replace(/›/g, ">"));
+    expect(pdf).not.toMatch(/ficticias \? Inmueble/);
+    expect((await detalleGasto(sql, e.dg, e.codigo, r.clave))!.versiones[0]).toMatchObject({
+      codigo: e.rentaCodigo, ruta: "Instalaciones ficticias › Inmueble ficticio › Arrendamiento ficticio", periodo: { desde: "2026-12-01", hasta: "2027-02-28" },
+    });
   });
 });
 

@@ -290,7 +290,7 @@ export async function excelCaja(a: ArchivoCaja): Promise<Buffer> {
 
 /** La fuente estándar del PDF solo escribe el alfabeto latino básico: se sustituyen los símbolos que no tiene. */
 function seguro(t: string) {
-  return t.replace(/[−–—]/g, "-").replace(/→/g, "->").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/…/g, "...")
+  return t.replace(/[−–—]/g, "-").replace(/→/g, "->").replace(/›/g, ">").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/…/g, "...")
     .replace(/[^\x20-\x7E\xA0-\xFF]/g, "?");
 }
 const textoCelda = (x: Celda) => (x === null ? "" : typeof x === "string" ? x : "importe" in x ? dinero(x.importe) : String(x.n));

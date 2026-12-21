@@ -49,6 +49,11 @@ export const NOMBRE_VISTA: Record<Vista, string> = {
 };
 export const VISTAS = Object.keys(NOMBRE_VISTA) as Vista[];
 
+/** Clasificación histórica de una fila, igual que en el detalle del gasto: código · ruta (y el periodo, si tiene). */
+export function clasificacion(f: { categoria: string; subcuentaCodigo: string | null; ruta: string | null; periodo: { desde: string; hasta: string } | null }) {
+  return (f.subcuentaCodigo && f.ruta ? `${f.subcuentaCodigo} · ${f.ruta}` : f.categoria) + (f.periodo ? ` · periodo ${f.periodo.desde} a ${f.periodo.hasta}` : "");
+}
+
 export type FilaGasto = {
   id: string; clave: string; codigo: string; concepto: string; categoria: string; beneficiada: string; paga: string; pagaOtra: boolean;
   compraDe: string | null;
@@ -82,6 +87,9 @@ export type FilaGasto = {
   declarado: boolean;
   /** Periodo que cubre la partida (17 dic 2026; AAAA-MM-DD). Es un dato aparte: no reparte el gasto por meses. */
   periodo: { desde: string; hasta: string } | null;
+  /** Clasificación histórica de la partida (código y ruta con que se registró), como en el detalle del gasto. */
+  subcuentaCodigo: string | null;
+  ruta: string | null;
 };
 export type Renglon = { etiqueta: string; n: number; importe: string };
 export type Aparte = { n: number; importe: string };
@@ -228,7 +236,9 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
            revision_al(g.id, 'comprobante', ${c}::text::timestamptz) as "revisionComprobante",
            0 as fotos, false as declarado,
            (select case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end
-            from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as periodo
+            from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as periodo,
+           (select x.codigo from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as "subcuentaCodigo",
+           (select x.ruta from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as ruta
     from pago_gasto p join gasto g on g.id = p.gasto_id
     join sucursal b on b.id = g.sucursal_id join sucursal pa on pa.id = g.sucursal_paga_id
     left join gasto o on o.id = g.compra_de
@@ -255,7 +265,9 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
            revision_al(g.id, 'comprobante', ${c}::text::timestamptz) as "revisionComprobante",
            0 as fotos, true as declarado,
            (select case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end
-            from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as periodo
+            from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as periodo,
+           (select x.codigo from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as "subcuentaCodigo",
+           (select x.ruta from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as ruta
     from anticipo_comprobado k join pago_gasto pk on pk.id = k.pago_id join gasto g on g.id = k.excedente_gasto_id
     join sucursal b on b.id = g.sucursal_id join sucursal pa on pa.id = g.sucursal_paga_id
     left join gasto o on o.id = g.compra_de
