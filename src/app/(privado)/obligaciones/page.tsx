@@ -62,7 +62,7 @@ export default async function PaginaObligaciones({ searchParams }: { searchParam
             {o.devolverAntes && (o.paso === "devolver_cambio" || o.paso === "recibir_cambio") ? <><dt>Devolver antes de</dt><dd>{hora.format(o.devolverAntes)}</dd></> : null}
           </dl>
           {o.paso === "confirmar_recepcion" ? <FormularioConfirmarRecepcion referencia={o.referencia} importe={o.importe} /> : null}
-          {o.paso === "comprobar" ? <FormularioComprobarObligacion referencia={o.referencia} entregado={o.importe} desde={o.desde} hoy={o.hoy} /> : null}
+          {o.paso === "comprobar" ? <FormularioComprobarObligacion referencia={o.referencia} entregado={o.importe} desde={o.desde} hoy={o.hoy} variasPartidas={o.variasPartidas} /> : null}
           {o.paso === "devolver_cambio" ? (
             <p className="aviso aviso-info" data-testid="obligacion-devolver">
               Entrega {pesos.format(Number(o.pendiente))} a la responsable vigente. Entra a caja cuando ella lo cuente y lo reciba (puede ser en partes).
@@ -76,6 +76,9 @@ export default async function PaginaObligaciones({ searchParams }: { searchParam
           ) : null}
           {o.paso === "registrar_excedente" ? <FormularioRegistrarExcedente referencia={o.referencia} importe={o.excedente!} /> : null}
           {o.paso === "confirmar_reembolso" ? <FormularioConfirmarReembolsoObligacion referencia={o.referencia} importe={o.importe} /> : null}
+          {o.aclaracionPendiente ? (
+            <p className="aviso aviso-info" data-testid="obligacion-aclaracion">Quien clasifica lo que registraste pidió una aclaración: te buscará para revisarlo. Lo que registraste no se modifica.</p>
+          ) : null}
           {o.avisos.length ? (
             <ul className="lista-simple" data-testid="avisos-obligacion">
               {o.avisos.map((a, i) => (

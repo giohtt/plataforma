@@ -50,7 +50,11 @@ export const NOMBRE_VISTA: Record<Vista, string> = {
 export const VISTAS = Object.keys(NOMBRE_VISTA) as Vista[];
 
 /** Una línea del desglose: real (lo pagado) o solicitado (en «Aparte»). `nueva`: no estaba en lo solicitado. */
-export type LineaReporte = { codigo: string; nombre: string; ruta: string; importe: string; periodo: { desde: string; hasta: string } | null; nueva: boolean };
+export type LineaReporte = {
+  codigo: string; nombre: string; ruta: string; importe: string; periodo: { desde: string; hasta: string } | null; nueva: boolean;
+  /** Lo solicitado en su partida (21 dic 2026, 10:31): se muestra la variación; no es por sí sola un cambio en lo comprado. */
+  solicitado?: string | null;
+};
 
 const textoLinea = (l: Pick<LineaReporte, "codigo" | "ruta" | "periodo">) => `${l.codigo} · ${l.ruta}` + (l.periodo ? ` · periodo ${l.periodo.desde} a ${l.periodo.hasta}` : "");
 
@@ -58,10 +62,18 @@ const textoLinea = (l: Pick<LineaReporte, "codigo" | "ruta" | "periodo">) => `${
  * Clasificación histórica de una fila, igual que en el detalle del gasto: código · ruta (y el periodo, si tiene). Con
  * varias líneas (21 dic 2026), cada una con su importe; la que no estaba en lo solicitado lo dice.
  */
-export function clasificacion(f: { categoria: string; subcuentaCodigo: string | null; ruta: string | null; periodo: { desde: string; hasta: string } | null; desglose?: LineaReporte[] }) {
+export const POR_CLASIFICAR = "Desglose por clasificar";
+const variacion = (l: LineaReporte) => {
+  if (!l.solicitado || l.solicitado === l.importe) return "";
+  const v = Math.round(Number(l.importe) * 100) - Math.round(Number(l.solicitado) * 100);
+  return ` (solicitado $${l.solicitado}; ${v > 0 ? "+" : "−"}$${(Math.abs(v) / 100).toFixed(2)})`;
+};
+export function clasificacion(f: { categoria: string; subcuentaCodigo: string | null; ruta: string | null; periodo: { desde: string; hasta: string } | null; desglose?: LineaReporte[];
+                                   porClasificar?: boolean }) {
+  if (f.porClasificar) return `${POR_CLASIFICAR} (lo declaró quien recibió el anticipo)`;
   const d = f.desglose ?? [];
   if (d.length > 1 || d.some((l) => l.nueva)) {
-    return d.map((l) => `${textoLinea(l)}: $${l.importe}${l.nueva ? " (no estaba en lo solicitado)" : ""}`).join("; ");
+    return d.map((l) => `${textoLinea(l)}: $${l.importe}${variacion(l)}${l.nueva ? " (no estaba en lo solicitado)" : ""}`).join("; ");
   }
   if (d.length === 1) return textoLinea(d[0]);
   return (f.subcuentaCodigo && f.ruta ? `${f.subcuentaCodigo} · ${f.ruta}` : f.categoria) + (f.periodo ? ` · periodo ${f.periodo.desde} a ${f.periodo.hasta}` : "");
@@ -118,6 +130,11 @@ export type FilaGasto = {
   desglose: LineaReporte[];
   /** «Cambio en lo comprado» al corte. Revisarlo no suma de nuevo ni mueve dinero. */
   cambioComprado: "por_revisar" | "revisado" | null;
+  /**
+   * Lo declaró sin acceso quien recibió el anticipo y al corte faltaba clasificarlo (21 dic 2026, 10:31): lo pagado sí
+   * entra en el total; al clasificarse no se suma de nuevo.
+   */
+  porClasificar: boolean;
 };
 export type Renglon = { etiqueta: string; n: number; importe: string };
 export type Aparte = { n: number; importe: string };
@@ -227,7 +244,8 @@ function agrupar(filas: FilaGasto[], etiqueta: (f: FilaGasto) => string, orden?:
 function porSubcuenta(filas: FilaGasto[]): Renglon[] {
   const m = new Map<string, { n: number; c: number }>();
   for (const f of filas) {
-    const lineas = f.desglose.length > 1 ? f.desglose.map((l) => ({ k: l.nombre, c: cent(l.importe) })) : [{ k: f.categoria, c: cent(f.importe) }];
+    const lineas = f.porClasificar ? [{ k: POR_CLASIFICAR, c: cent(f.importe) }]
+      : f.desglose.length > 1 || (f.desglose.length === 1 && f.declarado) ? f.desglose.map((l) => ({ k: l.nombre, c: cent(l.importe) })) : [{ k: f.categoria, c: cent(f.importe) }];
     for (const l of lineas) {
       const x = m.get(l.k) ?? { n: 0, c: 0 };
       x.n += 1;
@@ -288,11 +306,14 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
             from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as periodo,
            (select x.codigo from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as "subcuentaCodigo",
            (select x.ruta from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as ruta,
-           (select json_agg(json_build_object('codigo', x.codigo, 'nombre', x.nombre, 'ruta', x.ruta, 'importe', x.importe::text, 'nueva', x.partida_orden is null,
+           (select json_agg(json_build_object('codigo', x.codigo, 'nombre', x.nombre, 'ruta', x.ruta, 'importe', x.importe::text,
+                                              'nueva', x.partida_orden is null and not exists (select 1 from anticipo_comprobado kk where kk.excedente_gasto_id = g.id),
+                                              'solicitado', (select gp.importe::text from gasto_partida gp where gp.gasto_id = g.id and gp.version = p.version and gp.orden = x.partida_orden),
                                               'periodo', case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end)
                             order by x.orden)
-            from pago_partida x where x.pago_id = p.id) as desglose,
-           case when cambio_en_lo_comprado(p.id) then
+            from pago_partida x where x.pago_id = p.id and x.en <= ${c}::text::timestamptz) as desglose,
+           p.desglose = 'por_clasificar' and not exists (select 1 from pago_partida x where x.pago_id = p.id and x.en <= ${c}::text::timestamptz) as "porClasificar",
+           case when cambio_al(p.id, ${c}::text::timestamptz) then
              case when exists (select 1 from revision_cambio_compra rc where rc.pago_id = p.id and rc.en <= ${c}::text::timestamptz) then 'revisado' else 'por_revisar' end
            end as "cambioComprado"
     from pago_gasto p join gasto g on g.id = p.gasto_id
@@ -324,10 +345,22 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
             from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as periodo,
            (select x.codigo from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as "subcuentaCodigo",
            (select x.ruta from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as ruta,
-           (select json_agg(json_build_object('codigo', x.codigo, 'nombre', x.nombre, 'ruta', x.ruta, 'importe', x.importe::text, 'nueva', false,
-                                              'periodo', case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end)
-                            order by x.orden)
-            from gasto_partida x where x.gasto_id = g.id and x.version = v.version) as desglose,
+           -- Con el desglose de la compra, su parte del excedente (clasificada al corte); si no, su partida.
+           case when exists (select 1 from linea_comprobada l where l.anticipo_id = k.anticipo_id) then
+             (select json_agg(json_build_object('codigo', coalesce(l.codigo, cl.codigo), 'nombre', coalesce(l.nombre, cl.nombre), 'ruta', coalesce(l.ruta, cl.ruta),
+                                                'importe', l.excedente::text, 'nueva', false,
+                                                'periodo', case when coalesce(l.periodo_desde, cl.periodo_desde) is not null then json_build_object('desde', to_char(coalesce(l.periodo_desde, cl.periodo_desde), 'YYYY-MM-DD'), 'hasta', to_char(coalesce(l.periodo_hasta, cl.periodo_hasta), 'YYYY-MM-DD')) end)
+                              order by l.orden)
+              from linea_comprobada l left join clasificacion_linea cl on cl.anticipo_id = l.anticipo_id and cl.orden = l.orden and cl.en <= ${c}::text::timestamptz
+              where l.anticipo_id = k.anticipo_id and l.excedente > 0)
+           else
+             (select json_agg(json_build_object('codigo', x.codigo, 'nombre', x.nombre, 'ruta', x.ruta, 'importe', x.importe::text, 'nueva', false,
+                                                'periodo', case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end)
+                              order by x.orden)
+              from gasto_partida x where x.gasto_id = g.id and x.version = v.version)
+           end as desglose,
+           exists (select 1 from linea_comprobada l left join clasificacion_linea cl on cl.anticipo_id = l.anticipo_id and cl.orden = l.orden and cl.en <= ${c}::text::timestamptz
+                   where l.anticipo_id = k.anticipo_id and l.categoria is null and cl.categoria is null) as "porClasificar",
            null as "cambioComprado"
     from anticipo_comprobado k join pago_gasto pk on pk.id = k.pago_id join gasto g on g.id = k.excedente_gasto_id
     join sucursal b on b.id = g.sucursal_id join sucursal pa on pa.id = g.sucursal_paga_id
@@ -343,6 +376,7 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
     const base = { ...f, anticipo: anticipoEntregado && anticipoComprobado ? { entregadoEn: anticipoEntregado, comprobadoEn: anticipoComprobado } : null };
     const pendientes = pendientesDe(base);
     if (f.declarado) pendientes.unshift("Declarado al comprobar el anticipo: lo cubrió con dinero personal quien lo recibió · falta registrar su pago");
+    if (f.porClasificar) pendientes.push(POR_CLASIFICAR);
     if (f.cambioComprado === "por_revisar") pendientes.push(CAMBIO_POR_REVISAR);
     const revisado = revisadoDe(base);
     if (f.cambioComprado === "revisado") revisado.push(CAMBIO_REVISADO);

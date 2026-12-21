@@ -46,7 +46,8 @@ export type ErrorGasto =
   | "relacion" | "relacion_no_aplica" | "ya_relacionado"
   | "restringido_pendiente" | "periodo" | "periodo_requerido"
   | "desglose" | "desglose_falta" | "desglose_suma" | "desglose_confirmar" | "desglose_restringida" | "desglose_mezcla" | "desglose_aparte"
-  | "excedente_varias_partidas" | "revision_cambio";
+  | "excedente_varias_partidas" | "revision_cambio"
+  | "desglose_excedente" | "desglose_por_clasificar" | "declarado" | "clasificacion" | "ya_clasificado" | "motivo_aclaracion";
 
 
 
@@ -131,10 +132,17 @@ async function validar(db: Sql | Tx, c: CamposGasto): Promise<{ ok: false; error
  * Desglose real de un pago (21 dic 2026). Cada línea corresponde a una partida solicitada (`partida`, su orden) o es una
  * subcuenta que no estaba en lo solicitado («Cambio en lo comprado · por revisar»). Suma exactamente lo pagado.
  */
-export type LineaDesglose = { partida: number | null; categoria?: string; importe: string; periodoDesde?: string; periodoHasta?: string };
+export type LineaDesglose = {
+  partida: number | null; categoria?: string; importe: string; periodoDesde?: string; periodoHasta?: string;
+  /** Parte de la línea que corresponde al excedente (21 dic 2026, 10:31): solo cuando la compra costó más. */
+  excedente?: string;
+};
 export type DatosDesglose = { lineas: LineaDesglose[]; confirmo: boolean };
 export type ModoDesglose = "unica_partida" | "propuesto_confirmado" | "capturado";
-type DesgloseListo = { modo: ModoDesglose; lineas: { partida: number | null; categoria: string | null; importe: string; periodo: Periodo | null }[] };
+type LineaLista = { partida: number | null; categoria: string | null; importe: string; periodo: Periodo | null; excedente: string };
+type DesgloseListo = { modo: ModoDesglose | "igual_al_registrado" | "por_clasificar" | "clasificado"; lineas: LineaLista[] };
+/** Lo que se declara sin acceso desde «Mis obligaciones» (21 dic 2026, 10:31): qué compró, cuánto y cuánto puso de su bolsillo. */
+export type LineaDeclarada = { descripcion: string; importe: string; excedente: string };
 
 /** Partidas solicitadas de una versión, en orden (lo que se propone al pagar el mismo importe). */
 export async function partidasDe(db: Sql | Tx, gastoId: string, version: number) {
@@ -149,7 +157,8 @@ export async function partidasDe(db: Sql | Tx, gastoId: string, version: number)
  * importe que lo solicitado, se propone y quien paga lo confirma (puede ajustarlo contra el comprobante); importe
  * distinto, se captura. Nunca se reparte en forma proporcional.
  */
-async function leerDesglose(db: Sql | Tx, gastoId: string, version: number, pagado: string, d: DatosDesglose | undefined): Promise<{ ok: true; v: DesgloseListo } | { ok: false; error: ErrorGasto }> {
+async function leerDesglose(db: Sql | Tx, gastoId: string, version: number, pagado: string, d: DatosDesglose | undefined,
+                            excedente = "0"): Promise<{ ok: true; v: DesgloseListo } | { ok: false; error: ErrorGasto }> {
   const partidas = await partidasDe(db, gastoId, version);
   const dadas = (d?.lineas ?? []).filter((l) => texto(l.importe) !== "" || l.categoria);
   if (partidas.length <= 1) return dadas.length ? { ok: false, error: "desglose" } : { ok: true, v: { modo: "unica_partida", lineas: [] } };
@@ -159,23 +168,28 @@ async function leerDesglose(db: Sql | Tx, gastoId: string, version: number, paga
   for (const l of dadas) {
     const i = leerImporte(l.importe);
     if (!i.ok || Number(i.valor) < 0) return { ok: false, error: "desglose" };
+    const x = texto(l.excedente ?? "") ? leerImporte(l.excedente ?? "") : { ok: true as const, valor: "0.00" };
+    if (!x.ok || Number(x.valor) < 0 || Number(x.valor) > Number(i.valor)) return { ok: false, error: "desglose_excedente" };
     if (Number(i.valor) === 0) continue; // Lo que no se compró se deja en cero.
     if (l.partida !== null) {
       if (!partidas.some((x) => x.orden === l.partida) || usadas.has(l.partida)) return { ok: false, error: "desglose" };
       usadas.add(l.partida);
-      lineas.push({ partida: l.partida, categoria: null, importe: i.valor, periodo: null });
+      lineas.push({ partida: l.partida, categoria: null, importe: i.valor, periodo: null, excedente: x.valor });
     } else {
       const categoria = texto(l.categoria ?? "");
       if (!categoria || partidas.some((x) => x.categoria === categoria) || lineas.some((x) => x.categoria === categoria)) return { ok: false, error: "desglose" };
       const desde = texto(l.periodoDesde ?? ""), hasta = texto(l.periodoHasta ?? "");
       const fecha = /^\d{4}-\d{2}-\d{2}$/;
       if (!!desde !== !!hasta || (desde && (!fecha.test(desde) || !fecha.test(hasta) || desde > hasta))) return { ok: false, error: "periodo" };
-      lineas.push({ partida: null, categoria, importe: i.valor, periodo: desde ? { desde, hasta } : null });
+      lineas.push({ partida: null, categoria, importe: i.valor, periodo: desde ? { desde, hasta } : null, excedente: x.valor });
     }
   }
   if (!lineas.length) return { ok: false, error: "desglose_falta" };
   const c = (v: string) => Math.round(Number(v) * 100);
   if (lineas.reduce((n, l) => n + c(l.importe), 0) !== c(pagado)) return { ok: false, error: "desglose_suma" };
+  // La parte del excedente coincide con la diferencia exacta (sin reparto proporcional).
+  if (lineas.reduce((n, l) => n + c(l.excedente), 0) !== c(excedente)) return { ok: false, error: "desglose_excedente" };
+  if (c(excedente) > 0) return { ok: true, v: { modo: "capturado", lineas } };
   const solicitado = partidas.reduce((n, x) => n + c(x.importe), 0);
   if (c(pagado) === solicitado) {
     if (!d?.confirmo) return { ok: false, error: "desglose_confirmar" };
@@ -186,7 +200,7 @@ async function leerDesglose(db: Sql | Tx, gastoId: string, version: number, paga
 }
 
 /** Guarda las líneas del desglose (la base revisa la suma, la restricción, «Va en solicitud aparte» y el periodo). */
-async function guardarDesglose(tx: Tx, pagoId: string, v: DesgloseListo) {
+export async function guardarDesglose(tx: Tx, pagoId: string, v: Pick<DesgloseListo, "lineas">) {
   for (const [i, l] of v.lineas.entries()) {
     await tx`insert into pago_partida (pago_id, orden, partida_orden, categoria, importe, periodo_desde, periodo_hasta, codigo, nombre, ruta)
              values (${pagoId}, ${i + 1}, ${l.partida}, ${l.categoria ?? ""}, ${l.importe}, ${l.periodo?.desde ?? null}, ${l.periodo?.hasta ?? null}, '', '', '')`;
@@ -204,16 +218,55 @@ export function errorDeDesglose(e: unknown): ErrorGasto | null {
   if (m.includes("no está disponible")) return "categoria";
   if (m.includes("desglose real debe sumar")) return "desglose_suma";
   if (m.includes("Falta el desglose real")) return "desglose_falta";
+  if (m.includes("Falta clasificar")) return "desglose_por_clasificar";
+  if (m.includes("Clasificar el desglose requiere")) return "sin_permiso";
   return null;
 }
+
+/**
+ * Desglose del pago de un excedente de anticipo (21 dic 2026, 10:31). Si la compra se comprobó con desglose: lo
+ * declarado sin acceso va «por clasificar» hasta que se clasifique (luego, lo clasificado); con acceso, el excedente ya
+ * tiene sus partidas reales y el pago es igual a ellas. Si no, como cualquier pago de una sola partida.
+ */
+export async function desgloseDelExcedente(tx: Tx, gastoId: string, version: number): Promise<DesgloseListo> {
+  const lineas = await tx<{ categoria: string | null; declarada: boolean; excedente: string; desde: string | null; hasta: string | null }[]>`
+    select coalesce(l.categoria, c.categoria) as categoria, l.descripcion is not null as declarada, l.excedente::text as excedente,
+           to_char(coalesce(l.periodo_desde, c.periodo_desde), 'YYYY-MM-DD') as desde, to_char(coalesce(l.periodo_hasta, c.periodo_hasta), 'YYYY-MM-DD') as hasta
+    from anticipo_comprobado k join linea_comprobada l on l.anticipo_id = k.anticipo_id
+    left join clasificacion_linea c on c.anticipo_id = l.anticipo_id and c.orden = l.orden
+    where k.excedente_gasto_id = ${gastoId} and l.excedente > 0 order by l.orden`;
+  if (!lineas.length) return { modo: "unica_partida", lineas: [] };
+  if (lineas.some((l) => !l.categoria)) return { modo: "por_clasificar", lineas: [] };
+  if (lineas.some((l) => l.declarada)) {
+    return { modo: "clasificado", lineas: lineas.map((l) => ({ partida: null, categoria: l.categoria, importe: l.excedente, periodo: l.desde && l.hasta ? { desde: l.desde, hasta: l.hasta } : null, excedente: "0" })) };
+  }
+  const partidas = await partidasDe(tx, gastoId, version);
+  if (partidas.length < 2) return { modo: "unica_partida", lineas: [] };
+  return { modo: "igual_al_registrado", lineas: partidas.map((x) => ({ partida: x.orden, categoria: null, importe: x.importe, periodo: null, excedente: "0" })) };
+}
+
+/** Partidas de la parte del excedente (con acceso): por línea, con su subcuenta y periodo. */
+function partidasDelExcedente(partidas: Awaited<ReturnType<typeof partidasDe>>, lineas: LineaLista[]) {
+  return lineas.filter((l) => Number(l.excedente) > 0).map((l) => {
+    const p = l.partida !== null ? partidas.find((x) => x.orden === l.partida)! : null;
+    return { categoria: p ? p.categoria : l.categoria!, importe: l.excedente,
+             periodo: p ? (p.desde && p.hasta ? { desde: p.desde, hasta: p.hasta } : null) : l.periodo };
+  });
+}
+
+/** Lo que va al gasto original: cada línea menos su parte de excedente. */
+const sinExcedente = (lineas: LineaLista[]) => lineas
+  .map((l) => ({ ...l, importe: ((Math.round(Number(l.importe) * 100) - Math.round(Number(l.excedente) * 100)) / 100).toFixed(2), excedente: "0" }))
+  .filter((l) => Number(l.importe) > 0);
 
 /**
  * Subcuentas que se pueden capturar en el desglose real como «Cambio en lo comprado»: disponibles y del mismo tipo que el
  * gasto (restringidas, con acceso en ambas sucursales, solo si el gasto ya lo era; nunca se mezclan).
  */
 async function categoriasPara(db: Sql | Tx, usuarioId: string, gastoId: string, sucursalId: string, pagaId: string): Promise<Categoria[]> {
+  // Con código y cuenta: puede haber subcuentas del mismo nombre en cuentas distintas.
   return db<Categoria[]>`
-    select c.clave, c.nombre, c.de_prueba as "dePrueba", c.requiere_periodo as "requierePeriodo"
+    select c.clave, c.codigo || ' · ' || cu.nombre || ' › ' || c.nombre as nombre, c.de_prueba as "dePrueba", c.requiere_periodo as "requierePeriodo"
     from categoria_gasto c join catalogo_cuenta cu on cu.id = c.cuenta_id
     where subcuenta_seleccionable(c.clave) and cu.restringida = gasto_restringido(${gastoId})
       and (not cu.restringida or (acceso_restringido_en(${usuarioId}, cu.id, ${sucursalId}) and acceso_restringido_en(${usuarioId}, cu.id, ${pagaId})))
@@ -457,7 +510,16 @@ export type DetalleGasto = {
    * Desglose real de lo pagado (21 dic 2026), con la clasificación con que se registró. `nueva`: subcuenta que no estaba
    * en lo solicitado («Cambio en lo comprado»).
    */
-  desglosePagado: { modo: ModoDesglose | "igual_al_registrado"; lineas: LineaPagada[] } | null;
+  desglosePagado: { modo: DesgloseListo["modo"]; lineas: LineaPagada[] } | null;
+  /**
+   * Desglose de la compra completa (21 dic 2026, 10:31): al comprobar un anticipo con varias partidas, o al pedir un
+   * excedente antes de pagar. Cada línea con la parte que fue excedente; lo declarado sin acceso, con su clasificación.
+   */
+  desgloseCompra: { origen: "comprobacion" | "excedente_previo"; lineas: LineaCompra[]; porClasificar: boolean;
+                    aclaraciones: { nota: string; por: string; en: Date }[] } | null;
+  puedeClasificar: boolean;
+  /** Subcuentas que esta persona puede asignar al clasificar (del mismo tipo que el gasto). */
+  subcuentasClasificar: Categoria[];
   /** «Cambio en lo comprado»: por revisar, o revisado (quién, cuándo y por qué). No es autorización previa. */
   cambioComprado: { revision: { motivo: string; por: string; en: Date } | null } | null;
   puedeRevisarCambio: boolean;
@@ -465,7 +527,9 @@ export type DetalleGasto = {
   subcuentasPago: Categoria[];
 };
 export type PartidaSolicitada = { orden: number; categoria: string; importe: string; codigo: string; ruta: string; periodo: Periodo | null };
-export type LineaPagada = { codigo: string; ruta: string; importe: string; periodo: Periodo | null; nueva: boolean };
+export type LineaPagada = { codigo: string; ruta: string; importe: string; periodo: Periodo | null; nueva: boolean; solicitado: string | null };
+export type LineaCompra = { orden: number; descripcion: string | null; importe: string; excedente: string; codigo: string | null; ruta: string | null;
+                            periodo: Periodo | null; clasificada: { por: string; en: Date } | null };
 export type CompraDividida = {
   pendiente: boolean;
   /**
@@ -683,13 +747,16 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
   let cambioComprado: DetalleGasto["cambioComprado"] = null;
   let puedeRevisarCambio = false;
   if (pago) {
-    const [pg] = await sql<{ id: string; desglose: ModoDesglose | "igual_al_registrado" }[]>`select id, desglose from pago_gasto where gasto_id = ${g.id}`;
+    const [pg] = await sql<{ id: string; version: number; desglose: DesgloseListo["modo"]; cambio: boolean }[]>`
+      select id, version, desglose, cambio_en_lo_comprado(id) as cambio from pago_gasto where gasto_id = ${g.id}`;
     const lineas = await sql<(LineaPagada & { desde: string | null; hasta: string | null })[]>`
-      select codigo, ruta, importe::text as importe, partida_orden is null as nueva,
-             to_char(periodo_desde, 'YYYY-MM-DD') as desde, to_char(periodo_hasta, 'YYYY-MM-DD') as hasta
-      from pago_partida where pago_id = ${pg.id} order by orden`;
+      select x.codigo, x.ruta, x.importe::text as importe,
+             x.partida_orden is null and not exists (select 1 from anticipo_comprobado k where k.excedente_gasto_id = ${g.id}) as nueva,
+             (select gp.importe::text from gasto_partida gp where gp.gasto_id = ${g.id} and gp.version = ${pg.version} and gp.orden = x.partida_orden) as solicitado,
+             to_char(x.periodo_desde, 'YYYY-MM-DD') as desde, to_char(x.periodo_hasta, 'YYYY-MM-DD') as hasta
+      from pago_partida x where x.pago_id = ${pg.id} order by x.orden`;
     desglosePagado = { modo: pg.desglose, lineas: lineas.map(({ desde, hasta, ...l }) => ({ ...l, periodo: desde && hasta ? { desde, hasta } : null })) };
-    if (lineas.some((l) => l.nueva)) {
+    if (pg.cambio) {
       const [r] = await sql<{ motivo: string; por: string; en: Date }[]>`
         select r.motivo, u.nombre as por, r.en from revision_cambio_compra r join usuario u on u.id = r.por where r.pago_id = ${pg.id}`;
       cambioComprado = { revision: r ?? null };
@@ -697,12 +764,43 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
       puedeRevisarCambio = impedimento === null;
     }
   }
-  const subcuentasPago = op.origenes.length || (anticipo && anticipo.recibeId === usuarioId) ? await categoriasPara(sql, usuarioId, g.id, g.sucursalId, g.pagaId) : [];
+  const subcuentasPago = partidas.length > 1 ? await categoriasPara(sql, usuarioId, g.id, g.sucursalId, g.pagaId) : [];
+  // Desglose de la compra: el de la comprobación del anticipo de este gasto (o del que originó este excedente), o el
+  // capturado al pedir este excedente antes de pagar.
+  const [ant] = await sql<{ id: string; puede: boolean }[]>`
+    select a.id, puede_clasificar_desglose(${usuarioId}, a.id) as puede from anticipo_gasto a
+    where a.gasto_id = ${g.id} or a.id = (select k.anticipo_id from anticipo_comprobado k where k.excedente_gasto_id = ${g.id}) limit 1`;
+  let desgloseCompra: DetalleGasto["desgloseCompra"] = null;
+  const deLinea = (l: { desde: string | null; hasta: string | null; por: string | null; clasificadaEn: Date | null } & Omit<LineaCompra, "periodo" | "clasificada">): LineaCompra => {
+    const { desde, hasta, por, clasificadaEn, ...r } = l;
+    return { ...r, periodo: desde && hasta ? { desde, hasta } : null, clasificada: por && clasificadaEn ? { por, en: clasificadaEn } : null };
+  };
+  if (ant) {
+    const lc = await sql<({ desde: string | null; hasta: string | null; por: string | null; clasificadaEn: Date | null } & Omit<LineaCompra, "periodo" | "clasificada">)[]>`
+      select l.orden, l.descripcion, l.importe::text as importe, l.excedente::text as excedente, coalesce(l.codigo, c.codigo) as codigo, coalesce(l.ruta, c.ruta) as ruta,
+             to_char(coalesce(l.periodo_desde, c.periodo_desde), 'YYYY-MM-DD') as desde, to_char(coalesce(l.periodo_hasta, c.periodo_hasta), 'YYYY-MM-DD') as hasta,
+             u.nombre as por, c.en as "clasificadaEn"
+      from linea_comprobada l left join clasificacion_linea c on c.anticipo_id = l.anticipo_id and c.orden = l.orden left join usuario u on u.id = c.por
+      where l.anticipo_id = ${ant.id} order by l.orden`;
+    if (lc.length) {
+      const aclaraciones = await sql<{ nota: string; por: string; en: Date }[]>`
+        select x.nota, u.nombre as por, x.en from aclaracion_desglose x join usuario u on u.id = x.por where x.anticipo_id = ${ant.id} order by x.en`;
+      desgloseCompra = { origen: "comprobacion", lineas: lc.map(deLinea), porClasificar: lc.some((l) => !l.codigo), aclaraciones: [...aclaraciones] };
+    }
+  } else {
+    const lp = await sql<({ desde: string | null; hasta: string | null; por: string | null; clasificadaEn: Date | null } & Omit<LineaCompra, "periodo" | "clasificada">)[]>`
+      select orden, null as descripcion, importe::text as importe, excedente::text as excedente, codigo, ruta,
+             to_char(periodo_desde, 'YYYY-MM-DD') as desde, to_char(periodo_hasta, 'YYYY-MM-DD') as hasta, null as por, null as "clasificadaEn"
+      from linea_excedente_previo where excedente_gasto_id = ${g.id} order by orden`;
+    if (lp.length) desgloseCompra = { origen: "excedente_previo", lineas: lp.map(deLinea), porClasificar: false, aclaraciones: [] };
+  }
+  const puedeClasificar = Boolean(desgloseCompra?.porClasificar && ant?.puede);
+  const subcuentasClasificar = puedeClasificar ? await categoriasPara(sql, usuarioId, g.id, g.sucursalId, g.pagaId) : [];
   const { sucursalId, pagaId, ...resto } = g;
   void pagaId;
   void sucursalId;
   return {
-    partidas, desglosePagado, cambioComprado, puedeRevisarCambio, subcuentasPago,
+    partidas, desglosePagado, cambioComprado, puedeRevisarCambio, subcuentasPago, desgloseCompra, puedeClasificar, subcuentasClasificar,
     revisiones: [...revisiones], revisar, faltantes, puedeRelacionar: relaciona && faltantes.length > 0, compraDividida, eventosCompra: [...eventosCompra],
     gasto: { ...resto, partes: [...partes], totalCompra: total }, versiones: [...versiones], decisiones: [...decisiones], puedenDecidir,
     puedeCorregir: g.propia && !pago && !anticipoFila && !op.deAnticipo, categorias: [...categorias],
@@ -802,6 +900,115 @@ export async function revisarCambioComprado(
     if (impedimento === "sin_cambio" || impedimento === "ya_revisado") return { ok: false as const, error: "revision_no_aplica" as const };
     if (impedimento) return { ok: false as const, error: "revision_cambio" as const };
     await tx`insert into revision_cambio_compra (pago_id, gasto_id, motivo, por) values (${p.id}, (select gasto_id from pago_gasto where id = ${p.id}), ${motivo}, ${usuarioId})`;
+    return { ok: true as const };
+  });
+}
+
+/**
+ * Clasifica lo declarado sin acceso al comprobar un anticipo (21 dic 2026, 10:31): asigna una subcuenta (y su periodo,
+ * si lo requiere) a cada línea por clasificar, sin modificar lo declarado. Lo hace quien tiene acceso completo y
+ * Dirección en las dos sucursales. Al completarse, el pago del gasto y, si ya se registró, el del excedente toman su
+ * desglose real (lo pagado no cambia ni se suma de nuevo). No autoriza el excedente ni su reembolso.
+ */
+export async function clasificarDesglose(
+  sql: Sql, usuarioId: string, codigo: string,
+  d: { clave: string; lineas: { orden: number; categoria: string; periodoDesde?: string; periodoHasta?: string }[] },
+  { entorno }: { entorno: Entorno },
+): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  if (!CODIGO.test(codigo) || !CLAVE.test(d.clave)) return { ok: false, error: "no_encontrada" };
+  try {
+    return await sql.begin(async (tx) => {
+      const s = await sucursalDe(tx, usuarioId, codigo);
+      if (!s) return { ok: false as const, error: "no_encontrada" as const };
+      const [g] = await tx<{ id: string; anticipo: string; version: number; puede: boolean }[]>`
+        select g.id, a.id as anticipo, a.version, puede_clasificar_desglose(${usuarioId}, a.id) as puede
+        from gasto g join anticipo_gasto a on a.gasto_id = g.id
+        where g.clave = ${d.clave} and (g.sucursal_id = ${s.id} or g.sucursal_paga_id = ${s.id}) and egreso_visible(${usuarioId}, g.id) for update of g, a`;
+      if (!g) return { ok: false as const, error: "no_encontrada" as const };
+      if (!g.puede) return { ok: false as const, error: "sin_permiso" as const };
+      const pendientes = await tx<{ orden: number }[]>`
+        select l.orden from linea_comprobada l
+        where l.anticipo_id = ${g.anticipo} and l.categoria is null
+          and not exists (select 1 from clasificacion_linea c where c.anticipo_id = l.anticipo_id and c.orden = l.orden) order by l.orden`;
+      if (!pendientes.length) return { ok: false as const, error: "ya_clasificado" as const };
+      const fecha = /^\d{4}-\d{2}-\d{2}$/;
+      for (const p of pendientes) {
+        const l = d.lineas.find((x) => x.orden === p.orden);
+        const categoria = texto(l?.categoria ?? "");
+        if (!l || !categoria) return { ok: false as const, error: "clasificacion" as const };
+        const desde = texto(l.periodoDesde ?? ""), hasta = texto(l.periodoHasta ?? "");
+        if (!!desde !== !!hasta || (desde && (!fecha.test(desde) || !fecha.test(hasta) || desde > hasta))) return { ok: false as const, error: "periodo" as const };
+        await tx`insert into clasificacion_linea (anticipo_id, orden, categoria, periodo_desde, periodo_hasta, codigo, nombre, ruta, por)
+                 values (${g.anticipo}, ${p.orden}, ${categoria}, ${desde || null}, ${hasta || null}, '', '', '', ${usuarioId})`;
+      }
+      // Pago del gasto: lo que no es excedente, por subcuenta y periodo; con la partida solicitada que le corresponde.
+      const partidas = await partidasDe(tx, g.id, g.version);
+      const [pago] = await tx<{ id: string; desglose: string }[]>`
+        select p.id, p.desglose from anticipo_comprobado k join pago_gasto p on p.id = k.pago_id where k.anticipo_id = ${g.anticipo}`;
+      const todas = await tx<{ categoria: string; desde: string | null; hasta: string | null; importe: string; excedente: string }[]>`
+        select coalesce(l.categoria, c.categoria) as categoria, to_char(coalesce(l.periodo_desde, c.periodo_desde), 'YYYY-MM-DD') as desde,
+               to_char(coalesce(l.periodo_hasta, c.periodo_hasta), 'YYYY-MM-DD') as hasta, l.importe::text as importe, l.excedente::text as excedente
+        from linea_comprobada l left join clasificacion_linea c on c.anticipo_id = l.anticipo_id and c.orden = l.orden
+        where l.anticipo_id = ${g.anticipo} order by l.orden`;
+      const agrupar = (parte: (x: (typeof todas)[number]) => number) => {
+        const m = new Map<string, { categoria: string; periodo: Periodo | null; c: number }>();
+        for (const x of todas) {
+          const c = parte(x);
+          if (c <= 0) continue;
+          const k = `${x.categoria}|${x.desde ?? ""}|${x.hasta ?? ""}`;
+          const y = m.get(k) ?? { categoria: x.categoria, periodo: x.desde && x.hasta ? { desde: x.desde, hasta: x.hasta } : null, c: 0 };
+          y.c += c;
+          m.set(k, y);
+        }
+        return [...m.values()];
+      };
+      const c100 = (v: string) => Math.round(Number(v) * 100);
+      if (pago?.desglose === "por_clasificar") {
+        const usadas = new Set<number>();
+        const lineas: LineaLista[] = agrupar((x) => c100(x.importe) - c100(x.excedente)).map((y) => {
+          const p = partidas.find((z) => !usadas.has(z.orden) && z.categoria === y.categoria && (z.desde ?? "") === (y.periodo?.desde ?? "") && (z.hasta ?? "") === (y.periodo?.hasta ?? ""))
+                 ?? partidas.find((z) => !usadas.has(z.orden) && z.categoria === y.categoria);
+          if (p) usadas.add(p.orden);
+          return { partida: p ? p.orden : null, categoria: y.categoria, importe: (y.c / 100).toFixed(2), periodo: y.periodo, excedente: "0" };
+        });
+        await guardarDesglose(tx, pago.id, { lineas });
+      }
+      // Pago del excedente, si ya se registró: su parte de cada línea.
+      const [pe] = await tx<{ id: string }[]>`
+        select p.id from anticipo_comprobado k join pago_gasto p on p.gasto_id = k.excedente_gasto_id
+        where k.anticipo_id = ${g.anticipo} and p.desglose = 'por_clasificar'`;
+      if (pe) {
+        await guardarDesglose(tx, pe.id, { lineas: agrupar((x) => c100(x.excedente)).map((y) => ({ partida: null, categoria: y.categoria, importe: (y.c / 100).toFixed(2), periodo: y.periodo, excedente: "0" })) });
+      }
+      return { ok: true as const };
+    });
+  } catch (e) {
+    const x = errorDeDesglose(e);
+    if (x) return { ok: false, error: x };
+    throw e;
+  }
+}
+
+/** Una discrepancia entre lo declarado y lo que se clasifica queda para aclaración, con historial (no modifica nada). */
+export async function aclararDesglose(
+  sql: Sql, usuarioId: string, codigo: string, d: { clave: string; nota: string }, { entorno }: { entorno: Entorno },
+): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  if (!CODIGO.test(codigo) || !CLAVE.test(d.clave)) return { ok: false, error: "no_encontrada" };
+  const nota = texto(d.nota);
+  if (nota.length < 5 || nota.length > 300) return { ok: false, error: "motivo_aclaracion" };
+  return sql.begin(async (tx) => {
+    const s = await sucursalDe(tx, usuarioId, codigo);
+    if (!s) return { ok: false as const, error: "no_encontrada" as const };
+    const [g] = await tx<{ anticipo: string; puede: boolean; hay: boolean }[]>`
+      select a.id as anticipo, puede_clasificar_desglose(${usuarioId}, a.id) as puede,
+             exists (select 1 from linea_comprobada l where l.anticipo_id = a.id and l.descripcion is not null) as hay
+      from gasto g join anticipo_gasto a on a.gasto_id = g.id
+      where g.clave = ${d.clave} and (g.sucursal_id = ${s.id} or g.sucursal_paga_id = ${s.id}) and egreso_visible(${usuarioId}, g.id)`;
+    if (!g || !g.hay) return { ok: false as const, error: "no_encontrada" as const };
+    if (!g.puede) return { ok: false as const, error: "sin_permiso" as const };
+    await tx`insert into aclaracion_desglose (anticipo_id, nota, por) values (${g.anticipo}, ${nota}, ${usuarioId})`;
     return { ok: true as const };
   });
 }
@@ -1025,11 +1232,25 @@ const gastoRestringido = async (tx: Tx, gastoId: string) => (await tx<{ si: bool
 
 export async function solicitarGasto(
   sql: Sql, usuarioId: string, codigo: string,
-  d: CamposGasto & { pagaId: string; compraDe: string; envio: string },
+  d: CamposGasto & { pagaId: string; compraDe: string; envio: string;
+       /** Varias partidas (suman el importe; la primera es la subcuenta de la solicitud). */
+       partidas?: { categoria: string; importe: string; periodo: Periodo | null }[];
+       /** Algo más que se guarda en la misma operación (p. ej., el desglose completo de la compra). */
+       alGuardar?: (tx: Tx, gastoId: string) => Promise<void> },
   { entorno }: { entorno: Entorno },
 ): Promise<{ ok: true; clave: string } | { ok: false; error: ErrorGasto }> {
   if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
   if (!esIdentificadorValido(d.envio)) return { ok: false, error: "repetida" };
+  try {
+    return await solicitarEnTransaccion(sql, usuarioId, codigo, d);
+  } catch (e) {
+    const x = errorDeDesglose(e);
+    if (x) return { ok: false, error: x === "desglose_mezcla" || x === "desglose_aparte" ? x : x === "periodo_requerido" ? x : "categoria" };
+    throw e;
+  }
+}
+
+function solicitarEnTransaccion(sql: Sql, usuarioId: string, codigo: string, d: Parameters<typeof solicitarGasto>[3]) {
   return sql.begin(async (tx) => {
     const s = await sucursalDe(tx, usuarioId, codigo);
     if (!s) return { ok: false as const, error: "no_encontrada" as const };
@@ -1044,6 +1265,9 @@ export async function solicitarGasto(
       select tiene_permiso(${usuarioId}, 'gasto.solicitar', ${pagaId}) and tiene_permiso(${usuarioId}, 'sucursal.consultar', ${pagaId}) as ok`;
     if (!paga?.ok) return { ok: false as const, error: "sucursal_paga" as const };
     if (await subcuentaSinAcceso(tx, usuarioId, v.v.categoria, s.id, pagaId)) return { ok: false as const, error: "categoria" as const };
+    for (const p of d.partidas ?? []) {
+      if (await subcuentaSinAcceso(tx, usuarioId, p.categoria, s.id, pagaId)) return { ok: false as const, error: "categoria" as const };
+    }
     let compraDe: string | null = null;
     if (d.compraDe) {
       if (!esIdentificadorValido(d.compraDe)) return { ok: false as const, error: "compra" as const };
@@ -1058,7 +1282,15 @@ export async function solicitarGasto(
       returning id, clave`;
     await tx`insert into gasto_version (gasto_id, version, concepto, categoria, importe, proveedor, nota, registrada_por)
              values (${g.id}, 1, ${v.v.concepto}, ${v.v.categoria}, ${v.v.importe}, ${v.v.proveedor}, ${v.v.nota}, ${usuarioId})`;
-    await partidaConPeriodo(tx, g.id, 1, v.v);
+    if (d.partidas?.length) {
+      for (const [n, p] of d.partidas.entries()) {
+        await tx`insert into gasto_partida (gasto_id, version, orden, categoria, importe, periodo_desde, periodo_hasta, codigo, nombre, ruta)
+                 values (${g.id}, 1, ${n + 1}, ${p.categoria}, ${p.importe}, ${p.periodo?.desde ?? null}, ${p.periodo?.hasta ?? null}, '', '', '')`;
+      }
+    } else {
+      await partidaConPeriodo(tx, g.id, 1, v.v);
+    }
+    await d.alGuardar?.(tx, g.id);
     return { ok: true as const, clave: g.clave };
   });
 }
@@ -1339,7 +1571,8 @@ export async function registrarPago(
         if (!f.ok) return { ok: false as const, error: "fecha" as const };
       }
       if (await horaFutura(tx, g.sucursal_paga_id, pagadoEl, hora)) return { ok: false as const, error: "hora" as const };
-      const desglose = await leerDesglose(tx, g.id, v.version, i.valor, d.desglose);
+      // El excedente de un anticipo ya tiene su desglose (de la comprobación): no se captura otra vez.
+      const desglose = op.deAnticipo ? { ok: true as const, v: await desgloseDelExcedente(tx, g.id, v.version) } : await leerDesglose(tx, g.id, v.version, i.valor, d.desglose);
       if (!desglose.ok) return desglose;
       const [p] = await tx<{ id: string }[]>`
         insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, a_quien, cuenta, referencia, hora_declarada, desglose)
@@ -1401,7 +1634,7 @@ export async function registrarComprobante(
  * ligada a la original, con su propia clave). Lo autorizado se paga aparte.
  */
 export async function pedirExcedente(
-  sql: Sql, usuarioId: string, codigo: string, d: { clave: string; importeReal: string; envio: string }, { entorno }: { entorno: Entorno },
+  sql: Sql, usuarioId: string, codigo: string, d: { clave: string; importeReal: string; envio: string; desglose?: DatosDesglose }, { entorno }: { entorno: Entorno },
 ): Promise<{ ok: true; clave: string } | { ok: false; error: ErrorGasto }> {
   if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
   if (!CODIGO.test(codigo) || !CLAVE.test(d.clave)) return { ok: false, error: "no_encontrada" };
@@ -1416,12 +1649,33 @@ export async function pedirExcedente(
     where g.clave = ${d.clave} and egreso_visible(${usuarioId}, g.id)`;
   if (!g) return { ok: false, error: "no_encontrada" };
   if (!g.autorizado || g.pagado) return { ok: false, error: "no_autorizado" };
-  // Falta decidir cómo se clasifica el excedente de una compra con varias partidas (21 dic 2026).
-  const [{ n }] = await sql<{ n: number }[]>`
-    select count(*)::int as n from gasto_partida where gasto_id = ${g.id} and version = (select max(version) from gasto_version where gasto_id = ${g.id})`;
-  if (n > 1) return { ok: false, error: "excedente_varias_partidas" };
   const excedente = Math.round((Number(i.valor) - Number(g.autorizado)) * 100) / 100;
   if (excedente <= 0) return { ok: false, error: "no_excede" };
+  // Con varias partidas (21 dic 2026, 10:31): desglose de la compra completa y, en cada línea, la parte del excedente,
+  // que suma la diferencia exacta. El excedente se solicita con esas partidas y requiere su autorización antes de
+  // entregar más dinero; el desglose completo se conserva para consultar la compra.
+  const [{ version }] = await sql<{ version: number }[]>`select max(version)::int as version from gasto_version where gasto_id = ${g.id}`;
+  const partidas = await partidasDe(sql, g.id, version);
+  if (partidas.length > 1) {
+    if (!d.desglose?.lineas.length) return { ok: false, error: "excedente_varias_partidas" };
+    const r = await leerDesglose(sql, g.id, version, i.valor, d.desglose, excedente.toFixed(2));
+    if (!r.ok) return r;
+    const exc = partidasDelExcedente(partidas, r.v.lineas);
+    return solicitarGasto(sql, usuarioId, g.codigo, {
+      concepto: `Excedente de ${d.clave}: ${g.concepto}`.slice(0, 120), categoria: exc[0].categoria, importe: excedente.toFixed(2),
+      periodoDesde: exc[0].periodo?.desde, periodoHasta: exc[0].periodo?.hasta,
+      proveedor: g.proveedor ?? "", nota: `Costó ${i.valor}; autorizado ${g.autorizado}.`, pagaId: g.paga, compraDe: g.raiz, envio: d.envio,
+      partidas: exc,
+      alGuardar: async (tx, excedenteId) => {
+        for (const [n, l] of r.v.lineas.entries()) {
+          const p = l.partida !== null ? partidas.find((x) => x.orden === l.partida)! : null;
+          await tx`insert into linea_excedente_previo (excedente_gasto_id, orden, partida_orden, categoria, importe, excedente, periodo_desde, periodo_hasta, codigo, nombre, ruta)
+                   values (${excedenteId}, ${n + 1}, ${l.partida}, ${p ? p.categoria : l.categoria}, ${l.importe}, ${l.excedente},
+                           ${p ? p.desde : l.periodo?.desde ?? null}, ${p ? p.hasta : l.periodo?.hasta ?? null}, '', '', '')`;
+        }
+      },
+    }, { entorno });
+  }
   const r = await solicitarGasto(sql, usuarioId, g.codigo, {
     concepto: `Excedente de ${d.clave}: ${g.concepto}`.slice(0, 120), categoria: g.categoria, importe: excedente.toFixed(2),
     proveedor: g.proveedor ?? "", nota: `Costó ${i.valor}; autorizado ${g.autorizado}.`, pagaId: g.paga, compraDe: g.raiz, envio: d.envio,
@@ -1618,7 +1872,9 @@ export async function comprobarAnticipo(
 export async function nucleoComprobarAnticipo(
   tx: Tx, usuarioId: string, g: { id: string; sucursal_id: string; sucursal_paga_id: string; compra_de: string | null },
   d: { gastado: string; pagadoEl: string; aQuien: string; envio: string; comprobante: { tipo: "ticket" | "nota" | "factura"; folio: string | null } | { sin: string };
-       excedente: { clave: string }; desglose?: DatosDesglose },
+       excedente: { clave: string }; desglose?: DatosDesglose;
+       /** Sin acceso («Mis obligaciones», 21 dic 2026): lo que compró, sin subcuentas; queda por clasificar. */
+       declaradas?: LineaDeclarada[] },
 ): Promise<{ ok: true; cambio: string; excedente: string | null } | { ok: false; error: ErrorGasto }> {
   const i = { valor: d.gastado };
   const aQuien = d.aQuien;
@@ -1640,10 +1896,39 @@ export async function nucleoComprobarAnticipo(
   const excedente = (Math.max(gastado - entregado, 0) / 100).toFixed(2);
   let excedenteId: string | null = null;
   let excedenteClave: string | null = null;
-  // Desglose real de lo comprobado. Con varias partidas y excedente: falta decidir cómo se clasifica (21 dic 2026).
-  if (gastado > entregado && (await partidasDe(tx, g.id, a.version)).length > 1) return { ok: false as const, error: "excedente_varias_partidas" as const };
-  const desglose = await leerDesglose(tx, g.id, a.version, pagado, d.desglose);
-  if (!desglose.ok) return desglose;
+  // Desglose real de lo comprobado (21 dic 2026, 10:31). Con varias partidas, de la compra completa: la parte del
+  // excedente coincide con la diferencia exacta; el resto va al gasto original. Cada importe se suma una sola vez.
+  const partidas = await partidasDe(tx, g.id, a.version);
+  const varias = partidas.length > 1;
+  let modo: DesgloseListo["modo"];
+  let lineasOriginal: LineaLista[] = [];
+  let lineasCompra: LineaLista[] | null = null;
+  let declaradas: { descripcion: string; importe: string; excedente: string }[] | null = null;
+  if (varias && d.declaradas) {
+    declaradas = [];
+    for (const l of d.declaradas) {
+      const descripcion = texto(l.descripcion);
+      if (!descripcion && !texto(l.importe)) continue;
+      const im = leerImporte(l.importe);
+      const ex = texto(l.excedente) ? leerImporte(l.excedente) : { ok: true as const, valor: "0.00" };
+      if (descripcion.length < 2 || descripcion.length > 120 || !im.ok || Number(im.valor) <= 0) return { ok: false as const, error: "declarado" as const };
+      if (!ex.ok || Number(ex.valor) < 0 || Number(ex.valor) > Number(im.valor)) return { ok: false as const, error: "desglose_excedente" as const };
+      declaradas.push({ descripcion, importe: im.valor, excedente: ex.valor });
+    }
+    if (!declaradas.length || declaradas.length > 50) return { ok: false as const, error: "declarado" as const };
+    if (declaradas.reduce((n, l) => n + c100(l.importe), 0) !== gastado) return { ok: false as const, error: "desglose_suma" as const };
+    if (declaradas.reduce((n, l) => n + c100(l.excedente), 0) !== c100(excedente)) return { ok: false as const, error: "desglose_excedente" as const };
+    modo = "por_clasificar";
+  } else {
+    const r = await leerDesglose(tx, g.id, a.version, varias ? i.valor : pagado, d.desglose, varias ? excedente : "0");
+    if (!r.ok) return r;
+    modo = r.v.modo;
+    lineasOriginal = r.v.lineas;
+    if (varias && gastado > entregado) {
+      lineasCompra = r.v.lineas;
+      lineasOriginal = sinExcedente(r.v.lineas);
+    }
+  }
   if (gastado > entregado) {
     const [ok] = await tx<{ ok: boolean }[]>`
       select tiene_permiso(${usuarioId}, 'gasto.solicitar', ${g.sucursal_id}) and tiene_permiso(${usuarioId}, 'gasto.solicitar', ${g.sucursal_paga_id}) as ok`;
@@ -1654,24 +1939,43 @@ export async function nucleoComprobarAnticipo(
       insert into gasto (sucursal_id, sucursal_paga_id, compra_de, solicitado_por, clave_envio, numero, clave)
       values (${g.sucursal_id}, ${g.sucursal_paga_id}, ${g.compra_de ?? g.id}, ${usuarioId}, ${d.envio}, 0, '')
       returning id, clave`;
+    // Con el desglose de la compra: el excedente lleva solo su parte de cada línea (sus subcuentas reales). Sin acceso,
+    // queda la subcuenta de la compra mientras se clasifica (el reporte lo muestra «por clasificar», no como real).
+    const exc = lineasCompra ? partidasDelExcedente(partidas, lineasCompra) : null;
     await tx`insert into gasto_version (gasto_id, version, concepto, categoria, importe, proveedor, nota, registrada_por)
-             values (${x.id}, 1, ${`Excedente de ${d.excedente.clave}: ${v.concepto}`.slice(0, 120)}, ${v.categoria}, ${excedente}, ${v.proveedor},
+             values (${x.id}, 1, ${`Excedente de ${d.excedente.clave}: ${v.concepto}`.slice(0, 120)}, ${exc ? exc[0].categoria : v.categoria}, ${excedente}, ${v.proveedor},
                      ${`Anticipo entregado ${a.importe}; se pagó ${i.valor} al proveedor.`}, ${usuarioId})`;
-    // El excedente cubre el mismo periodo que la compra original.
-    const [po] = await tx<{ desde: string | null; hasta: string | null }[]>`
-      select to_char(periodo_desde, 'YYYY-MM-DD') as desde, to_char(periodo_hasta, 'YYYY-MM-DD') as hasta
-      from gasto_partida where gasto_id = ${g.id} and version = ${a.version} and orden = 1`;
-    await partidaConPeriodo(tx, x.id, 1, { categoria: v.categoria, importe: excedente,
-                                           periodo: po?.desde && po.hasta ? { desde: po.desde, hasta: po.hasta } : null });
+    if (exc) {
+      for (const [n, e] of exc.entries()) {
+        await tx`insert into gasto_partida (gasto_id, version, orden, categoria, importe, periodo_desde, periodo_hasta, codigo, nombre, ruta)
+                 values (${x.id}, 1, ${n + 1}, ${e.categoria}, ${e.importe}, ${e.periodo?.desde ?? null}, ${e.periodo?.hasta ?? null}, '', '', '')`;
+      }
+    } else {
+      // El excedente cubre el mismo periodo que la compra original.
+      const [po] = await tx<{ desde: string | null; hasta: string | null }[]>`
+        select to_char(periodo_desde, 'YYYY-MM-DD') as desde, to_char(periodo_hasta, 'YYYY-MM-DD') as hasta
+        from gasto_partida where gasto_id = ${g.id} and version = ${a.version} and orden = 1`;
+      await partidaConPeriodo(tx, x.id, 1, { categoria: v.categoria, importe: excedente,
+                                             periodo: po?.desde && po.hasta ? { desde: po.desde, hasta: po.hasta } : null });
+    }
     excedenteId = x.id;
     excedenteClave = x.clave;
   }
   const [p] = await tx<{ id: string }[]>`
     insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, a_quien, desglose)
-    values (${g.id}, ${a.version}, 'anticipo', ${pagado}, ${d.pagadoEl}, ${usuarioId}, ${usuarioId}, ${aQuien || null}, ${desglose.v.modo}) returning id`;
-  await guardarDesglose(tx, p.id, desglose.v);
+    values (${g.id}, ${a.version}, 'anticipo', ${pagado}, ${d.pagadoEl}, ${usuarioId}, ${usuarioId}, ${aQuien || null}, ${modo}) returning id`;
+  await guardarDesglose(tx, p.id, { lineas: lineasOriginal });
   await tx`insert into anticipo_comprobado (anticipo_id, gastado, cambio, excedente, pago_id, excedente_gasto_id)
            values (${a.id}, ${i.valor}, ${cambio}, ${excedente}, ${p.id}, ${excedenteId})`;
+  // El desglose completo de la compra se conserva para consultarla.
+  for (const [n, l] of (lineasCompra ?? []).entries()) {
+    await tx`insert into linea_comprobada (anticipo_id, orden, importe, excedente, partida_orden, categoria, periodo_desde, periodo_hasta)
+             values (${a.id}, ${n + 1}, ${l.importe}, ${l.excedente}, ${l.partida}, ${l.partida !== null ? partidas.find((x) => x.orden === l.partida)!.categoria : l.categoria},
+                     ${l.periodo?.desde ?? null}, ${l.periodo?.hasta ?? null})`;
+  }
+  for (const [n, l] of (declaradas ?? []).entries()) {
+    await tx`insert into linea_comprobada (anticipo_id, orden, descripcion, importe, excedente) values (${a.id}, ${n + 1}, ${l.descripcion}, ${l.importe}, ${l.excedente})`;
+  }
   await guardarComprobante(tx, usuarioId, g.id, d.comprobante);
   return { ok: true as const, cambio, excedente: excedenteClave };
 }

@@ -74,7 +74,7 @@ test("desglose real al pagar y revisión del cambio en lo comprado", async ({ pa
   await expect(g.getByTestId("desglose-confirmo")).toHaveCount(0);
   await g.getByTestId("desglose-partida-1").fill("480");
   await g.getByTestId("agregar-subcuenta-desglose").click();
-  await g.getByLabel("Subcuenta que no estaba en lo solicitado").selectOption({ label: "Otros (de prueba)" });
+  await g.getByLabel("Subcuenta que no estaba en lo solicitado").selectOption({ label: "00.01.05 · Categorías de prueba › Otros (de prueba)" });
   await g.getByTestId("desglose-nueva-1").getByLabel("Importe").fill("200");
   await g.getByRole("button", { name: "Registrar pago" }).click();
   await expect(page.getByText("El desglose real debe sumar exactamente lo pagado.")).toBeVisible();

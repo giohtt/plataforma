@@ -3,8 +3,8 @@ import { leerImporte } from "@/lib/datos-turno";
 import type { LugarAnticipo } from "@/lib/datos-gasto";
 import type { Entorno } from "@/lib/entorno";
 import {
-  leerComprobante, nucleoComprobarAnticipo, nucleoConfirmarAnticipo, nucleoConfirmarReembolso, nucleoRecibirCambio,
-  type DatosComprobante, type ErrorGasto, type OrigenPago,
+  desgloseDelExcedente, guardarDesglose, leerComprobante, nucleoComprobarAnticipo, nucleoConfirmarAnticipo, nucleoConfirmarReembolso, nucleoRecibirCambio,
+  type DatosComprobante, type ErrorGasto, type LineaDeclarada, type OrigenPago,
 } from "@/lib/gastos";
 import { esIdentificadorValido } from "@/lib/permisos";
 
@@ -48,6 +48,10 @@ export type Obligacion = {
   desde: string;
   hoy: string;
   avisos: { en: Date; nota: string; revision: { en: Date; nota: string } | null }[];
+  /** La compra tiene varias partidas (21 dic 2026, 10:31): se declara qué se compró, sin ver el catálogo. */
+  variasPartidas: boolean;
+  /** Quien clasifica pidió una aclaración sobre lo declarado (sin mostrar su nota, que puede tener datos restringidos). */
+  aclaracionPendiente: boolean;
 };
 
 type Fila = {
@@ -56,7 +60,7 @@ type Fila = {
   quien_recibe: string | null; reembolso_beneficiario: string | null; reembolso_recibido: boolean | null; reembolso_por: string | null;
   comprobar_antes: Date | null; devolver_antes: Date | null; vencido: boolean; desde: string; hoy: string; responsable: boolean;
   excedente: string | null; excedente_gasto: string | null; excedente_decision: "autorizado" | "rechazado" | null; excedente_autorizado: string | null;
-  excedente_pagado: boolean; clave: string;
+  excedente_pagado: boolean; clave: string; varias: boolean; aclaracion: boolean;
 };
 
 /**
@@ -78,7 +82,9 @@ async function filas(db: Sql | Tx, usuarioId: string, referencia: string | null,
            case when k.excedente > 0 then k.excedente::text end as excedente, k.excedente_gasto_id as excedente_gasto,
            (select d.decision from decision_gasto d where d.gasto_id = k.excedente_gasto_id order by d.version desc, d.en desc limit 1) as excedente_decision,
            (select d.importe::text from decision_gasto d where d.gasto_id = k.excedente_gasto_id and d.decision = 'autorizado' order by d.version desc limit 1) as excedente_autorizado,
-           exists (select 1 from pago_gasto x where x.gasto_id = k.excedente_gasto_id) as excedente_pagado, g.clave
+           exists (select 1 from pago_gasto x where x.gasto_id = k.excedente_gasto_id) as excedente_pagado, g.clave,
+           (select count(*) from gasto_partida gp where gp.gasto_id = a.gasto_id and gp.version = a.version) > 1 as varias,
+           exists (select 1 from aclaracion_desglose x where x.anticipo_id = a.id) as aclaracion
     from obligacion o
     left join anticipo_gasto a on a.id = o.anticipo_id
     left join anticipo_comprobado k on k.anticipo_id = a.id
@@ -101,7 +107,7 @@ function aObligacion(f: Fila, usuarioId: string, avisos: Obligacion["avisos"]): 
   const base = {
     referencia: f.referencia, importe: f.importe, entregadoEn: f.en, sucursalPaga: f.sucursal, lugar: f.lugar,
     comprobarAntes: null as Date | null, devolverAntes: null as Date | null, vencido: false, desde: f.desde, hoy: f.hoy, avisos, pendiente: null as string | null,
-    excedente: f.excedente,
+    excedente: f.excedente, variasPartidas: Boolean(f.varias), aclaracionPendiente: Boolean(f.aclaracion),
   };
   if (!f.anticipo) {
     if (f.reembolso_beneficiario !== usuarioId || f.reembolso_recibido) return null;
@@ -182,7 +188,9 @@ export async function confirmarRecepcionObligacion(sql: Sql, usuarioId: string, 
 
 export async function comprobarObligacion(
   sql: Sql, usuarioId: string, referencia: string,
-  d: { gastado: string; pagadoEl: string; aQuien: string; envio: string; cubrio: string } & DatosComprobante,
+  d: { gastado: string; pagadoEl: string; aQuien: string; envio: string; cubrio: string;
+       /** Con varias partidas (21 dic 2026, 10:31): lo que compró, sin ver el catálogo; queda por clasificar. */
+       declaradas?: LineaDeclarada[] } & DatosComprobante,
   { entorno }: { entorno: Entorno },
 ): Promise<{ ok: true; cambio: string; excedente: string } | { ok: false; error: ErrorObligacion }> {
   if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
@@ -208,7 +216,7 @@ export async function comprobarObligacion(
       const excedente = (Math.max(c100(i.valor) - c100(f.importe), 0) / 100).toFixed(2);
       if (c100(excedente) > 0 && (!d.cubrio || c100(d.cubrio) !== c100(excedente))) return { ok: false as const, error: "confirmar_excedente" as const };
       const r = await nucleoComprobarAnticipo(tx, usuarioId, await gastoInterno(tx, f.gasto),
-        { gastado: i.valor, pagadoEl: d.pagadoEl, aQuien, envio: d.envio, comprobante: c.v!, excedente: { clave: f.clave } });
+        { gastado: i.valor, pagadoEl: d.pagadoEl, aQuien, envio: d.envio, comprobante: c.v!, excedente: { clave: f.clave }, declaradas: d.declaradas });
       return r.ok ? { ok: true as const, cambio: r.cambio, excedente } : r;
     });
   } catch (e) {
@@ -263,8 +271,11 @@ export async function registrarExcedenteObligacion(sql: Sql, usuarioId: string, 
       where k.anticipo_id = ${f.anticipo} for update of e`;
     if (!x) return { ok: false as const, error: "no_autorizado" as const };
     if (!x.puede) return { ok: false as const, error: "sin_permiso" as const };
-    await tx`insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por)
-             values (${x.id}, ${x.version}, 'dinero_personal', ${x.importe}, ${x.pagado_el}, ${usuarioId}, ${usuarioId})`;
+    // Su desglose viene de la comprobación (por clasificar, clasificado o sus partidas reales): no se captura aquí.
+    const desglose = await desgloseDelExcedente(tx, x.id, x.version);
+    const [p] = await tx<{ id: string }[]>`insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, desglose)
+             values (${x.id}, ${x.version}, 'dinero_personal', ${x.importe}, ${x.pagado_el}, ${usuarioId}, ${usuarioId}, ${desglose.modo}) returning id`;
+    await guardarDesglose(tx, p.id, desglose);
     return { ok: true as const };
   });
 }

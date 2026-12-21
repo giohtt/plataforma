@@ -5,12 +5,12 @@ import { useActionState, useState } from "react";
 import {
   accionComprobarAnticipo, accionConfirmarAnticipo, accionConfirmarReembolso, accionCorregirGasto, accionDecidirReembolso, accionPagarReembolso, accionPresentarReembolso, accionDecidirGasto, accionEntregarAnticipo, accionPedirExcedente,
   accionRecibirCambioAnticipo, accionRegistrarComprobante, accionRegistrarGastoPagado, accionRegistrarPago, accionSolicitarGasto, type EstadoGasto,
-  accionRevisarGasto, accionRelacionarDiferencia, accionCompraDividida, accionAmpliarPlazo, accionRevisarCambio,
+  accionRevisarGasto, accionRelacionarDiferencia, accionCompraDividida, accionAmpliarPlazo, accionRevisarCambio, accionClasificarDesglose, accionAclararDesglose,
 } from "@/app/acciones-gastos";
 import {
   NOMBRE_ORIGEN, NOMBRE_RESULTADO_REVISION, REVISION_CON_MOTIVO, type AsuntoRevision, type LugarAnticipo, type OrigenPago, type OrigenReembolso, type ResultadoRevision,
 } from "@/lib/datos-gasto";
-import type { Categoria, OpcionesGastoPagado, PartidaSolicitada, SucursalOpcion } from "@/lib/gastos";
+import type { Categoria, LineaCompra, OpcionesGastoPagado, PartidaSolicitada, SucursalOpcion } from "@/lib/gastos";
 
 function ErrorCampo({ estado, campo }: { estado: EstadoGasto; campo: string }) {
   const e = estado?.errores?.[campo];
@@ -232,13 +232,18 @@ const MAS_SUBCUENTAS = [1, 2, 3];
  * solicitado y se confirma contra el comprobante (se puede ajustar). Importe distinto: se captura, sin propuesta. Una
  * subcuenta que no estaba en lo solicitado queda «Cambio en lo comprado · por revisar».
  */
-function CamposDesglose({ estado, partidas, subcuentas, importe }: { estado: EstadoGasto; partidas: PartidaSolicitada[]; subcuentas: Categoria[]; importe: string }) {
+function CamposDesglose({ estado, partidas, subcuentas, importe, excedente = "0" }: {
+  estado: EstadoGasto; partidas: PartidaSolicitada[]; subcuentas: Categoria[]; importe: string;
+  /** Si costó más que lo autorizado o entregado: la parte de cada línea que es excedente (suma la diferencia exacta). */
+  excedente?: string;
+}) {
   const solicitado = partidas.reduce((n, p) => n + centavos(p.importe), 0);
-  const mismo = Number.isFinite(centavos(importe)) && centavos(importe) === solicitado;
+  const conExcedente = centavos(excedente) > 0;
+  const mismo = !conExcedente && Number.isFinite(centavos(importe)) && centavos(importe) === solicitado;
   const [extra, setExtra] = useState(() => MAS_SUBCUENTAS.filter((i) => estado?.valores?.[`desglose_n_${i}_categoria`] || estado?.valores?.[`desglose_n_${i}_importe`]).length);
   const [nuevas, setNuevas] = useState<Record<number, string>>(() => Object.fromEntries(MAS_SUBCUENTAS.map((i) => [i, estado?.valores?.[`desglose_n_${i}_categoria`] ?? ""])));
   // Lo enviado vuelve al formulario tras un error, mientras el importe sea el mismo que se envió.
-  const enviado = estado?.valores?.importe ?? estado?.valores?.gastado;
+  const enviado = estado?.valores?.importe ?? estado?.valores?.gastado ?? estado?.valores?.importeReal;
   const v = (c: string) => (enviado === importe ? estado?.valores?.[c] : undefined);
   if (partidas.length < 2) return null;
   return (
@@ -247,7 +252,8 @@ function CamposDesglose({ estado, partidas, subcuentas, importe }: { estado: Est
       <p className="sub" data-testid="desglose-indicacion">
         {mismo ? "Es el mismo importe solicitado: revisa la propuesta contra el comprobante, ajústala si hace falta y confírmala."
           : "El importe es distinto de lo solicitado: captura cuánto fue a cada subcuenta según el comprobante. No se reparte en forma proporcional."}
-        {" "}Debe sumar exactamente lo pagado. Deja en cero lo que no se compró.
+        {" "}Debe sumar exactamente {conExcedente ? "lo que costó la compra completa" : "lo pagado"}. Deja en cero lo que no se compró.
+        {conExcedente ? ` Señala en cada línea qué parte es excedente: entre todas, exactamente ${pesosMx((centavos(excedente) / 100).toFixed(2))}. Cada importe se suma una sola vez.` : ""}
       </p>
       {partidas.map((p) => (
         <div className="campo" key={`${p.orden}-${mismo ? "p" : "c"}-${enviado === importe ? "e" : "n"}`}>
@@ -256,7 +262,13 @@ function CamposDesglose({ estado, partidas, subcuentas, importe }: { estado: Est
             <input id={`desglose-p-${p.orden}`} name={`desglose_p_${p.orden}`} inputMode="decimal" data-testid={`desglose-partida-${p.orden}`}
                    defaultValue={v(`desglose_p_${p.orden}`) ?? (mismo ? p.importe : "")} />
           </div>
-          <span className="sub">Solicitado: {pesosMx(p.importe)}</span>
+          <span className="sub">Solicitado: {pesosMx(p.importe)}. Si cambian los precios de lo mismo, registra lo real: se muestra la variación.</span>
+          {conExcedente ? (
+            <div className="importe"><span aria-hidden="true">De esto, excedente $</span>
+              <input aria-label={`Parte del excedente: ${p.codigo}`} name={`desglose_x_${p.orden}`} inputMode="decimal" data-testid={`desglose-excedente-${p.orden}`}
+                     defaultValue={v(`desglose_x_${p.orden}`) ?? ""} />
+            </div>
+          ) : null}
         </div>
       ))}
       {MAS_SUBCUENTAS.filter((i) => i <= extra).map((i) => {
@@ -278,6 +290,14 @@ function CamposDesglose({ estado, partidas, subcuentas, importe }: { estado: Est
                 <input id={`desglose-n-${i}-importe`} name={`desglose_n_${i}_importe`} inputMode="decimal" defaultValue={v(`desglose_n_${i}_importe`) ?? ""} />
               </div>
             </div>
+            {conExcedente ? (
+              <div className="campo">
+                <label htmlFor={`desglose-n-${i}-excedente`}>De esto, excedente</label>
+                <div className="importe"><span aria-hidden="true">$</span>
+                  <input id={`desglose-n-${i}-excedente`} name={`desglose_n_${i}_excedente`} inputMode="decimal" defaultValue={v(`desglose_n_${i}_excedente`) ?? ""} />
+                </div>
+              </div>
+            ) : null}
             {sub?.requierePeriodo ? (
               <>
                 <div className="campo">
@@ -413,10 +433,14 @@ export function FormularioComprobante({ codigo, clave }: { codigo: string; clave
 }
 
 /** Costó más de lo autorizado: pedir autorización por el excedente (una solicitud ligada a la misma compra). */
-export function FormularioExcedente({ codigo, clave, autorizado }: { codigo: string; clave: string; autorizado: string }) {
+export function FormularioExcedente({ codigo, clave, autorizado, partidas = [], subcuentas = [] }: {
+  codigo: string; clave: string; autorizado: string; partidas?: PartidaSolicitada[]; subcuentas?: Categoria[];
+}) {
   const [estado, accion, enviando] = useActionState(accionPedirExcedente, null);
   const [envio] = useState(() => crypto.randomUUID());
   const [abierto, setAbierto] = useState(false);
+  const [importeReal, setImporteReal] = useState(estado?.valores?.importeReal ?? "");
+  const exc = centavos(importeReal) - centavos(autorizado);
   if (!abierto && !estado) return <button className="boton" type="button" onClick={() => setAbierto(true)} data-testid="abrir-excedente">¿Costó más? Pedir autorización por el excedente</button>;
   return (
     <form action={accion} className="formulario" noValidate key={estado?.intento ?? 0} data-testid="formulario-excedente">
@@ -427,11 +451,12 @@ export function FormularioExcedente({ codigo, clave, autorizado }: { codigo: str
       <div className="campo">
         <label htmlFor="importeReal">Cuánto cuesta en realidad</label>
         <div className="importe"><span aria-hidden="true">$</span>
-          <input id="importeReal" name="importeReal" inputMode="decimal" defaultValue={estado?.valores?.importeReal ?? ""} aria-invalid={estado?.errores?.importeReal ? true : undefined} />
+          <input id="importeReal" name="importeReal" inputMode="decimal" value={importeReal} onChange={(e) => setImporteReal(e.target.value)} aria-invalid={estado?.errores?.importeReal ? true : undefined} />
         </div>
-        <span className="sub">Se pide autorización solo por lo que pase de {autorizado}, como parte de la misma compra. Lo autorizado se paga aparte.</span>
+        <span className="sub">Se pide autorización solo por lo que pase de {pesosMx(autorizado)}, como parte de la misma compra. Lo autorizado se paga aparte.</span>
         <ErrorCampo estado={estado} campo="importeReal" />
       </div>
+      {exc > 0 ? <CamposDesglose estado={estado} partidas={partidas} subcuentas={subcuentas} importe={importeReal} excedente={(exc / 100).toFixed(2)} /> : null}
       <button className="boton boton-principal" type="submit" disabled={enviando}>Pedir autorización por el excedente</button>
     </form>
   );
@@ -575,7 +600,8 @@ export function FormularioComprobarAnticipo({ codigo, clave, entregado, proveedo
         <input id="aQuien-anticipo" name="aQuien" maxLength={120} defaultValue={estado?.valores?.aQuien ?? proveedor ?? ""} aria-invalid={estado?.errores?.aQuien ? true : undefined} />
         <ErrorCampo estado={estado} campo="aQuien" />
       </div>
-      <CamposDesglose estado={estado} partidas={partidas} subcuentas={subcuentas} importe={gastado} />
+      <CamposDesglose estado={estado} partidas={partidas} subcuentas={subcuentas} importe={gastado}
+        excedente={diferencia !== null && diferencia > 0 ? diferencia.toFixed(2) : "0"} />
       <CamposComprobante estado={estado} opcional={false} />
       <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Registrando…" : "Comprobar anticipo"}</button>
     </form>
@@ -938,6 +964,72 @@ export function FormularioRevisionCambio({ codigo, clave }: { codigo: string; cl
         <ErrorCampo estado={estado} campo="motivo" />
       </div>
       <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Guardando…" : "Dar por revisado"}</button>
+    </form>
+  );
+}
+
+/**
+ * Clasificación de lo declarado sin acceso (21 dic 2026, 10:31): una subcuenta por línea, sin modificar lo declarado.
+ * No autoriza el excedente ni su reembolso.
+ */
+export function FormularioClasificarDesglose({ codigo, clave, lineas, subcuentas }: { codigo: string; clave: string; lineas: LineaCompra[]; subcuentas: Categoria[] }) {
+  const [estado, accion, enviando] = useActionState(accionClasificarDesglose, null);
+  const pendientes = lineas.filter((l) => !l.codigo);
+  const [elegidas, setElegidas] = useState<Record<number, string>>(() => Object.fromEntries(pendientes.map((l) => [l.orden, estado?.valores?.[`clasificar_${l.orden}_categoria`] ?? ""])));
+  return (
+    <form action={accion} className="formulario" noValidate key={estado?.intento ?? 0} data-testid="formulario-clasificar">
+      <Aviso estado={estado} />
+      <input type="hidden" name="codigo" value={codigo} />
+      <input type="hidden" name="clave" value={clave} />
+      <h3>Clasificar lo declarado</h3>
+      {pendientes.map((l) => {
+        const sub = subcuentas.find((c) => c.clave === elegidas[l.orden]);
+        return (
+          <div className="campos-fila" key={l.orden} data-testid={`clasificar-${l.orden}`}>
+            <div className="campo">
+              <label htmlFor={`clasificar-${l.orden}`}>«{l.descripcion}» · {pesosMx(l.importe)}{Number(l.excedente) > 0 ? ` (de su bolsillo ${pesosMx(l.excedente)})` : ""}</label>
+              <select id={`clasificar-${l.orden}`} name={`clasificar_${l.orden}_categoria`} value={elegidas[l.orden]} onChange={(e) => setElegidas({ ...elegidas, [l.orden]: e.target.value })}>
+                <option value="">Elige la subcuenta…</option>
+                {subcuentas.map((c) => <option key={c.clave} value={c.clave}>{c.nombre}{c.requierePeriodo ? " · requiere periodo" : ""}</option>)}
+              </select>
+            </div>
+            {sub?.requierePeriodo ? (
+              <>
+                <div className="campo">
+                  <label htmlFor={`clasificar-${l.orden}-desde`}>Periodo: desde</label>
+                  <input id={`clasificar-${l.orden}-desde`} name={`clasificar_${l.orden}_desde`} type="date" defaultValue={estado?.valores?.[`clasificar_${l.orden}_desde`] ?? ""} />
+                </div>
+                <div className="campo">
+                  <label htmlFor={`clasificar-${l.orden}-hasta`}>Hasta</label>
+                  <input id={`clasificar-${l.orden}-hasta`} name={`clasificar_${l.orden}_hasta`} type="date" defaultValue={estado?.valores?.[`clasificar_${l.orden}_hasta`] ?? ""} />
+                </div>
+              </>
+            ) : null}
+          </div>
+        );
+      })}
+      <ErrorCampo estado={estado} campo="clasificacion" />
+      <p className="sub">No modifica lo declarado ni lo pagado; tampoco autoriza el excedente ni su reembolso. Si algo no coincide, pide una aclaración.</p>
+      <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Guardando…" : "Guardar clasificación"}</button>
+    </form>
+  );
+}
+
+/** Una discrepancia entre lo declarado y lo que se clasifica queda para aclaración, con historial. */
+export function FormularioAclararDesglose({ codigo, clave }: { codigo: string; clave: string }) {
+  const [estado, accion, enviando] = useActionState(accionAclararDesglose, null);
+  return (
+    <form action={accion} className="formulario" noValidate key={estado?.intento ?? 0} data-testid="formulario-aclarar">
+      <Aviso estado={estado} />
+      <input type="hidden" name="codigo" value={codigo} />
+      <input type="hidden" name="clave" value={clave} />
+      <div className="campo">
+        <label htmlFor="nota-aclaracion">Pedir aclaración (queda en el historial)</label>
+        <textarea id="nota-aclaracion" name="nota" rows={2} maxLength={300} defaultValue={estado?.valores?.nota ?? ""} />
+        <span className="sub">Quien lo declaró solo ve que hay una aclaración pendiente, no esta nota.</span>
+        <ErrorCampo estado={estado} campo="nota" />
+      </div>
+      <button className="boton" type="submit" disabled={enviando}>Pedir aclaración</button>
     </form>
   );
 }

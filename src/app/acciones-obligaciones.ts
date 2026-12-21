@@ -22,6 +22,9 @@ const PROPIOS: Partial<Record<ErrorObligacion, string>> = {
   nota: "Escribe la nota (de 5 a 300 caracteres).",
   confirmar_excedente: "Confirma la diferencia exacta que cubriste con dinero personal.",
   no_responsable: "Para recibir el cambio debes ser la responsable vigente de ese lugar en el turno abierto (sin cambio de turno en curso).",
+  desglose_falta: "Registra qué compraste: una línea por cosa, con su importe.",
+  desglose_suma: "Las líneas de lo que compraste deben sumar exactamente lo que pagaste al proveedor.",
+  desglose_excedente: "Lo que pusiste de tu bolsillo, por línea, debe sumar exactamente la diferencia con el anticipo.",
 };
 const CAMPO: Partial<Record<ErrorObligacion, string>> = {
   importe: "importe", fecha: "pagadoEl", a_quien: "aQuien", comprobante: "tipo", folio: "folio", motivo: "motivoSin", nota: "nota", cambio: "importe",
@@ -57,9 +60,19 @@ export async function accionComprobarObligacion(previo: EstadoGasto, datos: Form
   const ref = leer("referencia", 12);
   const valores = { gastado: leer("gastado", 20), pagadoEl: leer("pagadoEl", 10), aQuien: leer("aQuien", 200), tipo: leer("tipo", 12), folio: leer("folio", 80),
                     motivoSin: leer("motivoSin", 400), cubrio: leer("cubrio", 20) };
-  const r = await comprobarObligacion(sql, sesion.usuarioId, ref, { ...valores, envio: leer("envio", 40) }, { entorno: leerEntorno() });
+  // Con varias partidas: lo que compró, sin catálogo (descripción, importe y lo que puso de su bolsillo).
+  const declaradas: { descripcion: string; importe: string; excedente: string }[] = [];
+  const extra: Record<string, string> = {};
+  for (let i = 1; i <= 8; i++) {
+    const l = { descripcion: leer(`declarada_${i}_descripcion`, 200), importe: leer(`declarada_${i}_importe`, 20), excedente: leer(`declarada_${i}_excedente`, 20) };
+    Object.assign(extra, { [`declarada_${i}_descripcion`]: l.descripcion, [`declarada_${i}_importe`]: l.importe, [`declarada_${i}_excedente`]: l.excedente });
+    if (l.descripcion || l.importe) declaradas.push(l);
+  }
+  const r = await comprobarObligacion(sql, sesion.usuarioId, ref, { ...valores, envio: leer("envio", 40), declaradas: leer("varias", 4) === "si" ? declaradas : undefined },
+    { entorno: leerEntorno() });
   if (r.ok) redirect(`/obligaciones?aviso=${Number(r.cambio) > 0 ? "comprobado_cambio" : Number(r.excedente) > 0 ? "comprobado_excedente" : "comprobado"}#${ref}`);
-  return conError(r.error, valores, (previo?.intento ?? 0) + 1, { importe: "gastado", confirmar_excedente: "cubrio" });
+  return conError(r.error, { ...valores, ...extra }, (previo?.intento ?? 0) + 1,
+    { importe: "gastado", confirmar_excedente: "cubrio", declarado: "declaradas", desglose_suma: "declaradas", desglose_excedente: "declaradas", desglose_falta: "declaradas" });
 }
 
 export async function accionRecibirCambioObligacion(previo: EstadoGasto, datos: FormData): Promise<EstadoGasto> {
