@@ -47,7 +47,7 @@ export type ErrorGasto =
   | "restringido_pendiente" | "periodo" | "periodo_requerido"
   | "desglose" | "desglose_falta" | "desglose_suma" | "desglose_confirmar" | "desglose_restringida" | "desglose_mezcla" | "desglose_aparte"
   | "excedente_varias_partidas" | "revision_cambio"
-  | "desglose_excedente" | "desglose_por_clasificar" | "declarado" | "clasificacion" | "ya_clasificado" | "motivo_aclaracion";
+  | "desglose_excedente" | "desglose_por_clasificar" | "declarado" | "clasificacion" | "ya_clasificado" | "motivo_aclaracion" | "pregunta" | "pregunta_restringida";
 
 
 
@@ -516,7 +516,10 @@ export type DetalleGasto = {
    * excedente antes de pagar. Cada línea con la parte que fue excedente; lo declarado sin acceso, con su clasificación.
    */
   desgloseCompra: { origen: "comprobacion" | "excedente_previo"; lineas: LineaCompra[]; porClasificar: boolean;
-                    aclaraciones: { nota: string; por: string; en: Date }[] } | null;
+                    /** Notas internas: solo para quien tiene acceso (quien declaró no las ve). */
+                    notasInternas: { nota: string; por: string; en: Date }[];
+                    /** Preguntas a quien declaró, sobre su propia declaración, con su respuesta (no reemplaza lo declarado). */
+                    preguntas: { orden: number | null; pregunta: string; por: string; en: Date; respuesta: { texto: string; en: Date } | null }[] } | null;
   puedeClasificar: boolean;
   /** Subcuentas que esta persona puede asignar al clasificar (del mismo tipo que el gasto). */
   subcuentasClasificar: Categoria[];
@@ -783,16 +786,22 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
       from linea_comprobada l left join clasificacion_linea c on c.anticipo_id = l.anticipo_id and c.orden = l.orden left join usuario u on u.id = c.por
       where l.anticipo_id = ${ant.id} order by l.orden`;
     if (lc.length) {
-      const aclaraciones = await sql<{ nota: string; por: string; en: Date }[]>`
-        select x.nota, u.nombre as por, x.en from aclaracion_desglose x join usuario u on u.id = x.por where x.anticipo_id = ${ant.id} order by x.en`;
-      desgloseCompra = { origen: "comprobacion", lineas: lc.map(deLinea), porClasificar: lc.some((l) => !l.codigo), aclaraciones: [...aclaraciones] };
+      const notasInternas = await sql<{ nota: string; por: string; en: Date }[]>`
+        select x.nota, u.nombre as por, x.en from nota_interna_desglose x join usuario u on u.id = x.por where x.anticipo_id = ${ant.id} order by x.en`;
+      const preguntas = await sql<{ orden: number | null; pregunta: string; por: string; en: Date; respuesta: { texto: string; en: string } | null }[]>`
+        select q.orden, q.pregunta, u.nombre as por, q.en,
+               case when r.pregunta_id is not null then json_build_object('texto', r.respuesta, 'en', r.en) end as respuesta
+        from pregunta_desglose q join usuario u on u.id = q.por left join respuesta_desglose r on r.pregunta_id = q.id
+        where q.anticipo_id = ${ant.id} order by q.en`;
+      desgloseCompra = { origen: "comprobacion", lineas: lc.map(deLinea), porClasificar: lc.some((l) => !l.codigo), notasInternas: [...notasInternas],
+                         preguntas: preguntas.map((q) => ({ ...q, respuesta: q.respuesta ? { texto: q.respuesta.texto, en: new Date(q.respuesta.en) } : null })) };
     }
   } else {
     const lp = await sql<({ desde: string | null; hasta: string | null; por: string | null; clasificadaEn: Date | null } & Omit<LineaCompra, "periodo" | "clasificada">)[]>`
       select orden, null as descripcion, importe::text as importe, excedente::text as excedente, codigo, ruta,
              to_char(periodo_desde, 'YYYY-MM-DD') as desde, to_char(periodo_hasta, 'YYYY-MM-DD') as hasta, null as por, null as "clasificadaEn"
       from linea_excedente_previo where excedente_gasto_id = ${g.id} order by orden`;
-    if (lp.length) desgloseCompra = { origen: "excedente_previo", lineas: lp.map(deLinea), porClasificar: false, aclaraciones: [] };
+    if (lp.length) desgloseCompra = { origen: "excedente_previo", lineas: lp.map(deLinea), porClasificar: false, notasInternas: [], preguntas: [] };
   }
   const puedeClasificar = Boolean(desgloseCompra?.porClasificar && ant?.puede);
   const subcuentasClasificar = puedeClasificar ? await categoriasPara(sql, usuarioId, g.id, g.sucursalId, g.pagaId) : [];
@@ -990,14 +999,21 @@ export async function clasificarDesglose(
   }
 }
 
-/** Una discrepancia entre lo declarado y lo que se clasifica queda para aclaración, con historial (no modifica nada). */
+/**
+ * Aclaraciones de lo declarado sin acceso (21 dic 2026, 11:24). Las hace quien puede clasificar; no modifican nada.
+ *   - Nota interna: solo para quien tiene acceso.
+ *   - Pregunta: concreta, sobre la propia declaración (puede señalar una línea); la ve y la responde quien declaró, así
+ *     que no puede mencionar subcuentas, cuentas ni claves de egresos.
+ */
 export async function aclararDesglose(
-  sql: Sql, usuarioId: string, codigo: string, d: { clave: string; nota: string }, { entorno }: { entorno: Entorno },
+  sql: Sql, usuarioId: string, codigo: string, d: { clave: string; tipo: "nota" | "pregunta"; texto: string; orden?: number | null },
+  { entorno }: { entorno: Entorno },
 ): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
   if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
   if (!CODIGO.test(codigo) || !CLAVE.test(d.clave)) return { ok: false, error: "no_encontrada" };
-  const nota = texto(d.nota);
-  if (nota.length < 5 || nota.length > 300) return { ok: false, error: "motivo_aclaracion" };
+  if (d.tipo !== "nota" && d.tipo !== "pregunta") return { ok: false, error: "pregunta" };
+  const t = texto(d.texto);
+  if (t.length < 5 || t.length > 300) return { ok: false, error: d.tipo === "nota" ? "motivo_aclaracion" : "pregunta" };
   return sql.begin(async (tx) => {
     const s = await sucursalDe(tx, usuarioId, codigo);
     if (!s) return { ok: false as const, error: "no_encontrada" as const };
@@ -1008,7 +1024,24 @@ export async function aclararDesglose(
       where g.clave = ${d.clave} and (g.sucursal_id = ${s.id} or g.sucursal_paga_id = ${s.id}) and egreso_visible(${usuarioId}, g.id)`;
     if (!g || !g.hay) return { ok: false as const, error: "no_encontrada" as const };
     if (!g.puede) return { ok: false as const, error: "sin_permiso" as const };
-    await tx`insert into aclaracion_desglose (anticipo_id, nota, por) values (${g.anticipo}, ${nota}, ${usuarioId})`;
+    if (d.tipo === "nota") {
+      await tx`insert into nota_interna_desglose (anticipo_id, nota, por) values (${g.anticipo}, ${t}, ${usuarioId})`;
+      return { ok: true as const };
+    }
+    const orden = d.orden ?? null;
+    if (orden !== null && !(await tx`select 1 from linea_comprobada where anticipo_id = ${g.anticipo} and orden = ${orden} and descripcion is not null`).length) {
+      return { ok: false as const, error: "pregunta" as const };
+    }
+    // La pregunta la lee quien no tiene acceso: no menciona subcuentas, cuentas, grupos ni claves de egresos.
+    const bajo = t.toLowerCase();
+    const [{ revela }] = await tx<{ revela: boolean }[]>`
+      select exists (
+        select 1 from (select s.nombre, s.codigo from categoria_gasto s join catalogo_cuenta cu on cu.id = s.cuenta_id where cu.restringida
+                       union select cu.nombre, cu.codigo from catalogo_cuenta cu where cu.restringida
+                       union select g.nombre, g.codigo from catalogo_grupo g where exists (select 1 from catalogo_cuenta cu where cu.grupo_id = g.id and cu.restringida)) x
+        where position(lower(x.nombre) in ${bajo}) > 0 or (length(x.codigo) > 2 and position(lower(x.codigo) in ${bajo}) > 0)) as revela`;
+    if (revela || /\b[A-Z0-9]{2,6}-G\d+\b/i.test(t)) return { ok: false as const, error: "pregunta_restringida" as const };
+    await tx`insert into pregunta_desglose (anticipo_id, orden, pregunta, por) values (${g.anticipo}, ${orden}, ${t}, ${usuarioId})`;
     return { ok: true as const };
   });
 }
@@ -1500,7 +1533,9 @@ async function guardarComprobante(tx: Tx, usuarioId: string, gastoId: string, v:
  */
 export async function registrarPago(
   sql: Sql, usuarioId: string, codigo: string,
-  d: { clave: string; version: number; origen: string; importe: string; aQuien: string; pagadoEl: string; cuenta: string; referencia: string; hora?: string; desglose?: DatosDesglose } & DatosComprobante,
+  d: { clave: string; version: number; origen: string; importe: string; aQuien: string; pagadoEl: string; cuenta: string; referencia: string; hora?: string; desglose?: DatosDesglose;
+       /** Se compró algo distinto o adicional (21 dic 2026, 11:24): «Cambio en lo comprado · por revisar», aunque el total no aumente. */
+       cambioDeclarado?: boolean } & DatosComprobante,
   { entorno }: { entorno: Entorno },
 ): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
   if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
@@ -1575,9 +1610,9 @@ export async function registrarPago(
       const desglose = op.deAnticipo ? { ok: true as const, v: await desgloseDelExcedente(tx, g.id, v.version) } : await leerDesglose(tx, g.id, v.version, i.valor, d.desglose);
       if (!desglose.ok) return desglose;
       const [p] = await tx<{ id: string }[]>`
-        insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, a_quien, cuenta, referencia, hora_declarada, desglose)
+        insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, a_quien, cuenta, referencia, hora_declarada, desglose, cambio_declarado)
         values (${g.id}, ${v.version}, ${origen}, ${i.valor}, ${pagadoEl}, ${usuarioId}, ${usuarioId}, ${aQuien || null},
-                ${origen === "transferencia" || origen === "tarjeta" ? cuenta : null}, ${referencia || null}, ${hora}, ${desglose.v.modo})
+                ${origen === "transferencia" || origen === "tarjeta" ? cuenta : null}, ${referencia || null}, ${hora}, ${desglose.v.modo}, ${Boolean(d.cambioDeclarado) && !op.deAnticipo})
         returning id`;
       await guardarDesglose(tx, p.id, desglose.v);
       if (efectivo) {
@@ -1838,7 +1873,7 @@ export async function nucleoConfirmarAnticipo(tx: Tx, usuarioId: string, gastoId
  */
 export async function comprobarAnticipo(
   sql: Sql, usuarioId: string, codigo: string,
-  d: { clave: string; gastado: string; pagadoEl: string; aQuien: string; envio: string; desglose?: DatosDesglose } & DatosComprobante,
+  d: { clave: string; gastado: string; pagadoEl: string; aQuien: string; envio: string; desglose?: DatosDesglose; cambioDeclarado?: boolean } & DatosComprobante,
   { entorno }: { entorno: Entorno },
 ): Promise<{ ok: true; cambio: string; excedente: string | null } | { ok: false; error: ErrorGasto }> {
   if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
@@ -1856,7 +1891,7 @@ export async function comprobarAnticipo(
     return await sql.begin(async (tx) => {
       const g = await gastoParaAnticipo(tx, usuarioId, codigo, d.clave);
       if (!g) return { ok: false as const, error: "no_encontrada" as const };
-      return nucleoComprobarAnticipo(tx, usuarioId, g, { ...d, gastado: i.valor, aQuien, comprobante: c.v!, excedente: { clave: d.clave } });
+      return nucleoComprobarAnticipo(tx, usuarioId, g, { ...d, gastado: i.valor, aQuien, comprobante: c.v!, excedente: { clave: d.clave }, cambioDeclarado: d.cambioDeclarado });
     });
   } catch (e) {
     if (e instanceof Error && "code" in e && e.code === "23505") return { ok: false, error: "anticipo_estado" };
@@ -1874,7 +1909,7 @@ export async function nucleoComprobarAnticipo(
   d: { gastado: string; pagadoEl: string; aQuien: string; envio: string; comprobante: { tipo: "ticket" | "nota" | "factura"; folio: string | null } | { sin: string };
        excedente: { clave: string }; desglose?: DatosDesglose;
        /** Sin acceso («Mis obligaciones», 21 dic 2026): lo que compró, sin subcuentas; queda por clasificar. */
-       declaradas?: LineaDeclarada[] },
+       declaradas?: LineaDeclarada[]; cambioDeclarado?: boolean },
 ): Promise<{ ok: true; cambio: string; excedente: string | null } | { ok: false; error: ErrorGasto }> {
   const i = { valor: d.gastado };
   const aQuien = d.aQuien;
@@ -1962,8 +1997,8 @@ export async function nucleoComprobarAnticipo(
     excedenteClave = x.clave;
   }
   const [p] = await tx<{ id: string }[]>`
-    insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, a_quien, desglose)
-    values (${g.id}, ${a.version}, 'anticipo', ${pagado}, ${d.pagadoEl}, ${usuarioId}, ${usuarioId}, ${aQuien || null}, ${modo}) returning id`;
+    insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, a_quien, desglose, cambio_declarado)
+    values (${g.id}, ${a.version}, 'anticipo', ${pagado}, ${d.pagadoEl}, ${usuarioId}, ${usuarioId}, ${aQuien || null}, ${modo}, ${Boolean(d.cambioDeclarado)}) returning id`;
   await guardarDesglose(tx, p.id, { lineas: lineasOriginal });
   await tx`insert into anticipo_comprobado (anticipo_id, gastado, cambio, excedente, pago_id, excedente_gasto_id)
            values (${a.id}, ${i.valor}, ${cambio}, ${excedente}, ${p.id}, ${excedenteId})`;

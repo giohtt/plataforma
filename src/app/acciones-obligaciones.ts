@@ -8,7 +8,7 @@ import { redirect } from "next/navigation";
 import { obtenerBaseDatos } from "@/lib/db";
 import { leerEntorno } from "@/lib/entorno";
 import {
-  avisarErrorObligacion, comprobarObligacion, confirmarRecepcionObligacion, confirmarReembolsoObligacion, recibirCambioObligacion, registrarExcedenteObligacion,
+  avisarErrorObligacion, comprobarObligacion, confirmarRecepcionObligacion, confirmarReembolsoObligacion, recibirCambioObligacion, registrarExcedenteObligacion, responderPregunta,
   revisarAvisoObligacion,
   type ErrorObligacion,
 } from "@/lib/obligaciones";
@@ -23,6 +23,7 @@ const PROPIOS: Partial<Record<ErrorObligacion, string>> = {
   confirmar_excedente: "Confirma la diferencia exacta que cubriste con dinero personal.",
   no_responsable: "Para recibir el cambio debes ser la responsable vigente de ese lugar en el turno abierto (sin cambio de turno en curso).",
   desglose_falta: "Registra qué compraste: una línea por cosa, con su importe.",
+  respuesta: "Escribe tu respuesta (de 2 a 300 caracteres).",
   desglose_suma: "Las líneas de lo que compraste deben sumar exactamente lo que pagaste al proveedor.",
   desglose_excedente: "Lo que pusiste de tu bolsillo, por línea, debe sumar exactamente la diferencia con el anticipo.",
 };
@@ -109,6 +110,16 @@ export async function accionAvisarErrorObligacion(previo: EstadoGasto, datos: Fo
   const r = await avisarErrorObligacion(sql, sesion.usuarioId, ref, valores.nota, { entorno: leerEntorno() });
   if (r.ok) redirect(`/obligaciones?aviso=error_avisado#${ref}`);
   return conError(r.error, valores, (previo?.intento ?? 0) + 1);
+}
+
+export async function accionResponderPregunta(previo: EstadoGasto, datos: FormData): Promise<EstadoGasto> {
+  const { sesion, sql } = await inicio();
+  const leer = lector(datos);
+  const ref = leer("referencia", 12);
+  const valores = { respuesta: leer("respuesta", 400) };
+  const r = await responderPregunta(sql, sesion.usuarioId, ref, { pregunta: leer("pregunta", 40), respuesta: valores.respuesta }, { entorno: leerEntorno() });
+  if (r.ok) redirect(`/obligaciones?aviso=respondida#${ref}`);
+  return conError(r.error, valores, (previo?.intento ?? 0) + 1, { respuesta: "respuesta" });
 }
 
 export async function accionRevisarAvisoObligacion(previo: EstadoGasto, datos: FormData): Promise<EstadoGasto> {

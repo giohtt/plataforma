@@ -665,6 +665,21 @@ async function historial(tx: Tx, usuarioId: string, claves: string[], corte: Dat
       select g.clave, rc.en, 'Cambio en lo comprado · revisado después del pago (no es autorización previa) · «' || rc.motivo || '»', u.nombre, null, 16 as o
       from g join revision_cambio_compra rc on rc.gasto_id = g.id join usuario u on u.id = rc.por
       union all
+      -- Lo declarado sin acceso: clasificar es una acción propia (la reclasificación, de Dirección, será otra).
+      select g.clave, c.en, 'Clasificó lo declarado: «' || l.descripcion || '» → ' || c.codigo || ' · ' || c.ruta, u.nombre, l.importe::text, 17 as o
+      from g join anticipo_gasto a on a.gasto_id = g.id join clasificacion_linea c on c.anticipo_id = a.id
+      join linea_comprobada l on l.anticipo_id = c.anticipo_id and l.orden = c.orden join usuario u on u.id = c.por
+      union all
+      select g.clave, q.en, 'Pregunta a quien lo declaró · «' || q.pregunta || '»', u.nombre, null, 18 as o
+      from g join anticipo_gasto a on a.gasto_id = g.id join pregunta_desglose q on q.anticipo_id = a.id join usuario u on u.id = q.por
+      union all
+      select g.clave, r.en, 'Respuesta de quien lo declaró · «' || r.respuesta || '»', u.nombre, null, 19 as o
+      from g join anticipo_gasto a on a.gasto_id = g.id join pregunta_desglose q on q.anticipo_id = a.id join respuesta_desglose r on r.pregunta_id = q.id
+      join usuario u on u.id = r.por
+      union all
+      select g.clave, x.en, 'Nota interna del desglose · «' || x.nota || '»', u.nombre, null, 20 as o
+      from g join anticipo_gasto a on a.gasto_id = g.id join nota_interna_desglose x on x.anticipo_id = a.id join usuario u on u.id = x.por
+      union all
       -- Plazos de anticipos (5 dic 2026): ampliaciones y vencimientos, que se conservan aunque se amplíe.
       select g.clave, x.en, 'Amplió el plazo ' || case when x.plazo = 'comprobar' then 'para comprobar' else 'para devolver el cambio' end
                             || ' · «' || x.motivo || '»', u.nombre, null, 18 as o

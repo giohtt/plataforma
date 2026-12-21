@@ -54,7 +54,8 @@ const AVISO: Record<string, string> = {
   revisado: "Revisión guardada desde tu cuenta. No cambia importes ni dinero, ni autoriza el reembolso.",
   cambio_revisado: "Cambio en lo comprado revisado. No es autorización previa, no suma de nuevo ni mueve dinero.",
   clasificado: "Clasificación guardada. Lo pagado no cambia ni se suma de nuevo; no autoriza el excedente ni su reembolso.",
-  aclaracion: "Aclaración registrada en el historial.",
+  pregunta: "Pregunta enviada a quien lo declaró. Su respuesta quedará registrada; no reemplaza lo declarado.",
+  nota_interna: "Nota interna registrada. Quien lo declaró no la ve.",
 };
 const TIPO_COMPROBANTE = { ticket: "Ticket", nota: "Nota", factura: "Factura" } as const;
 const hoyDe = (f: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(f);
@@ -280,15 +281,29 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
                 ))}
               </ul>
               {d.desgloseCompra.porClasificar ? <p className="aviso aviso-info" data-testid="por-clasificar">Desglose por clasificar: lo declaró quien recibió el anticipo, sin ver el catálogo. Lo pagado ya cuenta una vez en el total.</p> : null}
-              {d.desgloseCompra.aclaraciones.length ? (
-                <ul className="lista-simple" data-testid="aclaraciones">
-                  {d.desgloseCompra.aclaraciones.map((a, i) => <li key={i}>Aclaración: «{a.nota}» · {a.por} · {fechaHora.format(a.en)}</li>)}
-                </ul>
+              {d.desgloseCompra.preguntas.length ? (
+                <>
+                  <h3>Preguntas a quien lo declaró</h3>
+                  <ul className="lista-simple" data-testid="preguntas-desglose">
+                    {d.desgloseCompra.preguntas.map((q, i) => (
+                      <li key={i}>{q.orden ? `Línea ${q.orden}: ` : ""}«{q.pregunta}» · {q.por} · {fechaHora.format(q.en)}
+                        {q.respuesta ? <><br />Respuesta: «{q.respuesta.texto}» · {fechaHora.format(q.respuesta.en)}</> : <span className="sub"> · sin responder</span>}</li>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
+              {d.desgloseCompra.notasInternas.length ? (
+                <>
+                  <h3>Notas internas (no las ve quien lo declaró)</h3>
+                  <ul className="lista-simple" data-testid="notas-internas">
+                    {d.desgloseCompra.notasInternas.map((a, i) => <li key={i}>«{a.nota}» · {a.por} · {fechaHora.format(a.en)}</li>)}
+                  </ul>
+                </>
               ) : null}
               {d.puedeClasificar ? (
                 <>
                   <FormularioClasificarDesglose codigo={codigo} clave={g.clave} lineas={d.desgloseCompra.lineas} subcuentas={d.subcuentasClasificar} />
-                  <FormularioAclararDesglose codigo={codigo} clave={g.clave} />
+                  <FormularioAclararDesglose codigo={codigo} clave={g.clave} lineas={d.desgloseCompra.lineas} />
                 </>
               ) : null}
             </section>

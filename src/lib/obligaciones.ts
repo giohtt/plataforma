@@ -30,7 +30,7 @@ export type Obligacion = {
   tipo: TipoObligacion;
   /** Paso pendiente. */
   paso: "confirmar_recepcion" | "comprobar" | "devolver_cambio" | "recibir_cambio" | "confirmar_reembolso"
-    | "excedente_por_autorizar" | "registrar_excedente";
+    | "excedente_por_autorizar" | "registrar_excedente" | "responder_pregunta";
   /** Diferencia que quien recibió el anticipo declaró haber cubierto con dinero personal (solicitud aparte). */
   excedente: string | null;
   importe: string;
@@ -50,8 +50,14 @@ export type Obligacion = {
   avisos: { en: Date; nota: string; revision: { en: Date; nota: string } | null }[];
   /** La compra tiene varias partidas (21 dic 2026, 10:31): se declara qué se compró, sin ver el catálogo. */
   variasPartidas: boolean;
-  /** Quien clasifica pidió una aclaración sobre lo declarado (sin mostrar su nota, que puede tener datos restringidos). */
-  aclaracionPendiente: boolean;
+  /**
+   * Preguntas de quien clasifica sobre lo que declaró (21 dic 2026, 11:24), con la línea a la que se refieren y su
+   * respuesta. Las notas internas no se muestran aquí.
+   */
+  preguntas: PreguntaDesglose[];
+};
+export type PreguntaDesglose = {
+  id: string; pregunta: string; en: Date; linea: { descripcion: string; importe: string } | null; respuesta: { texto: string; en: Date } | null;
 };
 
 type Fila = {
@@ -60,7 +66,7 @@ type Fila = {
   quien_recibe: string | null; reembolso_beneficiario: string | null; reembolso_recibido: boolean | null; reembolso_por: string | null;
   comprobar_antes: Date | null; devolver_antes: Date | null; vencido: boolean; desde: string; hoy: string; responsable: boolean;
   excedente: string | null; excedente_gasto: string | null; excedente_decision: "autorizado" | "rechazado" | null; excedente_autorizado: string | null;
-  excedente_pagado: boolean; clave: string; varias: boolean; aclaracion: boolean;
+  excedente_pagado: boolean; clave: string; varias: boolean; sin_responder: boolean;
 };
 
 /**
@@ -84,7 +90,7 @@ async function filas(db: Sql | Tx, usuarioId: string, referencia: string | null,
            (select d.importe::text from decision_gasto d where d.gasto_id = k.excedente_gasto_id and d.decision = 'autorizado' order by d.version desc limit 1) as excedente_autorizado,
            exists (select 1 from pago_gasto x where x.gasto_id = k.excedente_gasto_id) as excedente_pagado, g.clave,
            (select count(*) from gasto_partida gp where gp.gasto_id = a.gasto_id and gp.version = a.version) > 1 as varias,
-           exists (select 1 from aclaracion_desglose x where x.anticipo_id = a.id) as aclaracion
+           exists (select 1 from pregunta_desglose q where q.anticipo_id = a.id and not exists (select 1 from respuesta_desglose r where r.pregunta_id = q.id)) as sin_responder
     from obligacion o
     left join anticipo_gasto a on a.id = o.anticipo_id
     left join anticipo_comprobado k on k.anticipo_id = a.id
@@ -103,11 +109,11 @@ async function filas(db: Sql | Tx, usuarioId: string, referencia: string | null,
     ${bloquear ? db`for update of o` : db``}`];
 }
 
-function aObligacion(f: Fila, usuarioId: string, avisos: Obligacion["avisos"]): Obligacion | null {
+function aObligacion(f: Fila, usuarioId: string, avisos: Obligacion["avisos"], preguntas: PreguntaDesglose[] = []): Obligacion | null {
   const base = {
     referencia: f.referencia, importe: f.importe, entregadoEn: f.en, sucursalPaga: f.sucursal, lugar: f.lugar,
     comprobarAntes: null as Date | null, devolverAntes: null as Date | null, vencido: false, desde: f.desde, hoy: f.hoy, avisos, pendiente: null as string | null,
-    excedente: f.excedente, variasPartidas: Boolean(f.varias), aclaracionPendiente: Boolean(f.aclaracion),
+    excedente: f.excedente, variasPartidas: Boolean(f.varias), preguntas: f.recibe === usuarioId ? preguntas : [],
   };
   if (!f.anticipo) {
     if (f.reembolso_beneficiario !== usuarioId || f.reembolso_recibido) return null;
@@ -127,6 +133,8 @@ function aObligacion(f: Fila, usuarioId: string, avisos: Obligacion["avisos"]): 
         return { ...base, tipo: "anticipo", paso: "registrar_excedente", excedente: f.excedente_autorizado, contraparte: null };
       }
     }
+    // Una pregunta sin responder sobre lo que declaró la mantiene a la vista.
+    if (f.sin_responder) return { ...base, tipo: "anticipo", paso: "responder_pregunta", contraparte: null };
     return null;
   }
   if (f.responsable && f.pendiente && Number(f.pendiente) > 0) {
@@ -146,13 +154,58 @@ async function avisosDe(db: Sql | Tx, obligaciones: string[]) {
   return m;
 }
 
+/** Preguntas sobre lo que declaró quien recibió el anticipo: su propia línea y su respuesta; nada del catálogo. */
+async function preguntasDe(db: Sql | Tx, anticipos: string[]) {
+  const m = new Map<string, PreguntaDesglose[]>();
+  if (!anticipos.length) return m;
+  const l = await db<(PreguntaDesglose & { anticipo: string })[]>`
+    select q.anticipo_id as anticipo, q.id, q.pregunta, q.en,
+           case when l.orden is not null then json_build_object('descripcion', l.descripcion, 'importe', l.importe::text) end as linea,
+           case when r.pregunta_id is not null then json_build_object('texto', r.respuesta, 'en', r.en) end as respuesta
+    from pregunta_desglose q left join linea_comprobada l on l.anticipo_id = q.anticipo_id and l.orden = q.orden
+    left join respuesta_desglose r on r.pregunta_id = q.id
+    where q.anticipo_id = any (${anticipos}::uuid[]) order by q.en`;
+  for (const { anticipo, ...q } of l) {
+    m.set(anticipo, [...(m.get(anticipo) ?? []), { ...q, respuesta: q.respuesta ? { texto: q.respuesta.texto, en: new Date(q.respuesta.en) } : null }]);
+  }
+  return m;
+}
+
 export async function misObligaciones(sql: Sql, usuarioId: string): Promise<Obligacion[]> {
   // Sin cuentas restringidas, todo se atiende en el detalle de cada gasto.
   const [{ hay }] = await sql<{ hay: boolean }[]>`select exists (select 1 from catalogo_cuenta where restringida) as hay`;
   if (!hay) return [];
   const l = await filas(sql, usuarioId, null);
   const avisos = await avisosDe(sql, l.map((f) => f.obligacion));
-  return l.flatMap((f) => { const o = aObligacion(f, usuarioId, avisos.get(f.obligacion) ?? []); return o ? [o] : []; });
+  const preguntas = await preguntasDe(sql, l.flatMap((f) => (f.anticipo ? [f.anticipo] : [])));
+  return l.flatMap((f) => { const o = aObligacion(f, usuarioId, avisos.get(f.obligacion) ?? [], f.anticipo ? preguntas.get(f.anticipo) ?? [] : []); return o ? [o] : []; });
+}
+
+/**
+ * Responde una pregunta sobre lo que declaró (21 dic 2026, 11:24): una vez; queda registrada y no reemplaza lo
+ * declarado. Solo quien recibió el anticipo.
+ */
+export async function responderPregunta(
+  sql: Sql, usuarioId: string, referencia: string, d: { pregunta: string; respuesta: string }, { entorno }: { entorno: Entorno },
+): Promise<Resultado> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  const respuesta = d.respuesta.trim().replace(/\s+/g, " ");
+  if (respuesta.length < 2 || respuesta.length > 300) return { ok: false, error: "respuesta" };
+  if (!REFERENCIA.test(referencia) || !/^[0-9a-f-]{36}$/i.test(d.pregunta)) return { ok: false, error: "obligacion" };
+  try {
+    return await sql.begin(async (tx) => {
+      const [q] = await tx<{ id: string }[]>`
+        select q.id from obligacion o join anticipo_gasto a on a.id = o.anticipo_id join pregunta_desglose q on q.anticipo_id = a.id
+        where o.referencia = ${referencia} and q.id = ${d.pregunta} and a.recibe = ${usuarioId}
+          and not exists (select 1 from respuesta_desglose r where r.pregunta_id = q.id)`;
+      if (!q) return { ok: false as const, error: "paso" as const };
+      await tx`insert into respuesta_desglose (pregunta_id, respuesta, por) values (${q.id}, ${respuesta}, ${usuarioId})`;
+      return { ok: true as const };
+    });
+  } catch (e) {
+    if (e instanceof Error && "code" in e && e.code === "23505") return { ok: false, error: "paso" };
+    throw e;
+  }
 }
 
 /** Cuántas obligaciones pendientes tiene (para Inicio). */
@@ -160,7 +213,7 @@ export async function cuantasObligaciones(sql: Sql, usuarioId: string): Promise<
   return (await misObligaciones(sql, usuarioId)).length;
 }
 
-export type ErrorObligacion = ErrorGasto | "obligacion" | "paso" | "nota" | "confirmar_excedente";
+export type ErrorObligacion = ErrorGasto | "obligacion" | "paso" | "nota" | "confirmar_excedente" | "respuesta";
 type Resultado = { ok: true } | { ok: false; error: ErrorObligacion };
 
 /** Busca la obligación de esta persona (ahora), con el paso que espera; dentro de una transacción. */

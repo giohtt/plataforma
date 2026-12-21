@@ -4,7 +4,7 @@ import { useActionState, useState } from "react";
 import type { EstadoGasto } from "@/app/acciones-gastos";
 import {
   accionAvisarErrorObligacion, accionComprobarObligacion, accionConfirmarRecepcion, accionConfirmarReembolsoObligacion, accionRecibirCambioObligacion,
-  accionRegistrarExcedenteObligacion, accionRevisarAvisoObligacion,
+  accionRegistrarExcedenteObligacion, accionRevisarAvisoObligacion, accionResponderPregunta,
 } from "@/app/acciones-obligaciones";
 import { CamposComprobante } from "@/components/Gastos";
 
@@ -208,6 +208,24 @@ export function FormularioRevisarAviso({ codigo, clave, aviso }: { codigo: strin
         <ErrorCampo estado={estado} campo="nota" />
       </div>
       <button className="boton" type="submit" disabled={enviando}>Guardar revisión</button>
+    </form>
+  );
+}
+
+/** Respuesta a una pregunta sobre lo que registró: queda registrada y no reemplaza lo declarado. */
+export function FormularioResponderPregunta({ referencia, pregunta }: { referencia: string; pregunta: string }) {
+  const [estado, accion, enviando] = useActionState(accionResponderPregunta, null);
+  return (
+    <form action={accion} className="formulario" noValidate key={estado?.intento ?? 0} data-testid="obligacion-responder">
+      <Aviso estado={estado} />
+      <input type="hidden" name="referencia" value={referencia} />
+      <input type="hidden" name="pregunta" value={pregunta} />
+      <div className="campo">
+        <label htmlFor={`respuesta-${pregunta}`}>Tu respuesta</label>
+        <textarea id={`respuesta-${pregunta}`} name="respuesta" maxLength={300} defaultValue={estado?.valores?.respuesta ?? ""} aria-invalid={estado?.errores?.respuesta ? true : undefined} />
+        <ErrorCampo estado={estado} campo="respuesta" />
+      </div>
+      <button className="boton" type="submit" disabled={enviando}>Enviar respuesta</button>
     </form>
   );
 }

@@ -62,14 +62,34 @@ create table clasificacion_linea (
 );
 comment on table clasificacion_linea is 'Clasificación de lo declarado sin acceso (21 dic 2026). No se modifica ni se borra.';
 
--- Discrepancias entre lo declarado y lo que se clasifica: quedan para aclaración, con historial.
-create table aclaracion_desglose (
+-- Discrepancias entre lo declarado y lo que se clasifica (acordado el 21 dic 2026, 11:24):
+--   - Notas internas: solo para quien tiene acceso; pueden mencionar subcuentas. Quien declaró no las ve.
+--   - Preguntas: concretas, sobre su propia declaración (puede señalar una línea); las ve quien declaró y las responde.
+--     La respuesta queda registrada y no reemplaza lo declarado.
+create table nota_interna_desglose (
   id          uuid primary key default gen_random_uuid(),
   anticipo_id uuid not null references anticipo_gasto (id),
   nota        text not null check (length(btrim(nota)) between 5 and 300),
   por         uuid not null references usuario (id),
   en          timestamptz not null default now()
 );
+create table pregunta_desglose (
+  id          uuid primary key default gen_random_uuid(),
+  anticipo_id uuid not null references anticipo_gasto (id),
+  orden       integer,
+  pregunta    text not null check (length(btrim(pregunta)) between 5 and 300),
+  por         uuid not null references usuario (id),
+  en          timestamptz not null default now(),
+  foreign key (anticipo_id, orden) references linea_comprobada (anticipo_id, orden)
+);
+create table respuesta_desglose (
+  pregunta_id uuid primary key references pregunta_desglose (id),
+  respuesta   text not null check (length(btrim(respuesta)) between 2 and 300),
+  por         uuid not null references usuario (id),
+  en          timestamptz not null default now()
+);
+-- Quien pagó (o comprobó el anticipo) declara que se compró algo distinto o adicional, aunque el total no aumente.
+alter table pago_gasto add column cambio_declarado boolean not null default false;
 
 -- Desglose completo capturado al pedir un excedente antes de pagar (solo para consultar la compra).
 create table linea_excedente_previo (
@@ -196,11 +216,14 @@ end $$;
 create trigger clasificacion_linea_valida before insert or update or delete on clasificacion_linea for each row execute function clasificacion_linea_valida();
 create trigger clasificacion_linea_sin_vaciar before truncate on clasificacion_linea for each statement execute function impedir_modificacion();
 
-create function aclaracion_desglose_valida() returns trigger
+create function nota_o_pregunta_valida() returns trigger
 language plpgsql as $$
 begin
   if tg_op <> 'INSERT' then
     raise exception 'Una aclaración no se modifica ni se borra' using errcode = 'insufficient_privilege';
+  end if;
+  if not exists (select 1 from linea_comprobada l where l.anticipo_id = new.anticipo_id and l.descripcion is not null) then
+    raise exception 'Solo se aclara lo declarado sin acceso' using errcode = 'check_violation';
   end if;
   if not puede_clasificar_desglose(new.por, new.anticipo_id) then
     raise exception 'Clasificar el desglose requiere acceso completo y Dirección en las dos sucursales' using errcode = 'insufficient_privilege';
@@ -208,8 +231,26 @@ begin
   new.en := now();
   return new;
 end $$;
-create trigger aclaracion_desglose_valida before insert or update or delete on aclaracion_desglose for each row execute function aclaracion_desglose_valida();
-create trigger aclaracion_desglose_sin_vaciar before truncate on aclaracion_desglose for each statement execute function impedir_modificacion();
+create trigger nota_interna_desglose_valida before insert or update or delete on nota_interna_desglose for each row execute function nota_o_pregunta_valida();
+create trigger nota_interna_desglose_sin_vaciar before truncate on nota_interna_desglose for each statement execute function impedir_modificacion();
+create trigger pregunta_desglose_valida before insert or update or delete on pregunta_desglose for each row execute function nota_o_pregunta_valida();
+create trigger pregunta_desglose_sin_vaciar before truncate on pregunta_desglose for each statement execute function impedir_modificacion();
+
+-- Solo quien recibió el anticipo responde; una vez; no reemplaza lo declarado.
+create function respuesta_desglose_valida() returns trigger
+language plpgsql as $$
+begin
+  if tg_op <> 'INSERT' then
+    raise exception 'Una respuesta no se modifica ni se borra' using errcode = 'insufficient_privilege';
+  end if;
+  if not exists (select 1 from pregunta_desglose q join anticipo_gasto a on a.id = q.anticipo_id where q.id = new.pregunta_id and a.recibe = new.por) then
+    raise exception 'Solo responde quien recibió el anticipo' using errcode = 'insufficient_privilege';
+  end if;
+  new.en := now();
+  return new;
+end $$;
+create trigger respuesta_desglose_valida before insert or update or delete on respuesta_desglose for each row execute function respuesta_desglose_valida();
+create trigger respuesta_desglose_sin_vaciar before truncate on respuesta_desglose for each statement execute function impedir_modificacion();
 
 create function linea_excedente_previo_valida() returns trigger
 language plpgsql as $$
@@ -381,7 +422,8 @@ end $$;
 -- su compra.
 create function cambio_al(p_pago uuid, p_corte timestamptz) returns boolean
 language sql stable as $$
-  select (exists (select 1 from pago_partida where pago_id = p_pago and partida_orden is null and en <= p_corte)
+  select exists (select 1 from pago_gasto where id = p_pago and cambio_declarado)
+      or (exists (select 1 from pago_partida where pago_id = p_pago and partida_orden is null and en <= p_corte)
           and not exists (select 1 from pago_gasto pg join anticipo_comprobado k on k.excedente_gasto_id = pg.gasto_id where pg.id = p_pago))
       or exists (select 1 from anticipo_comprobado k join pago_gasto pg on pg.id = k.pago_id
                  join linea_comprobada l on l.anticipo_id = k.anticipo_id

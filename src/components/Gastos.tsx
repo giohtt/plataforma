@@ -406,6 +406,12 @@ export function FormularioPago({ codigo, clave, version, autorizado, origenes, p
         <ErrorCampo estado={estado} campo="aQuien" />
       </div>
       <CamposDesglose estado={estado} partidas={partidas} subcuentas={subcuentas} importe={importe} />
+      {!deAnticipo ? (
+        <label className="opcion-revision" data-testid="cambio-declarado">
+        <input type="checkbox" name="cambio_declarado" value="si" defaultChecked={estado?.valores?.cambio_declarado === "si"} />
+        <span>Se compró algo distinto o adicional a lo solicitado (queda «Cambio en lo comprado · por revisar», aunque el total no aumente). Si solo cambiaron los precios de lo mismo, no lo marques.</span>
+        </label>
+      ) : null}
       <CamposComprobante estado={estado} opcional />
       <p className="sub">
         {efectivo ? "La salida se registra una sola vez y baja el esperado de la bolsa (en el cajón se registra; su esperado espera a Open Desk)."
@@ -602,6 +608,10 @@ export function FormularioComprobarAnticipo({ codigo, clave, entregado, proveedo
       </div>
       <CamposDesglose estado={estado} partidas={partidas} subcuentas={subcuentas} importe={gastado}
         excedente={diferencia !== null && diferencia > 0 ? diferencia.toFixed(2) : "0"} />
+      <label className="opcion-revision" data-testid="cambio-declarado">
+        <input type="checkbox" name="cambio_declarado" value="si" defaultChecked={estado?.valores?.cambio_declarado === "si"} />
+        <span>Se compró algo distinto o adicional a lo solicitado (queda «Cambio en lo comprado · por revisar», aunque el total no aumente). Si solo cambiaron los precios de lo mismo, no lo marques.</span>
+      </label>
       <CamposComprobante estado={estado} opcional={false} />
       <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Registrando…" : "Comprobar anticipo"}</button>
     </form>
@@ -1015,21 +1025,43 @@ export function FormularioClasificarDesglose({ codigo, clave, lineas, subcuentas
   );
 }
 
-/** Una discrepancia entre lo declarado y lo que se clasifica queda para aclaración, con historial. */
-export function FormularioAclararDesglose({ codigo, clave }: { codigo: string; clave: string }) {
+/**
+ * Aclaraciones de lo declarado (21 dic 2026, 11:24): una pregunta concreta para quien declaró (la ve y la responde; sin
+ * subcuentas ni datos de otros egresos) o una nota interna (solo para quien tiene acceso).
+ */
+export function FormularioAclararDesglose({ codigo, clave, lineas }: { codigo: string; clave: string; lineas: LineaCompra[] }) {
   const [estado, accion, enviando] = useActionState(accionAclararDesglose, null);
+  const [tipo, setTipo] = useState(estado?.valores?.tipo === "nota" ? "nota" : "pregunta");
   return (
     <form action={accion} className="formulario" noValidate key={estado?.intento ?? 0} data-testid="formulario-aclarar">
       <Aviso estado={estado} />
       <input type="hidden" name="codigo" value={codigo} />
       <input type="hidden" name="clave" value={clave} />
+      <fieldset className="campo campo-grupo">
+        <legend>Aclaración</legend>
+        <label className="opcion-revision"><input type="radio" name="tipo" value="pregunta" checked={tipo === "pregunta"} onChange={() => setTipo("pregunta")} />
+          <span>Pregunta a quien lo declaró (la ve y la responde)</span></label>
+        <label className="opcion-revision"><input type="radio" name="tipo" value="nota" checked={tipo === "nota"} onChange={() => setTipo("nota")} />
+          <span>Nota interna (solo quien tiene acceso)</span></label>
+      </fieldset>
+      {tipo === "pregunta" ? (
+        <div className="campo">
+          <label htmlFor="orden-aclaracion">Sobre qué línea</label>
+          <select id="orden-aclaracion" name="orden" defaultValue={estado?.valores?.orden ?? ""}>
+            <option value="">Sobre todo lo declarado</option>
+            {lineas.filter((l) => l.descripcion).map((l) => <option key={l.orden} value={l.orden}>«{l.descripcion}» · {pesosMx(l.importe)}</option>)}
+          </select>
+        </div>
+      ) : null}
       <div className="campo">
-        <label htmlFor="nota-aclaracion">Pedir aclaración (queda en el historial)</label>
-        <textarea id="nota-aclaracion" name="nota" rows={2} maxLength={300} defaultValue={estado?.valores?.nota ?? ""} />
-        <span className="sub">Quien lo declaró solo ve que hay una aclaración pendiente, no esta nota.</span>
-        <ErrorCampo estado={estado} campo="nota" />
+        <label htmlFor="texto-aclaracion">{tipo === "pregunta" ? "Pregunta" : "Nota interna"}</label>
+        <textarea id="texto-aclaracion" name="texto" rows={2} maxLength={300} defaultValue={estado?.valores?.texto ?? ""} />
+        <span className="sub">{tipo === "pregunta"
+          ? "Concreta y sobre lo que declaró, por ejemplo: «¿Los $200 corresponden a dos garrafones o incluyen otro artículo?». No menciones subcuentas, cuentas ni otros egresos."
+          : "Queda en el historial; quien lo declaró no la ve."}</span>
+        <ErrorCampo estado={estado} campo="texto" />
       </div>
-      <button className="boton" type="submit" disabled={enviando}>Pedir aclaración</button>
+      <button className="boton" type="submit" disabled={enviando}>{tipo === "pregunta" ? "Enviar pregunta" : "Guardar nota interna"}</button>
     </form>
   );
 }

@@ -26,7 +26,7 @@ const CAMPO: Partial<Record<ErrorGasto, string>> = {
   revision: "resultado", motivo_revision: "motivo", relacion: "decision",
   desglose: "desglose", desglose_falta: "desglose", desglose_suma: "desglose", desglose_confirmar: "desglose_confirmo",
   desglose_restringida: "desglose", desglose_mezcla: "desglose", desglose_aparte: "desglose", desglose_excedente: "desglose", excedente_varias_partidas: "desglose",
-  clasificacion: "clasificacion", motivo_aclaracion: "nota",
+  clasificacion: "clasificacion", motivo_aclaracion: "texto", pregunta: "texto", pregunta_restringida: "texto",
 };
 
 async function inicio() {
@@ -127,7 +127,10 @@ export async function accionRegistrarPago(previo: EstadoGasto, datos: FormData):
   const valores = { origen: leer("origen", 30), importe: leer("importe", 20), aQuien: leer("aQuien", 200), pagadoEl: leer("pagadoEl", 10),
                     cuenta: leer("cuenta", 60), referencia: leer("referencia", 80), hora: leer("hora", 8), ...comprobante(leer), ...d.valores };
   const intento = (previo?.intento ?? 0) + 1;
-  const r = await registrarPago(sql, sesion.usuarioId, codigo, { ...valores, clave, version: Number(leer("version", 8)), desglose: d.desglose }, { entorno: leerEntorno() });
+  const cambio = leer("cambio_declarado", 4);
+  Object.assign(valores, { cambio_declarado: cambio });
+  const r = await registrarPago(sql, sesion.usuarioId, codigo, { ...valores, clave, version: Number(leer("version", 8)), desglose: d.desglose, cambioDeclarado: cambio === "si" },
+    { entorno: leerEntorno() });
   if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=pagado`);
   if (r.error === "motivo") return { error: "Revisa los campos marcados.", errores: { motivoSin: "Escribe por qué no hay comprobante (de 5 a 300 caracteres)." }, valores, intento };
   return conError(r.error, valores, intento);
@@ -192,7 +195,10 @@ export async function accionComprobarAnticipo(previo: EstadoGasto, datos: FormDa
   const d = leerDesglose(datos, leer);
   const valores = { gastado: leer("gastado", 20), pagadoEl: leer("pagadoEl", 10), aQuien: leer("aQuien", 200), ...comprobante(leer), ...d.valores };
   const intento = (previo?.intento ?? 0) + 1;
-  const r = await comprobarAnticipo(sql, sesion.usuarioId, codigo, { ...valores, clave, envio: leer("envio", 40), desglose: d.desglose }, { entorno: leerEntorno() });
+  const cambio = leer("cambio_declarado", 4);
+  Object.assign(valores, { cambio_declarado: cambio });
+  const r = await comprobarAnticipo(sql, sesion.usuarioId, codigo, { ...valores, clave, envio: leer("envio", 40), desglose: d.desglose, cambioDeclarado: cambio === "si" },
+    { entorno: leerEntorno() });
   if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=${r.excedente ? "anticipo_excedente" : Number(r.cambio) > 0 ? "anticipo_cambio" : "anticipo_comprobado"}`);
   if (r.error === "importe") return { error: "Revisa los campos marcados.", errores: { gastado: MENSAJES.importe }, valores, intento };
   if (r.error === "fecha") return { error: "Revisa los campos marcados.", errores: { pagadoEl: "La fecha del pago al proveedor va desde el día de la entrega del anticipo hasta hoy." }, valores, intento };
@@ -284,10 +290,11 @@ export async function accionAclararDesglose(previo: EstadoGasto, datos: FormData
   const leer = lector(datos);
   const codigo = leer("codigo", 8);
   const clave = leer("clave", 20);
-  const valores = { nota: leer("nota", 400) };
+  const valores = { texto: leer("texto", 400), tipo: leer("tipo", 10), orden: leer("orden", 3) };
   const intento = (previo?.intento ?? 0) + 1;
-  const r = await aclararDesglose(sql, sesion.usuarioId, codigo, { clave, nota: valores.nota }, { entorno: leerEntorno() });
-  if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=aclaracion`);
+  const tipo = valores.tipo === "nota" ? "nota" : "pregunta";
+  const r = await aclararDesglose(sql, sesion.usuarioId, codigo, { clave, tipo, texto: valores.texto, orden: valores.orden ? Number(valores.orden) : null }, { entorno: leerEntorno() });
+  if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=${tipo === "nota" ? "nota_interna" : "pregunta"}`);
   return conError(r.error, valores, intento);
 }
 

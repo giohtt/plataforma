@@ -7,7 +7,7 @@ import { cambiarCatalogo } from "@/lib/catalogo-egresos";
 import {
   aclararDesglose, clasificarDesglose, comprobarAnticipo, confirmarAnticipo, decidirGasto, detalleGasto, entregarAnticipo, pedirExcedente, registrarPago,
 } from "@/lib/gastos";
-import { comprobarObligacion, confirmarRecepcionObligacion, misObligaciones, registrarExcedenteObligacion } from "@/lib/obligaciones";
+import { comprobarObligacion, confirmarRecepcionObligacion, misObligaciones, registrarExcedenteObligacion, responderPregunta } from "@/lib/obligaciones";
 import { CAMBIO_POR_REVISAR, clasificacion, POR_CLASIFICAR, prepararDescargaGastos, reporteGastos } from "@/lib/reporte-gastos";
 import { abrirTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
@@ -239,7 +239,30 @@ describe.skipIf(!URL_ADMIN)("desglose de la compra completa", () => {
     expect(await clasificarDesglose(sql, e.enc, e.codigo, { clave: e.nomina, lineas }, PRUEBAS)).toEqual({ ok: false, error: "no_encontrada" });
     expect(await clasificarDesglose(sql, e.dg, e.codigo, { clave: e.nomina, lineas: [lineas[0]] }, PRUEBAS)).toEqual({ ok: false, error: "clasificacion" });
     expect(await clasificarDesglose(sql, e.dg, e.codigo, { clave: e.nomina, lineas: [lineas[0], { orden: 2, categoria: e.cafe }] }, PRUEBAS)).toEqual({ ok: false, error: "desglose_mezcla" });
-    expect(await aclararDesglose(sql, e.dg, e.codigo, { clave: e.nomina, nota: "El bono parece de otra semana (ficticio)" }, PRUEBAS)).toEqual({ ok: true });
+    // Aclaraciones (21 dic 2026, 11:24): nota interna (solo con acceso) y pregunta concreta a quien declaró.
+    expect(await aclararDesglose(sql, e.dg, e.codigo, { clave: e.nomina, tipo: "nota", texto: "Bonos ficticios: parece de otra semana (ficticio)" }, PRUEBAS)).toEqual({ ok: true });
+    expect(await aclararDesglose(sql, e.dg, e.codigo, { clave: e.nomina, tipo: "pregunta", orden: 2, texto: "¿Va en Bonos ficticios o en otra cosa?" }, PRUEBAS))
+      .toEqual({ ok: false, error: "pregunta_restringida" });
+    expect(await aclararDesglose(sql, e.dg, e.codigo, { clave: e.nomina, tipo: "pregunta", orden: 2, texto: `¿Es como ${e.nomina2}?` }, PRUEBAS))
+      .toEqual({ ok: false, error: "pregunta_restringida" });
+    expect(await aclararDesglose(sql, e.enc, e.codigo, { clave: e.nomina, tipo: "pregunta", orden: 2, texto: "¿Los $270 son solo del bono?" }, PRUEBAS))
+      .toEqual({ ok: false, error: "no_encontrada" });
+    const PREGUNTA = "¿Los $270 corresponden solo al bono de puntualidad o incluyen otro pago?";
+    expect(await aclararDesglose(sql, e.dg, e.codigo, { clave: e.nomina, tipo: "pregunta", orden: 2, texto: PREGUNTA }, PRUEBAS)).toEqual({ ok: true });
+    const [ob] = (await misObligaciones(sql, e.rec)).filter((o) => o.referencia === ref);
+    expect(ob.preguntas).toMatchObject([{ pregunta: PREGUNTA, linea: { descripcion: "Bono de puntualidad", importe: "270.00" }, respuesta: null }]);
+    expect(JSON.stringify(ob)).not.toMatch(/parece de otra semana|Bonos ficticios|Sueldos ficticios/);
+    // Responde quien declaró, una vez; no reemplaza lo declarado.
+    expect(await responderPregunta(sql, e.enc, ref, { pregunta: ob.preguntas[0].id, respuesta: "Solo el bono" }, PRUEBAS)).toEqual({ ok: false, error: "paso" });
+    expect(await responderPregunta(sql, e.rec, ref, { pregunta: ob.preguntas[0].id, respuesta: "Solo el bono de puntualidad de la semana" }, PRUEBAS)).toEqual({ ok: true });
+    expect(await responderPregunta(sql, e.rec, ref, { pregunta: ob.preguntas[0].id, respuesta: "Otra respuesta" }, PRUEBAS)).toEqual({ ok: false, error: "paso" });
+    await expect(sql`update respuesta_desglose set respuesta = 'Cambiada'`).rejects.toThrow(/no se modifica/);
+    expect((await sql<{ descripcion: string; importe: string }[]>`
+      select l.descripcion, l.importe::text as importe from linea_comprobada l join anticipo_gasto a on a.id = l.anticipo_id join gasto g on g.id = a.gasto_id
+      where g.clave = ${e.nomina} and l.orden = 2`)[0]).toEqual({ descripcion: "Bono de puntualidad", importe: "270.00" });
+    const dc = (await detalleGasto(sql, e.dg, e.codigo, e.nomina))!.desgloseCompra!;
+    expect(dc.notasInternas.map((x) => x.nota)).toEqual(["Bonos ficticios: parece de otra semana (ficticio)"]);
+    expect(dc.preguntas).toMatchObject([{ orden: 2, pregunta: PREGUNTA, respuesta: { texto: "Solo el bono de puntualidad de la semana" } }]);
     expect(await clasificarDesglose(sql, e.dg, e.codigo, { clave: e.nomina, lineas }, PRUEBAS)).toEqual({ ok: true });
     expect(await clasificarDesglose(sql, e.dg, e.codigo, { clave: e.nomina, lineas }, PRUEBAS)).toEqual({ ok: false, error: "ya_clasificado" });
     await expect(sql`update linea_comprobada set descripcion = 'Otra cosa'`).rejects.toThrow(/no se modifica/);
@@ -264,6 +287,13 @@ describe.skipIf(!URL_ADMIN)("desglose de la compra completa", () => {
     expect(await pagos(exc)).toMatchObject([{ desglose: "clasificado", importe: "70.00", lineas: [{ importe: "70.00", partida: null }] }]);
     expect((await sql<{ n: number }[]>`select count(*)::int as n from reembolso_gasto r join pago_gasto p on p.id = r.pago_id join gasto g on g.id = p.gasto_id where g.clave = ${exc}`)[0].n).toBe(0);
     expect((await totales()).pantalla).toBe(r2.pantalla);
+    // Historial: clasificar es una acción propia; la pregunta y la respuesta también quedan.
+    const h = await prepararDescargaGastos(sql, e.dg, { codigo: e.codigo, desde: hoy(), hasta: hoy(), formato: "xlsx", contenido: "detalle" }, PRUEBAS);
+    if (!h.ok) throw new Error(h.error);
+    const ev = h.archivo.historial!.filter((x) => x.clave === e.nomina).map((x) => x.evento);
+    expect(ev).toContain(`Clasificó lo declarado: «Pago de la semana» → ${(await sql<{ c: string }[]>`select codigo as c from categoria_gasto where clave = ${e.sueldos}`)[0].c} · Operación ficticia › Remuneraciones ficticias › Sueldos ficticios`);
+    expect(ev).toContain(`Pregunta a quien lo declaró · «${PREGUNTA}»`);
+    expect(ev).toContain("Respuesta de quien lo declaró · «Solo el bono de puntualidad de la semana»");
   });
 
   it("si el excedente se registró antes de clasificar, también queda por clasificar y toma su parte al clasificar", async () => {
@@ -282,6 +312,10 @@ describe.skipIf(!URL_ADMIN)("desglose de la compra completa", () => {
     expect(await pagos(exc)).toMatchObject([{ importe: "30.00", lineas: [{ importe: "30.00" }] }]);
     expect(await pagos(e.nomina2)).toMatchObject([{ importe: "300.00", lineas: [{ importe: "200.00", partida: 1 }, { importe: "100.00", partida: 2 }] }]);
     expect((await reporte())!.total.importe).toBe(total);
+    // Una pregunta sin responder la mantiene a la vista de quien declaró, aunque no le quede otro paso.
+    expect((await misObligaciones(sql, e.rec)).some((o) => o.referencia === ref)).toBe(false);
+    expect(await aclararDesglose(sql, e.dg, e.codigo, { clave: e.nomina2, tipo: "pregunta", texto: "¿El sueldo de apoyo fue de una sola persona?" }, PRUEBAS)).toEqual({ ok: true });
+    expect((await misObligaciones(sql, e.rec)).find((o) => o.referencia === ref)).toMatchObject({ paso: "responder_pregunta", preguntas: [{ linea: null }] });
   });
 
   it("una partida supera lo solicitado sin superar el total: se registra el desglose real y su variación, sin otra autorización", async () => {
@@ -294,6 +328,13 @@ describe.skipIf(!URL_ADMIN)("desglose de la compra completa", () => {
     const f = (await reporte())!.filas.find((x) => x.clave === c)!;
     expect(f.cambioComprado).toBeNull();
     expect(clasificacion(f)).toMatch(/Utensilios ficticios: \$650\.00 \(solicitado \$500\.00; \+\$150\.00\); .*Hojas ficticias: \$150\.00 \(solicitado \$300\.00; −\$150\.00\)$/);
+    // Si cambió lo comprado (aunque el total no aumente ni haya subcuentas nuevas), se marca y aplica la revisión acordada.
+    const cambio = await conPartidas([[e.limpieza, 300], [e.papeleria, 200]]);
+    expect(await registrarPago(sql, e.adm, e.codigo, { clave: cambio, version: 1, origen: "transferencia", importe: "450", aQuien: "", pagadoEl: hoy(), cuenta: "Cuenta ficticia",
+      referencia: "TRF-335", tipo: "ticket", folio: "", motivoSin: "", cambioDeclarado: true,
+      desglose: { lineas: [{ partida: 1, importe: "300" }, { partida: 2, importe: "150" }], confirmo: false } }, PRUEBAS)).toEqual({ ok: true });
+    expect((await reporte())!.filas.find((x) => x.clave === cambio)).toMatchObject({ cambioComprado: "por_revisar" });
+    expect((await detalleGasto(sql, e.dg, e.codigo, cambio))!.cambioComprado).toEqual({ revision: null });
     // Pasar del total autorizado sigue el circuito del excedente.
     const otro = await conPartidas([[e.limpieza, 100], [e.papeleria, 100]]);
     expect(await registrarPago(sql, e.adm, e.codigo, { clave: otro, version: 1, origen: "transferencia", importe: "250", aQuien: "", pagadoEl: hoy(), cuenta: "Cuenta ficticia",
