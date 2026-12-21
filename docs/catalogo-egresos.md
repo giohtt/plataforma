@@ -253,6 +253,13 @@ Marcar y desmarcar piden motivo y quedan en el historial; desmarcar exige ademá
 - Reporte en pantalla, Excel y PDF, respetando el corte: «Desglose por clasificar» como pendiente y en la vista por subcuenta; la parte del excedente en su fila; la variación de cada partida frente a lo solicitado.
 - Varias partidas siguen bloqueadas: falta la solicitud con varias partidas (solicitar, corregir y gasto ya pagado) y el desbloqueo, en la parte 4.
 
+**Programado (PR 6, parte 4, abierto para revisión):**
+- Solicitar, corregir y registrar un gasto ya pagado con varias partidas: subcuenta, importe y periodo por línea; el importe es la suma y la subcuenta de la solicitud, la de la primera partida. Sin repetir subcuenta y periodo; restricción y «Va en solicitud aparte» como en el resto del circuito.
+- Una corrección conserva las partidas de cada versión anterior; «sin cambio» compara también las partidas. Los límites, el acumulado diario y la compra dividida revisan la compra completa.
+- En un gasto ya pagado, el desglose del pago es igual a lo registrado.
+- La pantalla ofrece «Dividir en varias subcuentas» solo cuando la plataforma habilita varias partidas; mientras exista el bloqueo, la base las rechaza con un aviso.
+- Prueba del circuito completo (solicitud, corrección, autorización, pago, anticipo con excedente, gasto ya pagado y reportes), con acceso restringido e importes únicos; el desbloqueo va en su propio PR, al final.
+
 **Se conserva como hoy:**
 - Si se pagó más, el excedente sigue su regla actual: otra solicitud de la misma compra, autorizada aparte.
 - Los límites, el acumulado diario y la compra dividida siguen usando el total.

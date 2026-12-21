@@ -156,7 +156,8 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
         {d.puedePedirExcedente && d.autorizado ? <FormularioExcedente codigo={codigo} clave={g.clave} autorizado={d.autorizado} partidas={d.partidas} subcuentas={d.subcuentasPago} /> : null}
         {d.puedeCorregir ? (
           <FormularioCorreccion codigo={codigo} clave={g.clave} version={ultima.version} categorias={d.categorias}
-            actual={{ concepto: ultima.concepto, categoria: g.categoriaClave, importe: ultima.importe, proveedor: ultima.proveedor, nota: ultima.nota, periodo: ultima.periodo }} />
+            actual={{ concepto: ultima.concepto, categoria: g.categoriaClave, importe: ultima.importe, proveedor: ultima.proveedor, nota: ultima.nota, periodo: ultima.periodo,
+                      partidas: d.partidas.map((p) => ({ categoria: p.categoria, importe: p.importe, periodo: p.periodo })) }} varias={d.variasPartidas} />
         ) : null}
       </section>
       {d.anticipo ? (
@@ -478,7 +479,9 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
                     <td data-etiqueta="Fecha y hora">{fechaHora.format(v.en)}</td>
                     <td data-etiqueta="Qué pasó">
                       {v.version === 1 ? (d.yaPagado ? "Registro de gasto ya pagado" : "Solicitud") : `Corrección · versión ${v.version}`}: {v.concepto} · {v.categoria}{v.periodo ? ` · periodo ${fechaCorta(v.periodo.desde)} al ${fechaCorta(v.periodo.hasta)}` : ""} · {pesos.format(Number(v.importe))}
-                      {v.proveedor ? ` · ${v.proveedor}` : ""}{v.motivo ? <><br /><span className="sub">Motivo: «{v.motivo}»</span></> : null}
+                      {v.proveedor ? ` · ${v.proveedor}` : ""}
+                      {v.partidas.length > 1 ? <><br /><span className="sub" data-testid="partidas-version">Partidas: {v.partidas.map((p) => `${p.codigo} · ${p.ruta}${p.periodo ? ` (${fechaCorta(p.periodo.desde)} al ${fechaCorta(p.periodo.hasta)})` : ""}: ${pesos.format(Number(p.importe))}`).join("; ")}</span></> : null}
+                      {v.motivo ? <><br /><span className="sub">Motivo: «{v.motivo}»</span></> : null}
                     </td>
                     <td data-etiqueta="Cuenta">{v.registradaPor}</td>
                   </tr>,

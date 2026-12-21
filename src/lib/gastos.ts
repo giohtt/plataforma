@@ -47,7 +47,7 @@ export type ErrorGasto =
   | "restringido_pendiente" | "periodo" | "periodo_requerido"
   | "desglose" | "desglose_falta" | "desglose_suma" | "desglose_confirmar" | "desglose_restringida" | "desglose_mezcla" | "desglose_aparte"
   | "excedente_varias_partidas" | "revision_cambio"
-  | "desglose_excedente" | "desglose_por_clasificar" | "declarado" | "clasificacion" | "ya_clasificado" | "motivo_aclaracion" | "pregunta" | "pregunta_restringida";
+  | "desglose_excedente" | "desglose_por_clasificar" | "declarado" | "clasificacion" | "ya_clasificado" | "motivo_aclaracion" | "pregunta" | "pregunta_restringida" | "partidas" | "varias_bloqueadas";
 
 
 
@@ -55,6 +55,11 @@ export type ErrorGasto =
 
 export type CamposGasto = {
   concepto: string; categoria: string; importe: string; proveedor: string; nota: string;
+  /**
+   * Varias partidas (PR 6): una subcuenta e importe por línea, con su periodo si lo requiere. Con dos o más, la subcuenta
+   * de la solicitud es la de la primera y el importe es la suma (los límites revisan la compra completa).
+   */
+  partidas?: { categoria: string; importe: string; periodoDesde?: string; periodoHasta?: string }[];
   /** Periodo que cubre (17 dic 2026): fecha inicial y final, o ambas vacías. Obligatorio si la subcuenta lo requiere. */
   periodoDesde?: string; periodoHasta?: string;
 };
@@ -98,10 +103,29 @@ const CLAVE = /^[A-Z0-9]{2,5}-G\d{1,7}$/;
 const texto = (v: string) => v.trim().replace(/\s+/g, " ");
 
 /** Valida los campos de una versión; devuelve el error o los valores limpios. */
-type Validado = { concepto: string; categoria: string; importe: string; proveedor: string | null; nota: string | null; periodo: Periodo | null };
+type PartidaValidada = { categoria: string; importe: string; periodo: Periodo | null };
+type Validado = { concepto: string; categoria: string; importe: string; proveedor: string | null; nota: string | null; periodo: Periodo | null;
+                  partidas: PartidaValidada[] | null };
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const fechaValida = (f: string) => FECHA.test(f) && !Number.isNaN(Date.parse(`${f}T00:00:00Z`)) && new Date(`${f}T00:00:00Z`).toISOString().startsWith(f);
 async function validar(db: Sql | Tx, c: CamposGasto): Promise<{ ok: false; error: ErrorGasto } | { ok: true; v: Validado }> {
+  const dadas = (c.partidas ?? []).filter((p) => texto(p.categoria) || texto(p.importe));
+  if (dadas.length > 1) {
+    // Varias partidas: cada una disponible, con importe y su periodo si lo requiere; sin repetir subcuenta y periodo.
+    if (dadas.length > 20) return { ok: false, error: "partidas" };
+    const partidas: PartidaValidada[] = [];
+    for (const p of dadas) {
+      const r = await validar(db, { ...c, partidas: undefined, categoria: texto(p.categoria), importe: p.importe, periodoDesde: p.periodoDesde, periodoHasta: p.periodoHasta });
+      if (!r.ok) return r.error === "importe" || r.error === "categoria" ? { ok: false, error: "partidas" } : r;
+      if (partidas.some((x) => x.categoria === r.v.categoria && x.periodo?.desde === r.v.periodo?.desde && x.periodo?.hasta === r.v.periodo?.hasta)) return { ok: false, error: "partidas" };
+      partidas.push({ categoria: r.v.categoria, importe: r.v.importe, periodo: r.v.periodo });
+    }
+    const total = (partidas.reduce((n, p) => n + Math.round(Number(p.importe) * 100), 0) / 100).toFixed(2);
+    const base = await validar(db, { ...c, partidas: undefined, categoria: partidas[0].categoria, importe: total,
+                                     periodoDesde: partidas[0].periodo?.desde, periodoHasta: partidas[0].periodo?.hasta });
+    if (!base.ok) return base;
+    return { ok: true, v: { ...base.v, partidas } };
+  }
   const concepto = texto(c.concepto);
   if (concepto.length < 3 || concepto.length > 120) return { ok: false, error: "concepto" };
   const [cat] = await db`select 1 where subcuenta_seleccionable(${c.categoria})`;
@@ -121,7 +145,7 @@ async function validar(db: Sql | Tx, c: CamposGasto): Promise<{ ok: false; error
   }
   const [req] = await db<{ requiere: boolean }[]>`select requiere_periodo as requiere from categoria_gasto where clave = ${c.categoria}`;
   if (req?.requiere && !periodo) return { ok: false, error: "periodo_requerido" };
-  return { ok: true, v: { concepto, categoria: c.categoria, importe: i.valor, proveedor: proveedor || null, nota: nota || null, periodo } };
+  return { ok: true, v: { concepto, categoria: c.categoria, importe: i.valor, proveedor: proveedor || null, nota: nota || null, periodo, partidas: null } };
 }
 
 /**
@@ -220,6 +244,7 @@ export function errorDeDesglose(e: unknown): ErrorGasto | null {
   if (m.includes("Falta el desglose real")) return "desglose_falta";
   if (m.includes("Falta clasificar")) return "desglose_por_clasificar";
   if (m.includes("Clasificar el desglose requiere")) return "sin_permiso";
+  if (m.includes("Varias partidas en una solicitud todavía no están disponibles")) return "varias_bloqueadas";
   return null;
 }
 
@@ -271,6 +296,15 @@ async function categoriasPara(db: Sql | Tx, usuarioId: string, gastoId: string, 
     where subcuenta_seleccionable(c.clave) and cu.restringida = gasto_restringido(${gastoId})
       and (not cu.restringida or (acceso_restringido_en(${usuarioId}, cu.id, ${sucursalId}) and acceso_restringido_en(${usuarioId}, cu.id, ${pagaId})))
     order by c.codigo`;
+}
+
+/** Partidas de una versión: varias, cada una con su periodo; una, solo si tiene periodo (si no, la crea la base). */
+async function guardarPartidas(tx: Tx, gastoId: string, version: number, v: Validado) {
+  if (!v.partidas) return partidaConPeriodo(tx, gastoId, version, v);
+  for (const [n, p] of v.partidas.entries()) {
+    await tx`insert into gasto_partida (gasto_id, version, orden, categoria, importe, periodo_desde, periodo_hasta, codigo, nombre, ruta)
+             values (${gastoId}, ${version}, ${n + 1}, ${p.categoria}, ${p.importe}, ${p.periodo?.desde ?? null}, ${p.periodo?.hasta ?? null}, '', '', '')`;
+  }
 }
 
 async function partidaConPeriodo(tx: Tx, gastoId: string, version: number, v: { categoria: string; importe: string; periodo: Periodo | null }) {
@@ -395,7 +429,16 @@ export type PantallaGastos = {
   gastos: GastoResumen[];
   /** Registrar un gasto ya pagado (PR 8): null si esta persona no puede en esta sucursal. */
   yaPagado: OpcionesGastoPagado | null;
+  /** Varias partidas en una solicitud: disponibles solo cuando la plataforma las habilita (PR 6). */
+  variasPartidas: boolean;
 };
+
+/** Varias partidas habilitadas: sin el bloqueo de la base (una_partida_por_ahora). */
+export async function variasPartidasDisponibles(db: Sql | Tx): Promise<boolean> {
+  const [{ si }] = await db<{ si: boolean }[]>`
+    select not exists (select 1 from pg_trigger where tgname = 'una_partida_por_ahora' and tgrelid = 'gasto_partida'::regclass and tgenabled <> 'D') as si`;
+  return si;
+}
 
 export async function pantallaGastos(sql: Sql, usuarioId: string, codigo: string, pagaYaPagado = ""): Promise<PantallaGastos | null> {
   const s = await sucursalDe(sql, usuarioId, codigo);
@@ -426,7 +469,7 @@ export async function pantallaGastos(sql: Sql, usuarioId: string, codigo: string
   return {
     sucursal: { id: s.id, codigo: s.codigo, nombre: s.nombre }, puedeSolicitar: s.solicitar, consultaTodos: s.consultar,
     categorias: [...categorias], sucursalesPaga: [...sucursalesPaga], compras: [...compras], gastos: [...gastos],
-    yaPagado: await opcionesGastoPagado(sql, usuarioId, s.id, pagaYaPagado),
+    yaPagado: await opcionesGastoPagado(sql, usuarioId, s.id, pagaYaPagado), variasPartidas: await variasPartidasDisponibles(sql),
   };
 }
 
@@ -435,6 +478,8 @@ export type VersionGasto = {
   motivo: string | null; registradaPor: string; en: Date;
   /** Partida (17 dic 2026): código y ruta con que se registró, y el periodo que cubre. Por ahora, una por versión. */
   codigo: string | null; ruta: string | null; periodo: Periodo | null;
+  /** Todas las partidas de la versión (con varias, cada una con su importe). Las versiones anteriores se conservan. */
+  partidas: { codigo: string; ruta: string; importe: string; periodo: Periodo | null }[];
 };
 export type DecisionGasto = {
   version: number; decision: "autorizado" | "rechazado"; importe: string; por: string; en: Date; motivo: string | null;
@@ -521,6 +566,7 @@ export type DetalleGasto = {
                     /** Preguntas a quien declaró, sobre su propia declaración, con su respuesta (no reemplaza lo declarado). */
                     preguntas: { orden: number | null; pregunta: string; por: string; en: Date; respuesta: { texto: string; en: Date } | null }[] } | null;
   puedeClasificar: boolean;
+  variasPartidas: boolean;
   /** Subcuentas que esta persona puede asignar al clasificar (del mismo tipo que el gasto). */
   subcuentasClasificar: Categoria[];
   /** «Cambio en lo comprado»: por revisar, o revisado (quién, cuándo y por qué). No es autorización previa. */
@@ -645,7 +691,11 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
     select v.version, v.concepto, nombre_subcuenta_al(v.categoria, v.en) as categoria, v.importe::text as importe, v.proveedor, v.nota, v.motivo,
            u.nombre as "registradaPor", v.en, p.codigo, p.ruta,
            case when p.periodo_desde is not null
-                then json_build_object('desde', to_char(p.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(p.periodo_hasta, 'YYYY-MM-DD')) end as periodo
+                then json_build_object('desde', to_char(p.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(p.periodo_hasta, 'YYYY-MM-DD')) end as periodo,
+           coalesce((select json_agg(json_build_object('codigo', x.codigo, 'ruta', x.ruta, 'importe', x.importe::text,
+                                                       'periodo', case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end)
+                                     order by x.orden)
+                     from gasto_partida x where x.gasto_id = v.gasto_id and x.version = v.version), '[]') as partidas
     from gasto_version v join categoria_gasto c on c.clave = v.categoria join usuario u on u.id = v.registrada_por
     left join gasto_partida p on p.gasto_id = v.gasto_id and p.version = v.version and p.orden = 1
     where v.gasto_id = ${g.id} order by v.version`;
@@ -810,6 +860,7 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
   void sucursalId;
   return {
     partidas, desglosePagado, cambioComprado, puedeRevisarCambio, subcuentasPago, desgloseCompra, puedeClasificar, subcuentasClasificar,
+    variasPartidas: await variasPartidasDisponibles(sql),
     revisiones: [...revisiones], revisar, faltantes, puedeRelacionar: relaciona && faltantes.length > 0, compraDividida, eventosCompra: [...eventosCompra],
     gasto: { ...resto, partes: [...partes], totalCompra: total }, versiones: [...versiones], decisiones: [...decisiones], puedenDecidir,
     puedeCorregir: g.propia && !pago && !anticipoFila && !op.deAnticipo, categorias: [...categorias],
@@ -1266,8 +1317,6 @@ const gastoRestringido = async (tx: Tx, gastoId: string) => (await tx<{ si: bool
 export async function solicitarGasto(
   sql: Sql, usuarioId: string, codigo: string,
   d: CamposGasto & { pagaId: string; compraDe: string; envio: string;
-       /** Varias partidas (suman el importe; la primera es la subcuenta de la solicitud). */
-       partidas?: { categoria: string; importe: string; periodo: Periodo | null }[];
        /** Algo más que se guarda en la misma operación (p. ej., el desglose completo de la compra). */
        alGuardar?: (tx: Tx, gastoId: string) => Promise<void> },
   { entorno }: { entorno: Entorno },
@@ -1278,7 +1327,7 @@ export async function solicitarGasto(
     return await solicitarEnTransaccion(sql, usuarioId, codigo, d);
   } catch (e) {
     const x = errorDeDesglose(e);
-    if (x) return { ok: false, error: x === "desglose_mezcla" || x === "desglose_aparte" ? x : x === "periodo_requerido" ? x : "categoria" };
+    if (x) return { ok: false, error: x === "desglose_mezcla" || x === "desglose_aparte" || x === "varias_bloqueadas" ? x : x === "periodo_requerido" ? x : "categoria" };
     throw e;
   }
 }
@@ -1297,9 +1346,8 @@ function solicitarEnTransaccion(sql: Sql, usuarioId: string, codigo: string, d: 
     const [paga] = await tx<{ ok: boolean }[]>`
       select tiene_permiso(${usuarioId}, 'gasto.solicitar', ${pagaId}) and tiene_permiso(${usuarioId}, 'sucursal.consultar', ${pagaId}) as ok`;
     if (!paga?.ok) return { ok: false as const, error: "sucursal_paga" as const };
-    if (await subcuentaSinAcceso(tx, usuarioId, v.v.categoria, s.id, pagaId)) return { ok: false as const, error: "categoria" as const };
-    for (const p of d.partidas ?? []) {
-      if (await subcuentaSinAcceso(tx, usuarioId, p.categoria, s.id, pagaId)) return { ok: false as const, error: "categoria" as const };
+    for (const cat of v.v.partidas?.map((p) => p.categoria) ?? [v.v.categoria]) {
+      if (await subcuentaSinAcceso(tx, usuarioId, cat, s.id, pagaId)) return { ok: false as const, error: "categoria" as const };
     }
     let compraDe: string | null = null;
     if (d.compraDe) {
@@ -1315,14 +1363,7 @@ function solicitarEnTransaccion(sql: Sql, usuarioId: string, codigo: string, d: 
       returning id, clave`;
     await tx`insert into gasto_version (gasto_id, version, concepto, categoria, importe, proveedor, nota, registrada_por)
              values (${g.id}, 1, ${v.v.concepto}, ${v.v.categoria}, ${v.v.importe}, ${v.v.proveedor}, ${v.v.nota}, ${usuarioId})`;
-    if (d.partidas?.length) {
-      for (const [n, p] of d.partidas.entries()) {
-        await tx`insert into gasto_partida (gasto_id, version, orden, categoria, importe, periodo_desde, periodo_hasta, codigo, nombre, ruta)
-                 values (${g.id}, 1, ${n + 1}, ${p.categoria}, ${p.importe}, ${p.periodo?.desde ?? null}, ${p.periodo?.hasta ?? null}, '', '', '')`;
-      }
-    } else {
-      await partidaConPeriodo(tx, g.id, 1, v.v);
-    }
+    await guardarPartidas(tx, g.id, 1, v.v);
     await d.alGuardar?.(tx, g.id);
     return { ok: true as const, clave: g.clave };
   });
@@ -1336,6 +1377,16 @@ export async function corregirGasto(
 ): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
   if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
   if (!CODIGO.test(codigo) || !CLAVE.test(d.clave)) return { ok: false, error: "no_encontrada" };
+  try {
+    return await corregirEnTransaccion(sql, usuarioId, codigo, d);
+  } catch (e) {
+    const x = errorDeDesglose(e);
+    if (x) return { ok: false, error: x === "desglose_mezcla" || x === "desglose_aparte" || x === "varias_bloqueadas" || x === "periodo_requerido" ? x : "categoria" };
+    throw e;
+  }
+}
+
+function corregirEnTransaccion(sql: Sql, usuarioId: string, codigo: string, d: CamposGasto & { clave: string; version: number; motivo: string }) {
   return sql.begin(async (tx) => {
     const s = await sucursalDe(tx, usuarioId, codigo);
     if (!s) return { ok: false as const, error: "no_encontrada" as const };
@@ -1352,19 +1403,21 @@ export async function corregirGasto(
     const v = await validar(tx, d);
     if (!v.ok) return v;
     const [lugar] = await tx<{ sucursal_id: string; sucursal_paga_id: string }[]>`select sucursal_id, sucursal_paga_id from gasto where id = ${g.id}`;
-    if (await subcuentaSinAcceso(tx, usuarioId, v.v.categoria, lugar.sucursal_id, lugar.sucursal_paga_id)) return { ok: false as const, error: "categoria" as const };
+    for (const cat of v.v.partidas?.map((p) => p.categoria) ?? [v.v.categoria]) {
+      if (await subcuentaSinAcceso(tx, usuarioId, cat, lugar.sucursal_id, lugar.sucursal_paga_id)) return { ok: false as const, error: "categoria" as const };
+    }
     const motivo = d.motivo.trim();
     if (motivo.length < 5 || motivo.length > 300) return { ok: false as const, error: "motivo" as const };
-    const [pu] = await tx<{ desde: string | null; hasta: string | null }[]>`
-      select to_char(periodo_desde, 'YYYY-MM-DD') as desde, to_char(periodo_hasta, 'YYYY-MM-DD') as hasta
-      from gasto_partida where gasto_id = ${g.id} and version = ${u.version} and orden = 1`;
-    const mismoPeriodo = (pu?.desde ?? null) === (v.v.periodo?.desde ?? null) && (pu?.hasta ?? null) === (v.v.periodo?.hasta ?? null);
-    if (v.v.concepto === u.concepto && v.v.categoria === u.categoria && v.v.importe === u.importe && v.v.proveedor === u.proveedor && v.v.nota === u.nota && mismoPeriodo) {
+    // Sin cambio: mismos datos y mismas partidas (subcuenta, importe y periodo, en orden).
+    const antes = (await partidasDe(tx, g.id, u.version)).map((p) => `${p.categoria}|${p.importe}|${p.desde ?? ""}|${p.hasta ?? ""}`).join(";");
+    const ahora = (v.v.partidas ?? [{ categoria: v.v.categoria, importe: v.v.importe, periodo: v.v.periodo }])
+      .map((p) => `${p.categoria}|${Number(p.importe).toFixed(2)}|${p.periodo?.desde ?? ""}|${p.periodo?.hasta ?? ""}`).join(";");
+    if (v.v.concepto === u.concepto && v.v.categoria === u.categoria && v.v.importe === u.importe && v.v.proveedor === u.proveedor && v.v.nota === u.nota && antes === ahora) {
       return { ok: false as const, error: "sin_cambio" as const };
     }
     await tx`insert into gasto_version (gasto_id, version, concepto, categoria, importe, proveedor, nota, motivo, registrada_por)
              values (${g.id}, ${u.version + 1}, ${v.v.concepto}, ${v.v.categoria}, ${v.v.importe}, ${v.v.proveedor}, ${v.v.nota}, ${motivo}, ${usuarioId})`;
-    await partidaConPeriodo(tx, g.id, u.version + 1, v.v);
+    await guardarPartidas(tx, g.id, u.version + 1, v.v);
     return { ok: true as const };
   });
 }
@@ -1700,7 +1753,7 @@ export async function pedirExcedente(
       concepto: `Excedente de ${d.clave}: ${g.concepto}`.slice(0, 120), categoria: exc[0].categoria, importe: excedente.toFixed(2),
       periodoDesde: exc[0].periodo?.desde, periodoHasta: exc[0].periodo?.hasta,
       proveedor: g.proveedor ?? "", nota: `Costó ${i.valor}; autorizado ${g.autorizado}.`, pagaId: g.paga, compraDe: g.raiz, envio: d.envio,
-      partidas: exc,
+      partidas: exc.length > 1 ? exc.map((e) => ({ categoria: e.categoria, importe: e.importe, periodoDesde: e.periodo?.desde, periodoHasta: e.periodo?.hasta })) : undefined,
       alGuardar: async (tx, excedenteId) => {
         for (const [n, l] of r.v.lineas.entries()) {
           const p = l.partida !== null ? partidas.find((x) => x.orden === l.partida)! : null;
@@ -2435,7 +2488,9 @@ export async function registrarGastoPagado(
       const paga = op.pagaId;
       const v = await validar(tx, d);
       if (!v.ok) return v;
-      if (await subcuentaSinAcceso(tx, usuarioId, v.v.categoria, s.id, paga)) return { ok: false as const, error: "categoria" as const };
+      for (const cat of v.v.partidas?.map((p) => p.categoria) ?? [v.v.categoria]) {
+        if (await subcuentaSinAcceso(tx, usuarioId, cat, s.id, paga)) return { ok: false as const, error: "categoria" as const };
+      }
       if (!op.origenes.includes(origen)) return { ok: false as const, error: efectivo ? "turno" as const : "origen" as const };
       if (!op.personas.some((p) => p.id === d.pagadoPor)) return { ok: false as const, error: "pagado_por" as const };
       if (d.pagadoEl > op.hoy) return { ok: false as const, error: "fecha" as const };
@@ -2467,13 +2522,17 @@ export async function registrarGastoPagado(
         values (${s.id}, ${paga}, null, ${usuarioId}, ${d.envio}, 0, '') returning id, clave`;
       await tx`insert into gasto_version (gasto_id, version, concepto, categoria, importe, proveedor, nota, registrada_por)
                values (${g.id}, 1, ${v.v.concepto}, ${v.v.categoria}, ${v.v.importe}, ${v.v.proveedor}, ${v.v.nota}, ${usuarioId})`;
-      await partidaConPeriodo(tx, g.id, 1, v.v);
+      await guardarPartidas(tx, g.id, 1, v.v);
       await tx`insert into gasto_ya_pagado (gasto_id, motivo, registrado_por) values (${g.id}, ${motivo}, ${usuarioId})`;
       const [pago] = await tx<{ id: string }[]>`
-        insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, a_quien, cuenta, referencia, posterior, turno_cerrado_id, hora_declarada)
+        insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, a_quien, cuenta, referencia, posterior, turno_cerrado_id, hora_declarada, desglose)
         values (${g.id}, 1, ${origen}, ${v.v.importe}, ${d.pagadoEl}, ${d.pagadoPor}, ${usuarioId}, ${aQuien || v.v.proveedor},
-                ${origen === "transferencia" || origen === "tarjeta" ? cuenta : null}, ${referencia || null}, true, ${turnoCerrado}, ${hora})
+                ${origen === "transferencia" || origen === "tarjeta" ? cuenta : null}, ${referencia || null}, true, ${turnoCerrado}, ${hora}, ${v.v.partidas ? "igual_al_registrado" : "unica_partida"})
         returning id`;
+      // Ya pagado: lo registrado es lo real; con varias partidas, el desglose del pago es igual a ellas.
+      if (v.v.partidas) {
+        await guardarDesglose(tx, pago.id, { lineas: v.v.partidas.map((_, n) => ({ partida: n + 1, categoria: null, importe: v.v.partidas![n].importe, periodo: null, excedente: "0" })) });
+      }
       if (salida) {
         await tx`insert into movimiento_efectivo (lugar_id, turno_id, tipo, importe, pago_gasto_id, responsable_id, registrado_por)
                  values (${salida.lugarId}, ${salida.turnoId}, 'salida_pago_gasto', ${(-Number(v.v.importe)).toFixed(2)}, ${pago.id}, ${salida.responsableId}, ${usuarioId})`;
@@ -2482,6 +2541,8 @@ export async function registrarGastoPagado(
       return { ok: true as const, clave: g.clave };
     });
   } catch (e) {
+    const x = errorDeDesglose(e);
+    if (x) return { ok: false, error: x === "desglose_mezcla" || x === "desglose_aparte" || x === "varias_bloqueadas" || x === "periodo_requerido" ? x : "categoria" };
     if (e instanceof Error && "code" in e && e.code === "23505") return { ok: false, error: "repetida" };
     throw e;
   }

@@ -21,14 +21,76 @@ function Aviso({ estado }: { estado: EstadoGasto }) {
 }
 
 /** Campos de una versión: concepto, categoría, importe, proveedor y nota. */
-function CamposVersion({ estado, categorias, inicial, prefijo = "" }: {
+type PartidaInicial = { categoria: string; importe: string; periodo: { desde: string; hasta: string } | null };
+const MAX_PARTIDAS = 8;
+
+/**
+ * Varias partidas en una solicitud (PR 6): una subcuenta e importe por línea, con su periodo si lo requiere. El importe
+ * de la solicitud es la suma; los límites revisan la compra completa.
+ */
+function CamposPartidas({ estado, categorias, inicial, prefijo }: { estado: EstadoGasto; categorias: Categoria[]; inicial: PartidaInicial[]; prefijo: string }) {
+  const v = (c: string, d = "") => estado?.valores?.[c] ?? d;
+  const desdeEstado = Array.from({ length: MAX_PARTIDAS }, (_, n) => n + 1).filter((i) => v(`partida_${i}_categoria`) || v(`partida_${i}_importe`)).pop() ?? 0;
+  const [n, setN] = useState(Math.max(2, desdeEstado, inicial.length));
+  const [cats, setCats] = useState<Record<number, string>>(() => Object.fromEntries(Array.from({ length: MAX_PARTIDAS }, (_, k) => [k + 1, v(`partida_${k + 1}_categoria`, inicial[k]?.categoria ?? "")])));
+  const [imps, setImps] = useState<Record<number, string>>(() => Object.fromEntries(Array.from({ length: MAX_PARTIDAS }, (_, k) => [k + 1, v(`partida_${k + 1}_importe`, inicial[k]?.importe ?? "")])));
+  const total = Array.from({ length: n }, (_, k) => k + 1).reduce((t, i) => t + (Math.round(Number((imps[i] ?? "").replace(/,/g, "")) * 100) || 0), 0);
+  return (
+    <fieldset className="campo campo-grupo" data-testid="partidas" aria-invalid={estado?.errores?.partidas ? true : undefined}>
+      <input type="hidden" name="varias" value="si" />
+      <legend>Partidas</legend>
+      {Array.from({ length: n }, (_, k) => k + 1).map((i) => {
+        const req = categorias.find((c) => c.clave === cats[i])?.requierePeriodo ?? false;
+        return (
+          <div className="campos-fila" key={i} data-testid={`partida-${i}`}>
+            <div className="campo">
+              <label htmlFor={`${prefijo}partida-${i}-categoria`}>Subcuenta ({i})</label>
+              <select id={`${prefijo}partida-${i}-categoria`} name={`partida_${i}_categoria`} value={cats[i]} onChange={(e) => setCats({ ...cats, [i]: e.target.value })}>
+                <option value="">Elige una categoría…</option>
+                {categorias.map((c) => <option key={c.clave} value={c.clave}>{c.nombre}{c.requierePeriodo ? " · requiere periodo" : ""}</option>)}
+              </select>
+            </div>
+            <div className="campo">
+              <label htmlFor={`${prefijo}partida-${i}-importe`}>Importe ({i})</label>
+              <div className="importe"><span aria-hidden="true">$</span>
+                <input id={`${prefijo}partida-${i}-importe`} name={`partida_${i}_importe`} inputMode="decimal" value={imps[i]} onChange={(e) => setImps({ ...imps, [i]: e.target.value })} />
+              </div>
+            </div>
+            {req ? (
+              <>
+                <div className="campo">
+                  <label htmlFor={`${prefijo}partida-${i}-desde`}>Periodo desde ({i})</label>
+                  <input id={`${prefijo}partida-${i}-desde`} name={`partida_${i}_desde`} type="date" defaultValue={v(`partida_${i}_desde`, inicial[i - 1]?.periodo?.desde ?? "")} />
+                </div>
+                <div className="campo">
+                  <label htmlFor={`${prefijo}partida-${i}-hasta`}>Hasta ({i})</label>
+                  <input id={`${prefijo}partida-${i}-hasta`} name={`partida_${i}_hasta`} type="date" defaultValue={v(`partida_${i}_hasta`, inicial[i - 1]?.periodo?.hasta ?? "")} />
+                </div>
+              </>
+            ) : null}
+          </div>
+        );
+      })}
+      {n < MAX_PARTIDAS ? <button type="button" className="boton" onClick={() => setN(n + 1)} data-testid="agregar-partida">Agregar otra partida</button> : null}
+      <p data-testid="total-partidas">Importe de la solicitud (suma): <strong>{pesosMx((total / 100).toFixed(2))}</strong></p>
+      <span className="sub">Una compra puede ir en varias subcuentas. Remuneraciones y otras cuentas marcadas van en solicitud aparte; no se mezclan restringidas con otras.</span>
+      <ErrorCampo estado={estado} campo="partidas" />
+    </fieldset>
+  );
+}
+
+function CamposVersion({ estado, categorias, inicial, prefijo = "", varias = false }: {
   estado: EstadoGasto; categorias: Categoria[];
   /** Para ids únicos cuando hay dos formularios en la misma página. */
   prefijo?: string;
-  inicial?: { concepto: string; categoria: string; importe: string; proveedor: string | null; nota: string | null; periodo?: { desde: string; hasta: string } | null };
+  inicial?: { concepto: string; categoria: string; importe: string; proveedor: string | null; nota: string | null; periodo?: { desde: string; hasta: string } | null;
+              partidas?: PartidaInicial[] };
+  /** Varias partidas disponibles en la plataforma (siguen bloqueadas hasta verificar todo el circuito). */
+  varias?: boolean;
 }) {
   const v = (c: string, d = "") => estado?.valores?.[c] ?? d;
   const [categoria, setCategoria] = useState(v("categoria", inicial?.categoria));
+  const [dividir, setDividir] = useState(varias && (estado?.valores?.varias === "si" || (!estado && (inicial?.partidas?.length ?? 0) > 1)));
   const requiere = categorias.find((c) => c.clave === categoria)?.requierePeriodo ?? false;
   return (
     <>
@@ -37,6 +99,14 @@ function CamposVersion({ estado, categorias, inicial, prefijo = "" }: {
         <input id={`${prefijo}concepto`} name="concepto" maxLength={120} defaultValue={v("concepto", inicial?.concepto)} aria-invalid={estado?.errores?.concepto ? true : undefined} />
         <ErrorCampo estado={estado} campo="concepto" />
       </div>
+      {varias ? (
+        <p>
+          <button type="button" className="boton" onClick={() => setDividir(!dividir)} data-testid="dividir-partidas">
+            {dividir ? "Volver a una sola subcuenta" : "Dividir en varias subcuentas"}
+          </button>
+        </p>
+      ) : null}
+      {dividir ? <CamposPartidas estado={estado} categorias={categorias} inicial={(inicial?.partidas?.length ?? 0) > 1 ? inicial!.partidas! : []} prefijo={prefijo} /> : <>
       <div className="campos-fila">
         <div className="campo">
           <label htmlFor={`${prefijo}categoria`}>Categoría</label>
@@ -70,6 +140,7 @@ function CamposVersion({ estado, categorias, inicial, prefijo = "" }: {
         <span className="sub">Por ejemplo, la renta de diciembre: del 1 al 31. Puede ser una fecha futura. No cambia la fecha del pago.</span>
         <ErrorCampo estado={estado} campo="periodo" />
       </fieldset>
+      </>}
       <div className="campo">
         <label htmlFor={`${prefijo}proveedor`}>Proveedor o a quién se paga (opcional)</label>
         <input id={`${prefijo}proveedor`} name="proveedor" maxLength={120} defaultValue={v("proveedor", inicial?.proveedor ?? "")} aria-invalid={estado?.errores?.proveedor ? true : undefined} />
@@ -84,9 +155,9 @@ function CamposVersion({ estado, categorias, inicial, prefijo = "" }: {
   );
 }
 
-export function FormularioSolicitud({ codigo, sucursalId, categorias, sucursales, compras }: {
+export function FormularioSolicitud({ codigo, sucursalId, categorias, sucursales, compras, varias = false }: {
   codigo: string; sucursalId: string; categorias: Categoria[]; sucursales: SucursalOpcion[];
-  compras: { id: string; clave: string; concepto: string }[];
+  compras: { id: string; clave: string; concepto: string }[]; varias?: boolean;
 }) {
   const [estado, accion, enviando] = useActionState(accionSolicitarGasto, null);
   const [envio] = useState(() => crypto.randomUUID());
@@ -96,7 +167,7 @@ export function FormularioSolicitud({ codigo, sucursalId, categorias, sucursales
       <Aviso estado={estado} />
       <input type="hidden" name="codigo" value={codigo} />
       <input type="hidden" name="envio" value={envio} />
-      <CamposVersion estado={estado} categorias={categorias} />
+      <CamposVersion estado={estado} categorias={categorias} varias={varias} />
       <div className="campo">
         <label htmlFor="paga">Sucursal que paga</label>
         <select id="paga" name="paga" defaultValue={estado?.valores?.paga ?? sucursalId} aria-invalid={estado?.errores?.paga ? true : undefined}>
@@ -126,9 +197,11 @@ export function FormularioSolicitud({ codigo, sucursalId, categorias, sucursales
   );
 }
 
-export function FormularioCorreccion({ codigo, clave, version, categorias, actual }: {
+export function FormularioCorreccion({ codigo, clave, version, categorias, actual, varias = false }: {
   codigo: string; clave: string; version: number; categorias: Categoria[];
-  actual: { concepto: string; categoria: string; importe: string; proveedor: string | null; nota: string | null; periodo?: { desde: string; hasta: string } | null };
+  actual: { concepto: string; categoria: string; importe: string; proveedor: string | null; nota: string | null; periodo?: { desde: string; hasta: string } | null;
+            partidas?: PartidaInicial[] };
+  varias?: boolean;
 }) {
   const [estado, accion, enviando] = useActionState(accionCorregirGasto, null);
   const [abierto, setAbierto] = useState(false);
@@ -143,7 +216,7 @@ export function FormularioCorreccion({ codigo, clave, version, categorias, actua
       <input type="hidden" name="version" value={version} />
       <h3>Corregir solicitud</h3>
       <p className="sub">Se guarda como versión {version + 1}; la versión {version} se conserva.</p>
-      <CamposVersion estado={estado} categorias={categorias} inicial={actual} />
+      <CamposVersion estado={estado} categorias={categorias} inicial={actual} varias={varias} />
       <div className="campo">
         <label htmlFor="motivo">Motivo de la corrección (obligatorio)</label>
         <textarea id="motivo" name="motivo" maxLength={300} defaultValue={estado?.valores?.motivo ?? ""} aria-invalid={estado?.errores?.motivo ? true : undefined} />
@@ -858,8 +931,8 @@ const fechaTurno = new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_
  * comprobante. No es aprobarlo: queda «Pagado sin autorización previa · por revisar · Dirección». Efectivo del turno
  * abierto: sale ahora, una vez; de un turno cerrado: sin salida, ligado a ese turno.
  */
-export function FormularioGastoPagado({ codigo, sucursalId, categorias, opciones }: {
-  codigo: string; sucursalId: string; categorias: Categoria[]; opciones: OpcionesGastoPagado;
+export function FormularioGastoPagado({ codigo, sucursalId, categorias, opciones, varias = false }: {
+  codigo: string; sucursalId: string; categorias: Categoria[]; opciones: OpcionesGastoPagado; varias?: boolean;
 }) {
   const [estado, accion, enviando] = useActionState(accionRegistrarGastoPagado, null);
   const [envio] = useState(() => crypto.randomUUID());
@@ -878,7 +951,7 @@ export function FormularioGastoPagado({ codigo, sucursalId, categorias, opciones
       <input type="hidden" name="codigo" value={codigo} />
       <input type="hidden" name="envio" value={envio} />
       <p className="aviso aviso-info">Registrar no es aprobar ni autorizar un reembolso: queda «Pagado sin autorización previa · por revisar · Dirección».</p>
-      <CamposVersion estado={estado} categorias={categorias} prefijo="ya-" />
+      <CamposVersion estado={estado} categorias={categorias} prefijo="ya-" varias={varias} />
       <div className="campo">
         <label htmlFor="paga-ya">Sucursal que pagó</label>
         <select id="paga-ya" name="paga" value={opciones.pagaId} aria-invalid={estado?.errores?.paga ? true : undefined}

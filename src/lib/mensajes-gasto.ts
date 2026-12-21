@@ -58,6 +58,8 @@ export const MENSAJES: Record<ErrorGasto, string> = {
   ya_clasificado: "Ese desglose ya está clasificado o no hay nada por clasificar.",
   motivo_aclaracion: "Escribe la nota interna (de 5 a 300 caracteres).",
   pregunta: "Escribe una pregunta concreta sobre lo declarado (de 5 a 300 caracteres).",
+  partidas: "Revisa las partidas: cada una con una subcuenta disponible y un importe mayor que cero, sin repetir subcuenta y periodo.",
+  varias_bloqueadas: "Varias partidas en una solicitud todavía no están disponibles.",
   pregunta_restringida: "La pregunta la lee quien no tiene acceso: no menciones subcuentas, cuentas ni claves de egresos. Pregunta solo sobre lo que declaró.",
   revision_cambio: "No puedes revisar este cambio en lo comprado: requiere acceso completo y facultad suficiente para la compra completa, y no haber pagado ni recibido el anticipo.",
   restringido_pendiente: "Pendiente: pagar de la bolsa o el cajón y entregar anticipos para egresos restringidos todavía no está disponible. Usa transferencia o tarjeta; si el pago en efectivo ya se hizo, regístralo como gasto ya pagado.",
