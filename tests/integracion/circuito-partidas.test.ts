@@ -126,6 +126,19 @@ describe.skipIf(!URL_ADMIN)("circuito completo con varias partidas", () => {
     expect(await corregirGasto(sql, e.enc, e.codigo, { ...base, proveedor: prov, partidas: mismas }, PRUEBAS)).toEqual({ ok: false, error: "sin_cambio" });
     expect(await corregirGasto(sql, e.enc, e.codigo, { ...base, proveedor: prov, partidas: [{ categoria: e.limpieza, importe: "550" }, { categoria: e.renta, importe: "300", periodoDesde: "2027-01-01", periodoHasta: "2027-01-31" }] }, PRUEBAS)).toEqual({ ok: true });
     expect((await partidasDe(e.compra)).map((p) => [p.version, p.orden, p.importe])).toEqual([[1, 1, "500.00"], [1, 2, "300.00"], [2, 1, "550.00"], [2, 2, "300.00"]]);
+    // Las partidas de una versión registrada no se agregan, modifican ni borran (ni se vacía la tabla): se corrige con
+    // una versión nueva, y la anterior se conserva.
+    const [{ id: gid }] = await sql<{ id: string }[]>`select id from gasto where clave = ${e.compra}`;
+    await expect(sql`insert into gasto_partida (gasto_id, version, orden, categoria, importe, codigo, nombre, ruta)
+                     values (${gid}, 2, 3, ${e.papeleria}, 10, '', '', '')`).rejects.toThrow(/se registran con su versión/);
+    await expect(sql`insert into gasto_partida (gasto_id, version, orden, categoria, importe, codigo, nombre, ruta)
+                     values (${gid}, 1, 3, ${e.papeleria}, 10, '', '', '')`).rejects.toThrow(/se registran con su versión/);
+    await expect(sql`update gasto_partida set importe = 1 where gasto_id = ${gid} and version = 1 and orden = 1`).rejects.toThrow(/no se modifica/);
+    await expect(sql`update gasto_partida set categoria = ${e.papeleria} where gasto_id = ${gid} and version = 2 and orden = 1`).rejects.toThrow(/no se modifica/);
+    await expect(sql`delete from gasto_partida where gasto_id = ${gid} and version = 2 and orden = 2`).rejects.toThrow(/no se modifica/);
+    await expect(sql`truncate gasto_partida cascade`).rejects.toThrow();
+    await expect(sql`update gasto_version set importe = 1 where gasto_id = ${gid} and version = 1`).rejects.toThrow();
+    expect((await partidasDe(e.compra)).map((p) => [p.version, p.orden, p.importe])).toEqual([[1, 1, "500.00"], [1, 2, "300.00"], [2, 1, "550.00"], [2, 2, "300.00"]]);
     // Administración tiene facultad hasta $600 por gasto: la compra completa es de $850.
     expect(await decidirGasto(sql, e.adm, e.codigo, { clave: e.compra, version: 2, decision: "autorizado", motivo: "" }, PRUEBAS)).toEqual({ ok: false, error: "limite" });
     expect(await decidirGasto(sql, e.dg, e.codigo, { clave: e.compra, version: 2, decision: "autorizado", motivo: "" }, PRUEBAS)).toEqual({ ok: true });
