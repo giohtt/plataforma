@@ -11,6 +11,7 @@ const TITULO: Record<AccionCatalogo, string> = {
   renombrar: "Renombrar", desactivar: "Desactivar", reactivar: "Reactivar",
   restringir: "Marcar como restringida", quitar_restriccion: "Quitar la restricción",
   requerir_periodo: "Indicar «Requiere periodo»", quitar_periodo: "Quitar «Requiere periodo»",
+  marcar_aparte: "Indicar «Va en solicitud aparte»", quitar_aparte: "Quitar «Va en solicitud aparte»",
 };
 
 function Previa({ p, nombreTipo }: { p: PreviaCatalogo; nombreTipo: Record<TipoEgreso, string> }) {
@@ -32,6 +33,19 @@ function Previa({ p, nombreTipo }: { p: PreviaCatalogo; nombreTipo: Record<TipoE
       ) : null}
       {p.accion === "crear_subcuenta" ? (
         <p data-testid="previa-requiere-periodo">{p.requierePeriodo ? "Requiere periodo: sí (fecha inicial y final en cada solicitud)." : "Requiere periodo: no (el periodo es opcional)."}</p>
+      ) : null}
+      {p.aparte ? (
+        <div data-testid="previa-aparte">
+          <p>
+            {p.accion === "marcar_aparte"
+              ? `Desde ahora, sus ${p.aparte.subcuentas} subcuenta(s) solo podrán ir con partidas de esta misma cuenta, nunca con las de otra (aunque también sea restringida). No la marca como restringida.`
+              : "Desde ahora, sus partidas podrán ir junto con las de otras cuentas (si las demás reglas lo permiten)."}
+          </p>
+          <p>
+            No reescribe lo ya registrado: <strong>{p.aparte.sinPagar}</strong> solicitud(es) sin pagar de esta cuenta quedan como están; si se corrigen,
+            se aplica la regla vigente y se conserva la versión anterior.
+          </p>
+        </div>
       ) : null}
       {p.periodo ? (
         <div data-testid="previa-periodo">
@@ -123,7 +137,7 @@ export function FormularioCatalogo({ accion, destinos, tipos, nombreTipo }: {
       ) : null}
       {destinos ? (
         <div className="campo">
-          <label htmlFor={id("destino")}>{accion === "crear_cuenta" ? "Grupo" : accion === "crear_subcuenta" || accion === "restringir" || accion === "quitar_restriccion" ? "Cuenta principal"
+          <label htmlFor={id("destino")}>{accion === "crear_cuenta" ? "Grupo" : accion === "crear_subcuenta" || accion === "restringir" || accion === "quitar_restriccion" || accion === "marcar_aparte" || accion === "quitar_aparte" ? "Cuenta principal"
             : accion === "requerir_periodo" || accion === "quitar_periodo" ? "Subcuenta" : "Elemento del catálogo"}</label>
           <select id={id("destino")} name="destino" defaultValue={v?.destino ?? ""} aria-invalid={estado?.errores?.destino ? true : undefined}>
             <option value="">Elige…</option>
@@ -132,7 +146,7 @@ export function FormularioCatalogo({ accion, destinos, tipos, nombreTipo }: {
           {estado?.errores?.destino ? <span className="campo-error">{estado.errores.destino}</span> : null}
         </div>
       ) : null}
-      {!["desactivar", "reactivar", "restringir", "quitar_restriccion", "requerir_periodo", "quitar_periodo"].includes(accion) ? (
+      {!["desactivar", "reactivar", "restringir", "quitar_restriccion", "requerir_periodo", "quitar_periodo", "marcar_aparte", "quitar_aparte"].includes(accion) ? (
         <div className="campo">
           <label htmlFor={id("nombre")}>{accion === "renombrar" ? "Nombre nuevo" : "Nombre"}</label>
           <input id={id("nombre")} name="nombre" maxLength={80} defaultValue={v?.nombre ?? ""} aria-invalid={estado?.errores?.nombre ? true : undefined} />

@@ -10,6 +10,7 @@ export const metadata = { title: "Catálogo de egresos · Fitnessland" };
 const fechaHora = new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_City", dateStyle: "medium", timeStyle: "short" });
 const ACCION: Record<CambioCatalogo["accion"], string> = {
   crear: "Creó", renombrar: "Renombró", desactivar: "Desactivó", reactivar: "Reactivó", restringir: "Marcó como restringida la", quitar_restriccion: "Quitó la restricción de la",
+  marcar_aparte: "Indicó «Va en solicitud aparte» en la", quitar_aparte: "Quitó «Va en solicitud aparte» de la",
   requerir_periodo: "Indicó «Requiere periodo» en la", quitar_periodo: "Quitó «Requiere periodo» de la",
 };
 const NIVEL: Record<CambioCatalogo["nivel"], string> = { grupo: "grupo", cuenta: "cuenta principal", subcuenta: "subcuenta" };
@@ -43,6 +44,8 @@ export default async function CatalogoEgresos({ searchParams }: PageProps<"/cata
     .map((x) => ({ valor: x.codigo, texto: `${x.codigo} · ${g.nombre} › ${c.nombre} › ${x.nombre}` }))));
   const conPeriodo: Opcion[] = editables.flatMap((g) => g.cuentas.flatMap((c) => c.subcuentas.filter((x) => x.requierePeriodo)
     .map((x) => ({ valor: x.codigo, texto: `${x.codigo} · ${g.nombre} › ${c.nombre} › ${x.nombre}` }))));
+  const sinAparte: Opcion[] = editables.flatMap((g) => g.cuentas.filter((c) => c.activa && !c.solicitudAparte).map((c) => ({ valor: c.codigo, texto: `${c.codigo} · ${g.nombre} › ${c.nombre}` })));
+  const conAparte: Opcion[] = editables.flatMap((g) => g.cuentas.filter((c) => c.solicitudAparte).map((c) => ({ valor: c.codigo, texto: `${c.codigo} · ${g.nombre} › ${c.nombre}` })));
   const restringibles: Opcion[] = editables.flatMap((g) => g.cuentas.filter((c) => c.activa && !c.restringida).map((c) => ({ valor: c.codigo, texto: `${c.codigo} · ${g.nombre} › ${c.nombre}` })));
   const restringidas: Opcion[] = editables.flatMap((g) => g.cuentas.filter((c) => c.restringida).map((c) => ({ valor: c.codigo, texto: `${c.codigo} · ${g.nombre} › ${c.nombre}` })));
   const tipos: Opcion[] = TIPOS_CREABLES.map((t) => ({ valor: t, texto: NOMBRE_TIPO[t] }));
@@ -72,7 +75,8 @@ export default async function CatalogoEgresos({ searchParams }: PageProps<"/cata
                 <tr key={c.codigo} data-codigo={c.codigo}>
                   <td>{c.codigo}</td><td>{c.nombre}</td>
                   <td>{g.dePrueba ? "" : !c.activa ? "Desactivada" : g.activo ? "Activa" : "No se puede elegir: su grupo está desactivado"}
-                    {c.restringida ? <> · <strong data-testid="cuenta-restringida">Restringida</strong></> : null}</td>
+                    {c.restringida ? <> · <strong data-testid="cuenta-restringida">Restringida</strong></> : null}
+                    {c.solicitudAparte ? <> · <strong data-testid="cuenta-aparte">Va en solicitud aparte</strong></> : null}</td>
                 </tr>,
                 ...c.subcuentas.map((s) => (
                   <tr key={s.codigo} data-codigo={s.codigo}>
@@ -128,6 +132,24 @@ export default async function CatalogoEgresos({ searchParams }: PageProps<"/cata
           {restringidas.length
             ? <FormularioCatalogo key={`quitar_restriccion-${k}`} accion="quitar_restriccion" destinos={restringidas} nombreTipo={NOMBRE_TIPO} />
             : <p className="sub" data-testid="sin-restringidas">No hay cuentas marcadas.</p>}
+        </section>
+      ) : null}
+
+      {editables.length ? (
+        <section className="tarjeta" aria-labelledby="t-aparte" data-testid="seccion-aparte">
+          <h2 id="t-aparte" className="titulo-seccion">Va en solicitud aparte</h2>
+          <p className="sub">
+            Solo cuentas principales; sus subcuentas lo heredan. Una solicitud puede tener varias partidas de esa cuenta, pero ninguna de otra, aunque también
+            sea restringida. Es independiente de la restricción. Cambiarlo no modifica lo ya registrado.
+          </p>
+          <h3>Indicar «Va en solicitud aparte»</h3>
+          {sinAparte.length
+            ? <FormularioCatalogo key={`marcar_aparte-${k}`} accion="marcar_aparte" destinos={sinAparte} nombreTipo={NOMBRE_TIPO} />
+            : <p className="sub">No hay cuentas activas sin esa indicación.</p>}
+          <h3>Quitar «Va en solicitud aparte»</h3>
+          {conAparte.length
+            ? <FormularioCatalogo key={`quitar_aparte-${k}`} accion="quitar_aparte" destinos={conAparte} nombreTipo={NOMBRE_TIPO} />
+            : <p className="sub" data-testid="sin-aparte">Ninguna cuenta está marcada.</p>}
         </section>
       ) : null}
 
