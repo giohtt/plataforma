@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { inflateSync } from "node:zlib";
 import ExcelJS from "exceljs";
 import { expect, test, type Page } from "@playwright/test";
-import { sql } from "./bd";
+import { codigoSucursal, sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { decidirGasto, registrarGastoPagado, registrarPago, solicitarGasto, entregarAnticipo } from "../../src/lib/gastos";
 import { abrirTurno } from "../../src/lib/turnos";
@@ -59,7 +59,7 @@ async function entrar(page: Page, correo: string) {
 
 test("reporte de gastos: total una vez, vistas, aparte, detalle y descarga; la caja con fuera de caja y pendientes", async ({ page }) => {
   test.setTimeout(150_000);
-  const codigo = `R${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
+  const codigo = await codigoSucursal("R");
   const [s] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${"Reporte gastos " + codigo}, ${codigo}) returning id`;
   await plazosDePrueba(sql, s.id); // sin plazos no se entregan anticipos (5 dic 2026)
   const rec = await cuenta(`Recepción ${id()}`, "recepcion", s.id);
