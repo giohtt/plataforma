@@ -166,15 +166,12 @@ describe.skipIf(!URL_ADMIN)("partidas y periodo", () => {
     expect(await partidas(r.clave)).toMatchObject([{ nombre: "Arrendamiento ficticio", ruta: "Instalaciones ficticias › Inmueble ficticio › Arrendamiento ficticio" }]);
   });
 
-  it("varias partidas siguen bloqueadas hasta el desglose real al pagar (PR 6); sus reglas ya están en la base", async () => {
+  it("varias partidas: se registran con su versión; suman exactamente el total y no mezclan cuentas restringidas con otras", async () => {
     const [{ id: gastoId }] = await sql<{ id: string }[]>`select id from gasto where clave = ${e.anual}`;
     await expect(sql`insert into gasto_partida (gasto_id, version, orden, categoria, importe, codigo, nombre, ruta)
-                     values (${gastoId}, 1, 2, ${e.luz}, 10, '', '', '')`).rejects.toThrow(/todavía no están disponibles/);
-    // Con el bloqueo apagado solo dentro de esta prueba: suman exactamente el total y no mezclan cuentas restringidas con otras.
+                     values (${gastoId}, 1, 2, ${e.luz}, 10, '', '', '')`).rejects.toThrow(/se registran con su versión/);
     const conVarias = (fn: (tx: postgres.TransactionSql) => Promise<unknown>) => sql.begin(async (tx) => {
-      await tx`alter table gasto_partida disable trigger una_partida_por_ahora`;
       await fn(tx);
-      await tx`alter table gasto_partida enable trigger una_partida_por_ahora`;
     });
     const nueva = async (tx: postgres.TransactionSql, categoria: string, importe: string) => {
       const [g] = await tx<{ id: string }[]>`insert into gasto (sucursal_id, sucursal_paga_id, solicitado_por, clave_envio, numero, clave)

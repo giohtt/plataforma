@@ -12,8 +12,8 @@ import { abrirTurno } from "../../src/lib/turnos";
 /**
  * Varias partidas desde «Mis obligaciones» (21 dic 2026, 10:31; solo datos ficticios). Quien recibió el anticipo, sin
  * acceso, declara lo que compró y lo que puso de su bolsillo, sin ver el catálogo; Dirección general, con acceso, lo
- * clasifica sin modificar lo declarado. Varias partidas siguen bloqueadas: la solicitud con dos partidas se prepara en la
- * base apagando el bloqueo solo en esa transacción; la marca de la cuenta se simula solo en la cuenta de la prueba.
+ * clasifica sin modificar lo declarado. La solicitud con dos partidas se prepara directo en la
+ * base; la marca de la cuenta se simula solo en la cuenta de la prueba.
  */
 const PRUEBAS = { entorno: "pruebas" as const };
 const CLAVE = "frase para probar el desglose por clasificar 2026";
@@ -61,14 +61,12 @@ test("declarar sin catálogo desde «Mis obligaciones» y clasificar con acceso"
   const t = await abrirTurno(sql, caja.id, x.codigo, { bolsa: "1000.00", cajon: "0.00" }, PRUEBAS);
   if (!t.ok) throw new Error(t.error);
   const clave = await sql.begin(async (tx) => {
-    await tx`alter table gasto_partida disable trigger una_partida_por_ahora`;
     const [g] = await tx<{ id: string; clave: string }[]>`insert into gasto (sucursal_id, sucursal_paga_id, solicitado_por, clave_envio, numero, clave)
                                                           values (${x.id}, ${x.id}, ${enc.id}, ${randomUUID()}, 0, '') returning id, clave`;
     await tx`insert into gasto_version (gasto_id, version, concepto, categoria, importe, proveedor, registrada_por)
              values (${g.id}, 1, 'Nómina ficticia con bono', ${nomina}, 800, ${`Proveedor secreto ${id()}`}, ${enc.id})`;
     await tx`insert into gasto_partida (gasto_id, version, orden, categoria, importe, codigo, nombre, ruta) values (${g.id}, 1, 1, ${nomina}, 500, '', '', '')`;
     await tx`insert into gasto_partida (gasto_id, version, orden, categoria, importe, codigo, nombre, ruta) values (${g.id}, 1, 2, ${bono}, 300, '', '', '')`;
-    await tx`alter table gasto_partida enable trigger una_partida_por_ahora`;
     return g.clave;
   });
   expect(await decidirGasto(sql, dg.id, x.codigo, { clave, version: 1, decision: "autorizado", motivo: "" }, PRUEBAS)).toEqual({ ok: true });

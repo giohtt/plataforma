@@ -16,8 +16,7 @@ import { plazosDePrueba } from "./plazos-prueba";
 
 /**
  * Catálogo de egresos, PR 6 (acordado el 7 dic y el 21 dic 2026, 09:30; solo datos ficticios): desglose real de lo
- * pagado y «Cambio en lo comprado». Varias partidas siguen bloqueadas en la base: las solicitudes con varias partidas se
- * preparan aquí apagando el bloqueo solo dentro de su transacción.
+ * pagado y «Cambio en lo comprado». Las solicitudes con varias partidas se preparan directo en la base.
  */
 const PRUEBAS = { entorno: "pruebas" as const };
 const D = "@prueba.fitnessland.invalid";
@@ -58,11 +57,10 @@ describe.skipIf(!URL_ADMIN)("desglose real de lo pagado", () => {
     return r.previa.codigo;
   };
   const clave = async (codigo: string) => (await sql<{ clave: string }[]>`select clave from categoria_gasto where codigo = ${codigo}`)[0].clave;
-  /** Solicitud con varias partidas (el bloqueo se apaga solo en esta transacción) y autorizada por Dirección general. */
+  /** Solicitud con varias partidas, autorizada por Dirección general. */
   const conPartidas = async (partidas: [string, number][], x: { solicita?: string; autorizar?: boolean } = {}) => {
     const total = partidas.reduce((n, [, i]) => n + i, 0);
     const id = await sql.begin(async (tx) => {
-      await tx`alter table gasto_partida disable trigger una_partida_por_ahora`;
       const [g] = await tx<{ id: string }[]>`insert into gasto (sucursal_id, sucursal_paga_id, solicitado_por, clave_envio, numero, clave)
                                               values (${e.s}, ${e.s}, ${x.solicita ?? e.enc}, ${randomUUID()}, 0, '') returning id`;
       await tx`insert into gasto_version (gasto_id, version, concepto, categoria, importe, proveedor, registrada_por)
@@ -70,7 +68,6 @@ describe.skipIf(!URL_ADMIN)("desglose real de lo pagado", () => {
       for (const [i, [cat, imp]] of partidas.entries()) {
         await tx`insert into gasto_partida (gasto_id, version, orden, categoria, importe, codigo, nombre, ruta) values (${g.id}, 1, ${i + 1}, ${cat}, ${imp}, '', '', '')`;
       }
-      await tx`alter table gasto_partida enable trigger una_partida_por_ahora`;
       return g.id;
     });
     const [{ clave: c }] = await sql<{ clave: string }[]>`select clave from gasto where id = ${id}`;
