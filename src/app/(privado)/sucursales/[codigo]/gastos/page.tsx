@@ -31,14 +31,14 @@ export default async function Gastos({ params, searchParams }: PageProps<"/sucur
       {p.puedeSolicitar ? (
         <details className="tarjeta" data-testid="solicitar-gasto" id="solicitar-gasto" open={abrir === "solicitud" || undefined}>
           <summary className="titulo-seccion" data-testid="abrir-solicitud">Solicitar gasto</summary>
-          <FormularioSolicitud codigo={p.sucursal.codigo} sucursalId={p.sucursal.id} categorias={p.categorias} sucursales={p.sucursalesPaga} compras={p.compras} />
+          <FormularioSolicitud codigo={p.sucursal.codigo} sucursalId={p.sucursal.id} categorias={p.categorias} sucursales={p.sucursalesPaga} compras={p.compras} varias={p.variasPartidas} />
         </details>
       ) : null}
 
       {p.yaPagado ? (
         <details className="tarjeta" data-testid="registrar-ya-pagado" id="ya-pagado" open={typeof paga === "string" || abrir === "ya-pagado" || undefined}>
           <summary className="titulo-seccion" data-testid="abrir-ya-pagado">Registrar un gasto ya pagado</summary>
-          <FormularioGastoPagado codigo={p.sucursal.codigo} sucursalId={p.sucursal.id} categorias={p.categorias} opciones={p.yaPagado} />
+          <FormularioGastoPagado codigo={p.sucursal.codigo} sucursalId={p.sucursal.id} categorias={p.categorias} opciones={p.yaPagado} varias={p.variasPartidas} />
         </details>
       ) : null}
 

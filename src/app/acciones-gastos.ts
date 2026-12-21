@@ -26,7 +26,7 @@ const CAMPO: Partial<Record<ErrorGasto, string>> = {
   revision: "resultado", motivo_revision: "motivo", relacion: "decision",
   desglose: "desglose", desglose_falta: "desglose", desglose_suma: "desglose", desglose_confirmar: "desglose_confirmo",
   desglose_restringida: "desglose", desglose_mezcla: "desglose", desglose_aparte: "desglose", desglose_excedente: "desglose", excedente_varias_partidas: "desglose",
-  clasificacion: "clasificacion", motivo_aclaracion: "texto", pregunta: "texto", pregunta_restringida: "texto",
+  partidas: "partidas", clasificacion: "clasificacion", motivo_aclaracion: "texto", pregunta: "texto", pregunta_restringida: "texto",
 };
 
 async function inicio() {
@@ -44,10 +44,24 @@ function conError(error: ErrorGasto, valores: Record<string, string>, intento: n
   const campo = CAMPO[error];
   return campo ? { error: "Revisa los campos marcados.", errores: { [campo]: MENSAJES[error] }, valores, intento } : { error: MENSAJES[error], valores, intento };
 }
-const campos = (leer: ReturnType<typeof lector>) => ({
-  concepto: leer("concepto", 200), categoria: leer("categoria", 40), importe: leer("importe", 20), proveedor: leer("proveedor", 200), nota: leer("nota", 400),
-  periodoDesde: leer("periodoDesde", 10), periodoHasta: leer("periodoHasta", 10),
-});
+const MAX_PARTIDAS = 8;
+const campos = (leer: ReturnType<typeof lector>) => {
+  const base: Record<string, string> = {
+    concepto: leer("concepto", 200), categoria: leer("categoria", 40), importe: leer("importe", 20), proveedor: leer("proveedor", 200), nota: leer("nota", 400),
+    periodoDesde: leer("periodoDesde", 10), periodoHasta: leer("periodoHasta", 10), varias: leer("varias", 4),
+  };
+  // Varias partidas (PR 6): una subcuenta e importe por línea, con su periodo; vuelven al formulario si hay un error.
+  if (base.varias === "si") {
+    for (let i = 1; i <= MAX_PARTIDAS; i++) {
+      for (const [c, max] of [["categoria", 60], ["importe", 20], ["desde", 10], ["hasta", 10]] as const) base[`partida_${i}_${c}`] = leer(`partida_${i}_${c}`, max);
+    }
+  }
+  return base as { concepto: string; categoria: string; importe: string; proveedor: string; nota: string; periodoDesde: string; periodoHasta: string } & Record<string, string>;
+};
+const partidasDe = (v: Record<string, string>) => v.varias !== "si" ? undefined
+  : Array.from({ length: MAX_PARTIDAS }, (_, n) => n + 1)
+    .map((i) => ({ categoria: v[`partida_${i}_categoria`] ?? "", importe: v[`partida_${i}_importe`] ?? "", periodoDesde: v[`partida_${i}_desde`], periodoHasta: v[`partida_${i}_hasta`] }))
+    .filter((p) => p.categoria || p.importe);
 
 export async function accionSolicitarGasto(previo: EstadoGasto, datos: FormData): Promise<EstadoGasto> {
   const { sesion, sql } = await inicio();
@@ -57,7 +71,7 @@ export async function accionSolicitarGasto(previo: EstadoGasto, datos: FormData)
   const intento = (previo?.intento ?? 0) + 1;
   if (valores.parte === "si" && !valores.compra) return conError("compra", valores, intento);
   const r = await solicitarGasto(sql, sesion.usuarioId, codigo,
-    { ...valores, pagaId: valores.paga, compraDe: valores.parte === "si" ? valores.compra : "", envio: leer("envio", 40) }, { entorno: leerEntorno() });
+    { ...valores, partidas: partidasDe(valores), pagaId: valores.paga, compraDe: valores.parte === "si" ? valores.compra : "", envio: leer("envio", 40) }, { entorno: leerEntorno() });
   if (r.ok) redirect(`/sucursales/${codigo}/gastos/${r.clave}?aviso=solicitado`);
   return conError(r.error, valores, intento);
 }
@@ -69,7 +83,7 @@ export async function accionCorregirGasto(previo: EstadoGasto, datos: FormData):
   const clave = leer("clave", 20);
   const valores = { ...campos(leer), motivo: leer("motivo", 400) };
   const intento = (previo?.intento ?? 0) + 1;
-  const r = await corregirGasto(sql, sesion.usuarioId, codigo, { ...valores, clave, version: Number(leer("version", 8)) }, { entorno: leerEntorno() });
+  const r = await corregirGasto(sql, sesion.usuarioId, codigo, { ...valores, partidas: partidasDe(valores), clave, version: Number(leer("version", 8)) }, { entorno: leerEntorno() });
   if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=corregido`);
   return conError(r.error, valores, intento);
 }
@@ -385,7 +399,7 @@ export async function accionRegistrarGastoPagado(previo: EstadoGasto, datos: For
     pagaId: leer("paga", 40), turno: leer("turno", 40), hora: leer("hora", 8), aQuien: leer("aQuien", 200), cuenta: leer("cuenta", 60), referencia: leer("referencia", 80), motivoPagado: leer("motivoPagado", 400),
   };
   const intento = (previo?.intento ?? 0) + 1;
-  const r = await registrarGastoPagado(sql, sesion.usuarioId, codigo, { ...valores, envio: leer("envio", 40) }, { entorno: leerEntorno() });
+  const r = await registrarGastoPagado(sql, sesion.usuarioId, codigo, { ...valores, partidas: partidasDe(valores), envio: leer("envio", 40) }, { entorno: leerEntorno() });
   if (r.ok) redirect(`/sucursales/${codigo}/gastos/${r.clave}?aviso=ya_pagado`);
   if (r.error === "motivo") return { error: "Revisa los campos marcados.", errores: { motivoSin: "Escribe por qué no hay comprobante (de 5 a 300 caracteres)." }, valores, intento };
   if (r.error === "comprobante") return { error: "Revisa los campos marcados.", errores: { tipo: "Elige ticket, nota o factura, o «Sin comprobante» con motivo." }, valores, intento };
