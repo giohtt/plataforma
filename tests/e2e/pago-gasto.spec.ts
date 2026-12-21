@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { sql } from "./bd";
+import { codigoSucursal, sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { decidirGasto, solicitarGasto } from "../../src/lib/gastos";
 import { abrirTurno } from "../../src/lib/turnos";
@@ -34,7 +34,7 @@ async function entrar(page: Page, correo: string) {
 
 test("Recepción paga de la bolsa lo autorizado con su comprobante; excedente aparte; dinero personal pendiente de reembolso", async ({ page }) => {
   test.setTimeout(120_000);
-  const codigo = `Q${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
+  const codigo = await codigoSucursal("Q");
   const [s] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${"Pagos " + codigo}, ${codigo}) returning id`;
   const rec = await cuenta(`Recepción ${id()}`, "recepcion", s.id);
   const enc = await cuenta(`Encargado ${id()}`, "encargado", s.id);

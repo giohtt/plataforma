@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { sql } from "./bd";
+import { codigoSucursal, sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { abrirTurno } from "../../src/lib/turnos";
 
@@ -34,7 +34,7 @@ async function entrar(page: Page, correo: string) {
 
 test("gasto ya pagado de la bolsa de un turno cerrado: sin autorización previa, ligado a ese turno, sin tocar el turno abierto", async ({ page }) => {
   test.setTimeout(120_000);
-  const codigo = `Y${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
+  const codigo = await codigoSucursal("Y");
   const [s] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${"Ya pagados " + codigo}, ${codigo}) returning id`;
   const rec = await cuenta(`Recepción ${id()}`, "recepcion", s.id);
   const rec2 = await cuenta(`Recepción ${id()}`, "recepcion", s.id);
