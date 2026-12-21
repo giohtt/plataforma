@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { sql } from "./bd";
+import { codigoSucursal, sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /**
@@ -21,7 +21,7 @@ async function crearCuenta(rol: string, codigo: string, nombre: string) {
   return { id: u.id, correo, nombre };
 }
 async function escenario() {
-  const codigo = `W${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
+  const codigo = await codigoSucursal("W");
   await sql`insert into sucursal (nombre, codigo) values (${"Retiros " + codigo}, ${codigo})`;
   const laura = await crearCuenta("recepcion", codigo, "Laura " + letras(5));
   const encargada = await crearCuenta("encargada_retiros", codigo, "Encargada de retiros " + letras(4));

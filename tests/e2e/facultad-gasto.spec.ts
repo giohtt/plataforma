@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { sql } from "./bd";
+import { codigoSucursal, sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /**
@@ -30,7 +30,7 @@ async function entrar(page: Page, correo: string) {
 
 test("autorizar gastos: límite por gasto y acumulado diario con vista previa; sin límite solo para Dirección", async ({ page }) => {
   test.setTimeout(90_000);
-  const codigo = `G${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
+  const codigo = await codigoSucursal("G");
   const sucursal = `Gastos ${codigo}`;
   const [s] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${sucursal}, ${codigo}) returning id`;
   const dir = await cuenta(`Dirección ${id()}`);
