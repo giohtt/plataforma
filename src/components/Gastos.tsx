@@ -1056,8 +1056,14 @@ export function FormularioAclararDesglose({ codigo, clave, lineas }: { codigo: s
       <div className="campo">
         <label htmlFor="texto-aclaracion">{tipo === "pregunta" ? "Pregunta" : "Nota interna"}</label>
         <textarea id="texto-aclaracion" name="texto" rows={2} maxLength={300} defaultValue={estado?.valores?.texto ?? ""} />
+        {tipo === "pregunta" ? (
+          <p className="aviso aviso-error" data-testid="aviso-pregunta-visible">
+            Este texto lo recibirá tal cual la persona que declaró, que no tiene acceso a lo restringido. No escribas subcuentas, cuentas, montos de otros egresos
+            ni nada que no sepa ya. La plataforma revisa algunos nombres y claves, pero esa revisión es solo una ayuda: no detecta todo lo sensible.
+          </p>
+        ) : null}
         <span className="sub">{tipo === "pregunta"
-          ? "Concreta y sobre lo que declaró, por ejemplo: «¿Los $200 corresponden a dos garrafones o incluyen otro artículo?». No menciones subcuentas, cuentas ni otros egresos."
+          ? "Concreta y sobre lo que declaró, por ejemplo: «¿Los $200 corresponden a dos garrafones o incluyen otro artículo?»."
           : "Queda en el historial; quien lo declaró no la ve."}</span>
         <ErrorCampo estado={estado} campo="texto" />
       </div>

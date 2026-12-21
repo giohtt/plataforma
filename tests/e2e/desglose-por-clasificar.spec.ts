@@ -116,6 +116,8 @@ test("declarar sin catálogo desde «Mis obligaciones» y clasificar con acceso"
   await expect(page.getByTestId("por-clasificar")).toBeVisible();
   // Pregunta concreta a quien lo declaró (la ve y la responde) y nota interna (no la ve).
   const q = page.getByTestId("formulario-aclarar");
+  await expect(q.getByTestId("aviso-pregunta-visible")).toContainText("Este texto lo recibirá tal cual la persona que declaró");
+  await expect(q.getByTestId("aviso-pregunta-visible")).toContainText("esa revisión es solo una ayuda");
   await q.getByLabel("Sobre qué línea").selectOption({ label: "«Bono de puntualidad» · $270.00" });
   await q.getByLabel("Pregunta", { exact: true }).fill("¿Los $270 corresponden solo al bono de puntualidad o incluyen otro pago?");
   await q.getByRole("button", { name: "Enviar pregunta" }).click();
