@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { sql } from "./bd";
+import { codigoSucursal, sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /** Abre un grupo del menú de la sucursal (vienen cerrados salvo «Efectivo y depósitos»). */
@@ -28,7 +28,7 @@ async function crearCuenta(rol: string, codigo: string, nombre: string) {
   return { id: u.id, correo, nombre };
 }
 async function escenario() {
-  const codigo = `X${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
+  const codigo = await codigoSucursal("X");
   await sql`insert into sucursal (nombre, codigo) values (${"Accesos " + codigo}, ${codigo})`;
   const recep = await crearCuenta("recepcion", codigo, "Recepción responsable " + letras(4));
   const recep2 = await crearCuenta("recepcion", codigo, "Recepción apoyo " + letras(4));

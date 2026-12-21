@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Page, type Route } from "@playwright/test";
-import { sql } from "./bd";
+import { codigoSucursal, sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /**
@@ -38,7 +38,7 @@ async function abrirTurno(codigo: string, usuarioId: string) {
 }
 async function escenario() {
   // Código al azar de letras y números: con muchas sucursales por corrida, cuatro dígitos llegaban a repetirse.
-  const codigo = `Y${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
+  const codigo = await codigoSucursal("Y");
   await sql`insert into sucursal (nombre, codigo) values (${"Visitas " + codigo}, ${codigo})`;
   const recep = await crearCuenta([["recepcion", codigo]]);
   const turnoId = await abrirTurno(codigo, recep.id);
