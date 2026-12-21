@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { sql } from "./bd";
+import { codigoSucursal, sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 
 /**
@@ -10,10 +10,10 @@ import { cifrarContrasena } from "../../src/lib/contrasena";
  */
 const CLAVE = "frase para probar los atajos de gastos 2026";
 const id = () => randomUUID().slice(0, 8);
-const codigoNuevo = (letra: string) => `${letra}${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
+const codigoNuevo = (letra: string) => codigoSucursal(letra);
 
 async function sucursal(letra: string, estado: "activa" | "inactiva" = "activa") {
-  const codigo = codigoNuevo(letra);
+  const codigo = await codigoNuevo(letra);
   const nombre = `Atajos ${codigo}`;
   const [s] = await sql<{ id: string }[]>`
     insert into sucursal (nombre, codigo, estado_operativo, desactivada_en)

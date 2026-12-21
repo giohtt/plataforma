@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { sql } from "./bd";
+import { codigoSucursal, sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { confirmarAnticipo, decidirGasto, entregarAnticipo, solicitarGasto } from "../../src/lib/gastos";
 import { abrirTurno } from "../../src/lib/turnos";
@@ -35,7 +35,7 @@ async function entrar(page: Page, correo: string) {
 
 test("anticipo de la bolsa: entrega, confirmación, comprobación, cambio en partes y excedente como dinero personal", async ({ page }) => {
   test.setTimeout(150_000);
-  const codigo = `N${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
+  const codigo = await codigoSucursal("N");
   const [s] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${"Anticipos " + codigo}, ${codigo}) returning id`;
   await plazosDePrueba(sql, s.id); // sin plazos no se entregan anticipos (5 dic 2026)
   const rec = await cuenta(`Recepción ${id()}`, "recepcion", s.id);
