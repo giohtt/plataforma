@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { sql } from "./bd";
+import { codigoSucursal, sql } from "./bd";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { decidirGasto, solicitarGasto } from "../../src/lib/gastos";
 
@@ -32,7 +32,7 @@ async function entrar(page: Page, correo: string) {
 
 test("«Nuevo para ti»: se quita al abrir el gasto, vuelve como «Actualizado» con el paso de otra persona; Administración no la tiene", async ({ page }) => {
   test.setTimeout(90_000);
-  const codigo = `N${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
+  const codigo = await codigoSucursal("N");
   const [s] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${"Marca nuevo " + codigo}, ${codigo}) returning id`;
   const enc = await cuenta(`Encargado ${id()}`, "encargado", s.id);
   const adm = await cuenta(`Administración ${id()}`, "administracion", s.id);

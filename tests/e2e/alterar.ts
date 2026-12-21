@@ -1,3 +1,4 @@
+import { codigoSucursal } from "./bd";
 import type { Page } from "@playwright/test";
 
 /**
@@ -26,9 +27,9 @@ export async function alterarAlEnviar(page: Page, valores: Record<string, string
  * intenta llegar). Si algo saliera mal, solo se afectan estas dos: nunca Tenango ni lo que usan otras pruebas.
  */
 export async function sucursalesExclusivas(sql: import("postgres").Sql, etiqueta: string) {
-  const codigo = () => `X${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
+  const codigo = () => codigoSucursal("X");
   const crear = async (rol: string) => {
-    const c = codigo();
+    const c = await codigo();
     const [s] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${`${etiqueta} ${rol} ${c}`}, ${c}) returning id`;
     return { id: s.id, codigo: c };
   };
