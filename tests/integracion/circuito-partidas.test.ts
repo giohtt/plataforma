@@ -16,8 +16,7 @@ import { plazosDePrueba } from "./plazos-prueba";
 
 /**
  * Circuito completo con varias partidas (PR 6, parte 4; solo datos ficticios): solicitud, corrección, autorización,
- * pago, anticipo, excedente, gasto ya pagado y reportes, con controles de acceso e importes únicos. En la plataforma
- * siguen bloqueadas; aquí el bloqueo se apaga solo en esta base temporal para comprobar el circuito antes de habilitarlas.
+ * pago, anticipo, excedente, gasto ya pagado y reportes, con controles de acceso e importes únicos (habilitadas en 0078).
  */
 const PRUEBAS = { entorno: "pruebas" as const };
 const D = "@prueba.fitnessland.invalid";
@@ -98,11 +97,7 @@ describe.skipIf(!URL_ADMIN)("circuito completo con varias partidas", () => {
   });
   afterAll(async () => cerrar?.());
 
-  it("el bloqueo de la base rechaza varias partidas; la pantalla solo las ofrece sin él", async () => {
-    expect(await variasPartidasDisponibles(sql)).toBe(false);
-    expect(await solicitar(e.enc, [{ categoria: e.limpieza, importe: "500" }, { categoria: e.papeleria, importe: "300" }])).toEqual({ ok: false, error: "varias_bloqueadas" });
-    // Solo en esta base temporal, para comprobar el circuito completo.
-    await sql`alter table gasto_partida disable trigger una_partida_por_ahora`;
+  it("varias partidas habilitadas: la pantalla las ofrece", async () => {
     expect(await variasPartidasDisponibles(sql)).toBe(true);
   });
 

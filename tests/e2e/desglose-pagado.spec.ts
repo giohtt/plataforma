@@ -7,8 +7,7 @@ import { decidirGasto } from "../../src/lib/gastos";
 
 /**
  * Catálogo de egresos, PR 6 (21 dic 2026; solo datos ficticios): desglose real al pagar y «Cambio en lo comprado».
- * Varias partidas siguen bloqueadas: la solicitud con dos partidas se prepara en la base apagando el bloqueo solo en esa
- * transacción. Quien paga ve la propuesta con el mismo importe y la confirma; con otro importe, la captura. Una subcuenta
+ * La solicitud con dos partidas se prepara directo en la base. Quien paga ve la propuesta con el mismo importe y la confirma; con otro importe, la captura. Una subcuenta
  * que no estaba en lo solicitado queda por revisar, y la revisa Dirección general, no quien pagó.
  */
 const PRUEBAS = { entorno: "pruebas" as const };
@@ -40,14 +39,12 @@ test("desglose real al pagar y revisión del cambio en lo comprado", async ({ pa
   const adm = await cuenta(`Administración desglose ${randomUUID().slice(0, 6)}`, "administracion", x.id);
   const enc = await cuenta(`Encargado desglose ${randomUUID().slice(0, 6)}`, "encargado", x.id);
   const clave = await sql.begin(async (tx) => {
-    await tx`alter table gasto_partida disable trigger una_partida_por_ahora`;
     const [g] = await tx<{ id: string; clave: string }[]>`insert into gasto (sucursal_id, sucursal_paga_id, solicitado_por, clave_envio, numero, clave)
                                                           values (${x.id}, ${x.id}, ${enc.id}, ${randomUUID()}, 0, '') returning id, clave`;
     await tx`insert into gasto_version (gasto_id, version, concepto, categoria, importe, proveedor, registrada_por)
              values (${g.id}, 1, 'Compra ficticia de insumos', 'prueba_limpieza', 800, ${`Proveedor ficticio ${randomUUID().slice(0, 6)}`}, ${enc.id})`;
     await tx`insert into gasto_partida (gasto_id, version, orden, categoria, importe, codigo, nombre, ruta) values (${g.id}, 1, 1, 'prueba_limpieza', 500, '', '', '')`;
     await tx`insert into gasto_partida (gasto_id, version, orden, categoria, importe, codigo, nombre, ruta) values (${g.id}, 1, 2, 'prueba_papeleria', 300, '', '', '')`;
-    await tx`alter table gasto_partida enable trigger una_partida_por_ahora`;
     return g.clave;
   });
   const d = await decidirGasto(sql, dg.id, x.codigo, { clave, version: 1, decision: "autorizado", motivo: "" }, PRUEBAS);

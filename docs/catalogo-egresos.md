@@ -260,6 +260,8 @@ Marcar y desmarcar piden motivo y quedan en el historial; desmarcar exige ademá
 - La pantalla ofrece «Dividir en varias subcuentas» solo cuando la plataforma habilita varias partidas; mientras exista el bloqueo, la base las rechaza con un aviso.
 - Prueba del circuito completo (solicitud, corrección, autorización, pago, anticipo con excedente, gasto ya pagado y reportes), con acceso restringido e importes únicos; el desbloqueo va en su propio PR, al final.
 
+**Programado (PR 6, desbloqueo, abierto para revisión; migración 0078):** habilita varias partidas por solicitud, una vez comprobado el circuito completo. Las partidas solo se registran junto con su versión: después no se agregan a una versión ya registrada, para que la suma exacta y las demás reglas no se puedan saltar. Prueba de navegador del circuito desde las pantallas.
+
 **Se conserva como hoy:**
 - Si se pagó más, el excedente sigue su regla actual: otra solicitud de la misma compra, autorizada aparte.
 - Los límites, el acumulado diario y la compra dividida siguen usando el total.

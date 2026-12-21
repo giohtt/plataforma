@@ -17,8 +17,7 @@ import { plazosDePrueba } from "./plazos-prueba";
 /**
  * Catálogo de egresos, PR 6 (acordado el 21 dic 2026, 10:31; solo datos ficticios): excedente con varias partidas,
  * varias partidas desde «Mis obligaciones» (desglose por clasificar) y partidas que superan lo solicitado sin superar el
- * total. Varias partidas siguen bloqueadas en la base; en esta base temporal de prueba el bloqueo se apaga para revisar
- * el circuito.
+ * total.
  */
 const PRUEBAS = { entorno: "pruebas" as const };
 const D = "@prueba.fitnessland.invalid";
@@ -104,7 +103,6 @@ describe.skipIf(!URL_ADMIN)("desglose de la compra completa", () => {
     ({ sql, cerrar } = await crearBaseTemporal({ conexiones: 3 }));
     await cargarDatosPrueba(sql, PRUEBAS);
     // Solo en esta base temporal: varias partidas, para revisar todo el circuito antes de habilitarlas.
-    await sql`alter table gasto_partida disable trigger una_partida_por_ahora`;
     e.codigo = `C${randomUUID().replace(/[^0-9]/g, "").slice(0, 3)}`;
     [{ id: e.s }] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${"Compra " + e.codigo}, ${e.codigo}) returning id`;
     await plazosDePrueba(sql, e.s);

@@ -6,8 +6,7 @@ import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
 import { crearBaseTemporal, URL_ADMIN } from "./bd-temporal";
 
 /**
- * «Va en solicitud aparte» (acordado el 20 dic 2026, 21:41; solo datos ficticios). Varias partidas siguen bloqueadas en
- * la base; aquí el bloqueo se apaga solo dentro de la prueba para revisar la regla.
+ * «Va en solicitud aparte» (acordado el 20 dic 2026, 21:41; solo datos ficticios).
  */
 const PRUEBAS = { entorno: "pruebas" as const };
 const MOTIVO = "Prueba ficticia de solicitud aparte";
@@ -25,9 +24,8 @@ describe.skipIf(!URL_ADMIN)("«Va en solicitud aparte»", () => {
   };
   const codigo = async (p: Pedido) => { const r = await hacer(e.dg, p); if (!r.ok) throw new Error(r.error); return r.previa.codigo; };
   const clave = async (c: string) => (await sql<{ clave: string }[]>`select clave from categoria_gasto where codigo = ${c}`)[0].clave;
-  /** Una versión con varias partidas, con el bloqueo de una sola partida apagado solo en esta transacción. */
+  /** Una versión con varias partidas, preparada directo en la base. */
   const conPartidas = (partidas: [string, number][]) => sql.begin(async (tx) => {
-    await tx`alter table gasto_partida disable trigger una_partida_por_ahora`;
     const [g] = await tx<{ id: string }[]>`insert into gasto (sucursal_id, sucursal_paga_id, solicitado_por, clave_envio, numero, clave)
                                             values (${e.s}, ${e.s}, ${e.dg}, ${randomUUID()}, 0, '') returning id`;
     const total = partidas.reduce((n, [, i]) => n + i, 0);
@@ -35,7 +33,6 @@ describe.skipIf(!URL_ADMIN)("«Va en solicitud aparte»", () => {
     for (const [i, [cat, imp]] of partidas.entries()) {
       await tx`insert into gasto_partida (gasto_id, version, orden, categoria, importe, codigo, nombre, ruta) values (${g.id}, 1, ${i + 1}, ${cat}, ${imp}, '', '', '')`;
     }
-    await tx`alter table gasto_partida enable trigger una_partida_por_ahora`;
     return g.id;
   });
 
@@ -101,11 +98,9 @@ describe.skipIf(!URL_ADMIN)("«Va en solicitud aparte»", () => {
     expect(await sql`select orden from gasto_partida where gasto_id = ${mixto} order by orden`).toHaveLength(3);
     // Una versión nueva con la misma mezcla ya no se acepta.
     await expect(sql.begin(async (tx) => {
-      await tx`alter table gasto_partida disable trigger una_partida_por_ahora`;
       await tx`insert into gasto_version (gasto_id, version, concepto, categoria, importe, motivo, registrada_por) values (${mixto}, 2, 'Compra ficticia', ${e.sueldos}, 1000, ${MOTIVO}, ${e.dg})`;
       await tx`insert into gasto_partida (gasto_id, version, orden, categoria, importe, codigo, nombre, ruta) values (${mixto}, 2, 1, ${e.sueldos}, 700, '', '', '')`;
       await tx`insert into gasto_partida (gasto_id, version, orden, categoria, importe, codigo, nombre, ruta) values (${mixto}, 2, 2, ${e.abogado}, 300, '', '', '')`;
-      await tx`alter table gasto_partida enable trigger una_partida_por_ahora`;
     })).rejects.toThrow(/va en una solicitud aparte/);
     expect((await pantallaCatalogo(sql, e.dg))!.historial.filter((h) => h.codigo === e.rem).map((h) => h.accion))
       .toEqual(["marcar_aparte", "quitar_aparte", "restringir", "marcar_aparte", "crear"]);
