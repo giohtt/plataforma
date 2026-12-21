@@ -5,12 +5,12 @@ import { useActionState, useState } from "react";
 import {
   accionComprobarAnticipo, accionConfirmarAnticipo, accionConfirmarReembolso, accionCorregirGasto, accionDecidirReembolso, accionPagarReembolso, accionPresentarReembolso, accionDecidirGasto, accionEntregarAnticipo, accionPedirExcedente,
   accionRecibirCambioAnticipo, accionRegistrarComprobante, accionRegistrarGastoPagado, accionRegistrarPago, accionSolicitarGasto, type EstadoGasto,
-  accionRevisarGasto, accionRelacionarDiferencia, accionCompraDividida, accionAmpliarPlazo,
+  accionRevisarGasto, accionRelacionarDiferencia, accionCompraDividida, accionAmpliarPlazo, accionRevisarCambio,
 } from "@/app/acciones-gastos";
 import {
   NOMBRE_ORIGEN, NOMBRE_RESULTADO_REVISION, REVISION_CON_MOTIVO, type AsuntoRevision, type LugarAnticipo, type OrigenPago, type OrigenReembolso, type ResultadoRevision,
 } from "@/lib/datos-gasto";
-import type { Categoria, OpcionesGastoPagado, SucursalOpcion } from "@/lib/gastos";
+import type { Categoria, OpcionesGastoPagado, PartidaSolicitada, SucursalOpcion } from "@/lib/gastos";
 
 function ErrorCampo({ estado, campo }: { estado: EstadoGasto; campo: string }) {
   const e = estado?.errores?.[campo];
@@ -224,13 +224,103 @@ export function CamposComprobante({ estado, opcional }: { estado: EstadoGasto; o
 }
 
 /** Registrar el pago de un gasto autorizado, con los orígenes que esta persona puede usar ahora. */
-export function FormularioPago({ codigo, clave, version, autorizado, origenes, proveedor, hoy, deAnticipo }: {
+const centavos = (v: string) => Math.round(Number(v.replace(/,/g, "")) * 100);
+const MAS_SUBCUENTAS = [1, 2, 3];
+
+/**
+ * Desglose real de lo pagado (21 dic 2026), solo con varias partidas solicitadas. Mismo importe: se propone lo
+ * solicitado y se confirma contra el comprobante (se puede ajustar). Importe distinto: se captura, sin propuesta. Una
+ * subcuenta que no estaba en lo solicitado queda «Cambio en lo comprado · por revisar».
+ */
+function CamposDesglose({ estado, partidas, subcuentas, importe }: { estado: EstadoGasto; partidas: PartidaSolicitada[]; subcuentas: Categoria[]; importe: string }) {
+  const solicitado = partidas.reduce((n, p) => n + centavos(p.importe), 0);
+  const mismo = Number.isFinite(centavos(importe)) && centavos(importe) === solicitado;
+  const [extra, setExtra] = useState(() => MAS_SUBCUENTAS.filter((i) => estado?.valores?.[`desglose_n_${i}_categoria`] || estado?.valores?.[`desglose_n_${i}_importe`]).length);
+  const [nuevas, setNuevas] = useState<Record<number, string>>(() => Object.fromEntries(MAS_SUBCUENTAS.map((i) => [i, estado?.valores?.[`desglose_n_${i}_categoria`] ?? ""])));
+  // Lo enviado vuelve al formulario tras un error, mientras el importe sea el mismo que se envió.
+  const enviado = estado?.valores?.importe ?? estado?.valores?.gastado;
+  const v = (c: string) => (enviado === importe ? estado?.valores?.[c] : undefined);
+  if (partidas.length < 2) return null;
+  return (
+    <fieldset className="campo campo-grupo" data-testid="desglose-pago" aria-invalid={estado?.errores?.desglose ? true : undefined}>
+      <legend>Desglose real del comprobante</legend>
+      <p className="sub" data-testid="desglose-indicacion">
+        {mismo ? "Es el mismo importe solicitado: revisa la propuesta contra el comprobante, ajústala si hace falta y confírmala."
+          : "El importe es distinto de lo solicitado: captura cuánto fue a cada subcuenta según el comprobante. No se reparte en forma proporcional."}
+        {" "}Debe sumar exactamente lo pagado. Deja en cero lo que no se compró.
+      </p>
+      {partidas.map((p) => (
+        <div className="campo" key={`${p.orden}-${mismo ? "p" : "c"}-${enviado === importe ? "e" : "n"}`}>
+          <label htmlFor={`desglose-p-${p.orden}`}>{p.codigo} · {p.ruta}{p.periodo ? ` · periodo ${p.periodo.desde} a ${p.periodo.hasta}` : ""}</label>
+          <div className="importe"><span aria-hidden="true">$</span>
+            <input id={`desglose-p-${p.orden}`} name={`desglose_p_${p.orden}`} inputMode="decimal" data-testid={`desglose-partida-${p.orden}`}
+                   defaultValue={v(`desglose_p_${p.orden}`) ?? (mismo ? p.importe : "")} />
+          </div>
+          <span className="sub">Solicitado: {pesosMx(p.importe)}</span>
+        </div>
+      ))}
+      {MAS_SUBCUENTAS.filter((i) => i <= extra).map((i) => {
+        const sub = subcuentas.find((c) => c.clave === nuevas[i]);
+        return (
+          <div className="campos-fila" key={`n${i}`} data-testid={`desglose-nueva-${i}`}>
+            <div className="campo">
+              <label htmlFor={`desglose-n-${i}-categoria`}>Subcuenta que no estaba en lo solicitado</label>
+              <select id={`desglose-n-${i}-categoria`} name={`desglose_n_${i}_categoria`} value={nuevas[i]} onChange={(e) => setNuevas({ ...nuevas, [i]: e.target.value })}>
+                <option value="">Elige…</option>
+                {subcuentas.filter((c) => !partidas.some((p) => p.categoria === c.clave)).map((c) => (
+                  <option key={c.clave} value={c.clave}>{c.nombre}{c.requierePeriodo ? " · requiere periodo" : ""}</option>
+                ))}
+              </select>
+            </div>
+            <div className="campo">
+              <label htmlFor={`desglose-n-${i}-importe`}>Importe</label>
+              <div className="importe"><span aria-hidden="true">$</span>
+                <input id={`desglose-n-${i}-importe`} name={`desglose_n_${i}_importe`} inputMode="decimal" defaultValue={v(`desglose_n_${i}_importe`) ?? ""} />
+              </div>
+            </div>
+            {sub?.requierePeriodo ? (
+              <>
+                <div className="campo">
+                  <label htmlFor={`desglose-n-${i}-desde`}>Periodo: desde</label>
+                  <input id={`desglose-n-${i}-desde`} name={`desglose_n_${i}_desde`} type="date" defaultValue={v(`desglose_n_${i}_desde`) ?? ""} />
+                </div>
+                <div className="campo">
+                  <label htmlFor={`desglose-n-${i}-hasta`}>Hasta</label>
+                  <input id={`desglose-n-${i}-hasta`} name={`desglose_n_${i}_hasta`} type="date" defaultValue={v(`desglose_n_${i}_hasta`) ?? ""} />
+                </div>
+              </>
+            ) : null}
+          </div>
+        );
+      })}
+      {extra < MAS_SUBCUENTAS.length && subcuentas.length ? (
+        <p>
+          <button type="button" className="boton" onClick={() => setExtra(extra + 1)} data-testid="agregar-subcuenta-desglose">Se compró algo que no estaba en lo solicitado</button>
+          <br /><span className="sub">Queda «Cambio en lo comprado · por revisar»: lo revisa después alguien con acceso y facultad suficiente. No es autorización previa.</span>
+        </p>
+      ) : null}
+      {mismo ? (
+        <label className="opcion-revision">
+          <input type="checkbox" name="desglose_confirmo" value="si" defaultChecked={v("desglose_confirmo") === "si"} data-testid="desglose-confirmo" />
+          <span>Confirmo que el desglose coincide con el comprobante.</span>
+        </label>
+      ) : null}
+      <ErrorCampo estado={estado} campo="desglose" />
+      <ErrorCampo estado={estado} campo="desglose_confirmo" />
+    </fieldset>
+  );
+}
+
+export function FormularioPago({ codigo, clave, version, autorizado, origenes, proveedor, hoy, deAnticipo, partidas = [], subcuentas = [] }: {
   codigo: string; clave: string; version: number; autorizado: string; origenes: OrigenPago[]; proveedor: string | null; hoy: string;
   /** Excedente de un anticipo: ya se pagó al proveedor ese día con dinero de alguien. */
   deAnticipo?: { clave: string; pagadoEl: string } | null;
+  /** Partidas solicitadas: con varias, se pide el desglose real. */
+  partidas?: PartidaSolicitada[]; subcuentas?: Categoria[];
 }) {
   const [estado, accion, enviando] = useActionState(accionRegistrarPago, null);
   const [origen, setOrigen] = useState(estado?.valores?.origen ?? (deAnticipo ? "dinero_personal" : ""));
+  const [importe, setImporte] = useState(estado?.valores?.importe ?? autorizado);
   const efectivo = origen === "bolsa_visitas" || origen === "cajon_mensualidades";
   return (
     <form action={accion} className="formulario" noValidate key={estado?.intento ?? 0} data-testid="formulario-pago">
@@ -261,7 +351,7 @@ export function FormularioPago({ codigo, clave, version, autorizado, origenes, p
         <div className="campo">
           <label htmlFor="importe-pago">Importe pagado</label>
           <div className="importe"><span aria-hidden="true">$</span>
-            <input id="importe-pago" name="importe" inputMode="decimal" defaultValue={estado?.valores?.importe ?? autorizado} aria-invalid={estado?.errores?.importe ? true : undefined} />
+            <input id="importe-pago" name="importe" inputMode="decimal" value={importe} onChange={(e) => setImporte(e.target.value)} aria-invalid={estado?.errores?.importe ? true : undefined} />
           </div>
           <span className="sub">Lo realmente pagado; hasta {new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(Number(autorizado))} autorizados.</span>
           <ErrorCampo estado={estado} campo="importe" />
@@ -295,6 +385,7 @@ export function FormularioPago({ codigo, clave, version, autorizado, origenes, p
         <input id="aQuien" name="aQuien" maxLength={120} defaultValue={estado?.valores?.aQuien ?? proveedor ?? ""} aria-invalid={estado?.errores?.aQuien ? true : undefined} />
         <ErrorCampo estado={estado} campo="aQuien" />
       </div>
+      <CamposDesglose estado={estado} partidas={partidas} subcuentas={subcuentas} importe={importe} />
       <CamposComprobante estado={estado} opcional />
       <p className="sub">
         {efectivo ? "La salida se registra una sola vez y baja el esperado de la bolsa (en el cajón se registra; su esperado espera a Open Desk)."
@@ -442,8 +533,9 @@ export function FormularioConfirmarAnticipo({ codigo, clave, importe }: { codigo
 }
 
 /** Quien recibió el anticipo comprueba la compra: lo pagado al proveedor, cuándo, a quién y su comprobante. */
-export function FormularioComprobarAnticipo({ codigo, clave, entregado, proveedor, desde, hoy }: {
+export function FormularioComprobarAnticipo({ codigo, clave, entregado, proveedor, desde, hoy, partidas = [], subcuentas = [] }: {
   codigo: string; clave: string; entregado: string; proveedor: string | null; desde: string; hoy: string;
+  partidas?: PartidaSolicitada[]; subcuentas?: Categoria[];
 }) {
   const [estado, accion, enviando] = useActionState(accionComprobarAnticipo, null);
   const [envio] = useState(() => crypto.randomUUID());
@@ -483,6 +575,7 @@ export function FormularioComprobarAnticipo({ codigo, clave, entregado, proveedo
         <input id="aQuien-anticipo" name="aQuien" maxLength={120} defaultValue={estado?.valores?.aQuien ?? proveedor ?? ""} aria-invalid={estado?.errores?.aQuien ? true : undefined} />
         <ErrorCampo estado={estado} campo="aQuien" />
       </div>
+      <CamposDesglose estado={estado} partidas={partidas} subcuentas={subcuentas} importe={gastado} />
       <CamposComprobante estado={estado} opcional={false} />
       <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Registrando…" : "Comprobar anticipo"}</button>
     </form>
@@ -826,6 +919,25 @@ export function FormularioGastoPagado({ codigo, sucursalId, categorias, opciones
       </div>
       <CamposComprobante estado={estado} opcional={false} />
       <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Registrando…" : "Registrar gasto ya pagado"}</button>
+    </form>
+  );
+}
+
+/** Revisión posterior de un «Cambio en lo comprado» (21 dic 2026). No es autorización previa ni mueve dinero. */
+export function FormularioRevisionCambio({ codigo, clave }: { codigo: string; clave: string }) {
+  const [estado, accion, enviando] = useActionState(accionRevisarCambio, null);
+  return (
+    <form action={accion} className="formulario" noValidate key={estado?.intento ?? 0} data-testid="formulario-revision-cambio">
+      <Aviso estado={estado} />
+      <input type="hidden" name="codigo" value={codigo} />
+      <input type="hidden" name="clave" value={clave} />
+      <div className="campo">
+        <label htmlFor="motivo-cambio">Motivo de la revisión (obligatorio)</label>
+        <textarea id="motivo-cambio" name="motivo" rows={2} maxLength={300} defaultValue={estado?.valores?.motivo ?? ""} aria-invalid={estado?.errores?.motivo ? true : undefined} />
+        <span className="sub">Darlo por revisado no lo convierte en autorización previa, no suma de nuevo ni mueve dinero. Si solo fue un error de clasificación, la reclasificación la hace Dirección.</span>
+        <ErrorCampo estado={estado} campo="motivo" />
+      </div>
+      <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Guardando…" : "Dar por revisado"}</button>
     </form>
   );
 }

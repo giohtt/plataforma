@@ -224,6 +224,17 @@ Marcar y desmarcar piden motivo y quedan en el historial; desmarcar exige ademá
 - **Sin pagar:** el desglose solicitado aparece únicamente en «Aparte», con su estado; no entra en el total gastado.
 - Estas comprobaciones se verifican en pantalla, Excel y PDF, respetando el corte.
 
+**Programado (PR 6, parte 2, abierto para revisión; migración 0076):**
+- Cada pago (directo, al comprobar un anticipo o de un gasto ya pagado) guarda su desglose real, con código, nombre, ruta y periodo, y cómo se obtuvo: una sola partida, propuesto y confirmado, o capturado.
+- «Cambio en lo comprado · por revisar» cuando una línea es de una subcuenta que no estaba en lo solicitado; revisión posterior con motivo, en el detalle del gasto.
+- Reporte en pantalla, Excel y PDF: la clasificación de cada fila muestra el desglose real, la vista por subcuenta reparte lo pagado según ese desglose (el total no cambia) y «Aparte» muestra el desglose solicitado. Todo respeta el corte.
+- Varias partidas siguen bloqueadas. Falta la solicitud con varias partidas (solicitar, corregir y gasto ya pagado), que va en la parte 3 junto con el desbloqueo.
+
+**Falta decidir (21 dic 2026):**
+1. **Excedente de una compra con varias partidas** (al comprobar un anticipo o al pedirlo antes de pagar): a qué subcuentas va el excedente. Mientras tanto se rechaza con un aviso; con una sola partida sigue como hoy.
+2. **Comprobación desde «Mis obligaciones»** de un anticipo con varias partidas: quien lo recibió no tiene acceso y no ve subcuentas, así que no puede capturar el desglose. Mientras tanto se rechaza; con una sola partida sigue como hoy.
+3. **Una subcuenta solicitada pagada por más de lo solicitado** (sin pasar del total autorizado): hoy no se marca como «Cambio en lo comprado»; solo lo marca una subcuenta que no estaba en lo solicitado.
+
 **Se conserva como hoy:**
 - Si se pagó más, el excedente sigue su regla actual: otra solicitud de la misma compra, autorizada aparte.
 - Los límites, el acumulado diario y la compra dividida siguen usando el total.

@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import {
   FormularioCambioAnticipo, FormularioComprobante, FormularioComprobarAnticipo, FormularioConfirmarAnticipo, FormularioConfirmarReembolso, FormularioCorreccion,
   FormularioDecision, FormularioDecisionReembolso, FormularioEntregarAnticipo, FormularioExcedente, FormularioPago, FormularioPagoReembolso,
-  FormularioAmpliarPlazo, FormularioCompraDividida, FormularioPresentarReembolso, FormularioRelacion, FormularioRevision,
+  FormularioAmpliarPlazo, FormularioCompraDividida, FormularioPresentarReembolso, FormularioRelacion, FormularioRevision, FormularioRevisionCambio,
 } from "@/components/Gastos";
 import { obtenerBaseDatos } from "@/lib/db";
 import { detalleGasto, marcarVisto, NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ESTADO_GASTO, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO } from "@/lib/gastos";
@@ -11,6 +11,13 @@ import { requerirSesion } from "@/lib/sesion-servidor";
 import { obligacionesDelGasto } from "@/lib/obligaciones";
 import { FormularioRevisarAviso } from "@/components/Obligaciones";
 import { NOMBRE_RESULTADO_REVISION, textoComprobacion, textoEstadoGasto, textoRevisionAutorizacion } from "@/lib/datos-gasto";
+
+const TEXTO_DESGLOSE = {
+  unica_partida: "Una sola partida: todo lo pagado va a ella.",
+  propuesto_confirmado: "Mismo importe que lo solicitado: quien pagó confirmó el desglose propuesto contra el comprobante.",
+  capturado: "Capturado del comprobante por quien pagó.",
+  igual_al_registrado: "Igual al registrado (gasto ya pagado).",
+} as const;
 
 export const metadata = { title: "Solicitud de gasto · Fitnessland" };
 
@@ -42,6 +49,7 @@ const AVISO: Record<string, string> = {
   compra_dividida: "Decisión guardada con tu motivo. No cambia autorizaciones ni pagos anteriores.",
   aviso_revisado: "Revisión del aviso guardada. No cambia importes ni plazos; cualquier ajuste se hace con los pasos normales.",
   revisado: "Revisión guardada desde tu cuenta. No cambia importes ni dinero, ni autoriza el reembolso.",
+  cambio_revisado: "Cambio en lo comprado revisado. No es autorización previa, no suma de nuevo ni mueve dinero.",
 };
 const TIPO_COMPROBANTE = { ticket: "Ticket", nota: "Nota", factura: "Factura" } as const;
 const hoyDe = (f: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(f);
@@ -91,6 +99,11 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
           <dt>Importe</dt><dd data-testid="importe-gasto">{pesos.format(Number(g.importe))}</dd>
           <dt>Categoría</dt><dd>{g.categoria}{ultima.codigo ? <span className="sub" data-testid="ruta-partida"> · {ultima.codigo} · {ultima.ruta}</span> : null}</dd>
           {ultima.periodo ? <><dt>Periodo que cubre</dt><dd data-testid="periodo-gasto">{fechaCorta(ultima.periodo.desde)} al {fechaCorta(ultima.periodo.hasta)}</dd></> : null}
+          {d.partidas.length > 1 ? (
+            <><dt>Partidas solicitadas</dt><dd><ul className="lista-simple" data-testid="partidas-solicitadas">
+              {d.partidas.map((p) => <li key={p.orden}>{p.codigo} · {p.ruta}{p.periodo ? ` · periodo ${fechaCorta(p.periodo.desde)} al ${fechaCorta(p.periodo.hasta)}` : ""}: {pesos.format(Number(p.importe))}</li>)}
+            </ul></dd></>
+          ) : null}
           <dt>Proveedor</dt><dd>{g.proveedor ?? <span className="sub">Sin indicar</span>}</dd>
           <dt>Sucursal beneficiada</dt><dd>{g.beneficiada}</dd>
           <dt>Sucursal que paga</dt><dd data-testid="paga-gasto">{g.paga}{g.pagaOtra ? " (otra sucursal)" : ""}</dd>
@@ -126,7 +139,7 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
         ) : null}
         {d.puedePagar.length && d.autorizado ? (
           <FormularioPago codigo={codigo} clave={g.clave} version={ultima.version} autorizado={d.autorizado} origenes={d.puedePagar}
-            proveedor={g.proveedor} hoy={hoyMx()} deAnticipo={d.excedenteDeAnticipo} />
+            proveedor={g.proveedor} hoy={hoyMx()} deAnticipo={d.excedenteDeAnticipo} partidas={d.partidas} subcuentas={d.subcuentasPago} />
         ) : null}
         {d.entregarAnticipo && d.autorizado ? (d.entregarAnticipo.plazo ? (
           <FormularioEntregarAnticipo codigo={codigo} clave={g.clave} version={ultima.version} autorizado={d.autorizado}
@@ -184,7 +197,8 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
           {d.anticipo.plazo?.ampliar.length ? <FormularioAmpliarPlazo codigo={codigo} clave={g.clave} plazos={d.anticipo.plazo.ampliar} /> : null}
           {d.puedeConfirmarAnticipo ? <FormularioConfirmarAnticipo codigo={codigo} clave={g.clave} importe={d.anticipo.importe} /> : null}
           {d.puedeComprobarAnticipo ? (
-            <FormularioComprobarAnticipo codigo={codigo} clave={g.clave} entregado={d.anticipo.importe} proveedor={g.proveedor} desde={hoyDe(d.anticipo.en)} hoy={hoyMx()} />
+            <FormularioComprobarAnticipo codigo={codigo} clave={g.clave} entregado={d.anticipo.importe} proveedor={g.proveedor} desde={hoyDe(d.anticipo.en)} hoy={hoyMx()}
+              partidas={d.partidas} subcuentas={d.subcuentasPago} />
           ) : null}
           {d.puedeRecibirCambio && d.anticipo.comprobado ? (
             <FormularioCambioAnticipo codigo={codigo} clave={g.clave} pendiente={d.anticipo.pendiente} recibe={d.anticipo.recibe} />
@@ -212,6 +226,30 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
             {d.pago.referencia ? <><dt>Referencia</dt><dd>{d.pago.referencia}</dd></> : null}
             <dt>Comprobación</dt><dd data-testid="comprobacion">{g.comprobacion ? textoComprobacion(g.comprobacion, g.revisionComprobante) : "—"}</dd>
           </dl>
+          {d.desglosePagado && (d.desglosePagado.lineas.length > 1 || d.cambioComprado) ? (
+            <>
+              <h3>Desglose real de lo pagado</h3>
+              <ul className="lista-simple" data-testid="desglose-pagado">
+                {d.desglosePagado.lineas.map((l, i) => (
+                  <li key={i}>{l.codigo} · {l.ruta}{l.periodo ? ` · periodo ${fechaCorta(l.periodo.desde)} al ${fechaCorta(l.periodo.hasta)}` : ""}: {pesos.format(Number(l.importe))}
+                    {l.nueva ? <strong> · no estaba en lo solicitado</strong> : null}</li>
+                ))}
+              </ul>
+              <p className="sub" data-testid="desglose-modo">{TEXTO_DESGLOSE[d.desglosePagado.modo]}</p>
+            </>
+          ) : null}
+          {d.cambioComprado ? (
+            <div data-testid="cambio-comprado">
+              {d.cambioComprado.revision ? (
+                <p className="aviso aviso-info">Cambio en lo comprado · revisado después del pago por {d.cambioComprado.revision.por} · {fechaHora.format(d.cambioComprado.revision.en)}:
+                  «{d.cambioComprado.revision.motivo}». No es autorización previa.</p>
+              ) : (
+                <p className="aviso aviso-error">Cambio en lo comprado · por revisar. Se registró lo que ocurrió; lo revisa alguien con acceso completo y facultad suficiente para la compra
+                  completa, que no haya pagado ni recibido el anticipo. Revisarlo no lo convierte en autorización previa ni mueve dinero.</p>
+              )}
+              {d.puedeRevisarCambio ? <FormularioRevisionCambio codigo={codigo} clave={g.clave} /> : null}
+            </div>
+          ) : null}
           {d.pago.origen === "dinero_personal" && (d.reembolsoDetalle?.estado === "por_decidir" || d.reembolsoDetalle?.estado === "presentado_de_nuevo") ? <p className="aviso aviso-info" data-testid="reembolso-pendiente">Pagado con dinero personal: pendiente de reembolso. Registrar el pago no autoriza el reembolso; lo revisa Dirección.</p> : null}
           {d.comprobantes.length ? (
             <ul className="lista-simple" data-testid="comprobantes">

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO } from "@/lib/datos-gasto";
 import { obtenerBaseDatos } from "@/lib/db";
-import { clasificacion, LEYENDA_RESTRINGIDOS, NOMBRE_GRUPO, NOMBRE_VISTA, reporteGastos, TIPOS_APARTE, VISTAS, type TipoAparte, type Vista } from "@/lib/reporte-gastos";
+import { clasificacion, clasificacionSolicitada, LEYENDA_RESTRINGIDOS, NOMBRE_GRUPO, NOMBRE_VISTA, reporteGastos, TIPOS_APARTE, VISTAS, type TipoAparte, type Vista } from "@/lib/reporte-gastos";
 import { requerirSesion } from "@/lib/sesion-servidor";
 import { $, fecha, hora, texto } from "../caja/comun";
 import { PanelDescarga } from "../caja/panel-descarga";
@@ -147,7 +147,7 @@ export default async function ReporteGastosPagina({ searchParams }: PageProps<"/
                 {r.aparteDetalle.map((x) => (
                   <tr key={`${x.tipo}-${x.clave}`} data-testid="fila-aparte-gasto">
                     <td data-etiqueta="Clave"><Link prefetch={false} href={`/sucursales/${x.codigo}/gastos/${x.clave}`}><span className="clave-caso">{x.clave}</span></Link></td>
-                    <td data-etiqueta="Concepto">{x.concepto}</td>
+                    <td data-etiqueta="Concepto">{x.concepto}{x.desglose.length ? <><br /><span className="sub" data-testid="aparte-clasificacion">{clasificacionSolicitada(x)}</span></> : null}</td>
                     <td data-etiqueta="Se carga a">{x.beneficiada}</td>
                     <td data-etiqueta="Estado al corte">{x.estado}</td>
                     <td data-etiqueta="Último paso"><div>{x.paso.que} {x.paso.por}<br /><span className="sub">{hora.format(x.paso.en)}</span></div></td>
