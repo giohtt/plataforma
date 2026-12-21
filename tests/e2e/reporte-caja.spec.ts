@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { sql } from "./bd";
+import { codigoSucursal, sql } from "./bd";
 import { abrirDesdeCierre, cerrarDia, cierrePendiente, configurarCustodia, prepararCierre } from "../../src/lib/cierres";
 import { cifrarContrasena } from "../../src/lib/contrasena";
 import { revisarDiferencia } from "../../src/lib/diferencias";
@@ -43,7 +43,7 @@ async function cuenta(nombre: string, rol: string | null, sucursalId: string | n
  * ha confirmado. La otra sucursal no tiene turnos: sin datos.
  */
 async function escenario() {
-  const codigo = `C${Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 34)]).join("")}`;
+  const codigo = await codigoSucursal("C");
   const nombre = `Caja ${codigo}`;
   const [s] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${nombre}, ${codigo}) returning id`;
   const [otra] = await sql<{ id: string }[]>`insert into sucursal (nombre, codigo) values (${"Otra " + codigo}, ${"O" + codigo.slice(1)}) returning id`;
