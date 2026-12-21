@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
 import { NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO } from "@/lib/datos-gasto";
-import { LEYENDA_RESTRINGIDOS, NOMBRE_APARTE, NOMBRE_GRUPO, NOMBRE_VISTA, TIPOS_APARTE, VISTAS, type ArchivoGastos, type ReporteGastos } from "@/lib/reporte-gastos";
+import { clasificacion, LEYENDA_RESTRINGIDOS, NOMBRE_APARTE, NOMBRE_GRUPO, NOMBRE_VISTA, TIPOS_APARTE, VISTAS, type ArchivoGastos, type ReporteGastos } from "@/lib/reporte-gastos";
 
 /**
  * Archivos del reporte de gastos (bloque 6, PR 9; acordado el 28 nov 2026). Mismo corte y mismas claves que la
@@ -78,7 +78,7 @@ function hojas(a: ArchivoGastos): Hoja[] {
       { titulo: "Fotos", ancho: 8, pdf: 0, derecha: true },
     ],
     filas: r.filas.map((f) => ({ celdas: [
-      f.clave, f.concepto + (f.compraDe ? ` (parte de ${f.compraDe})` : ""), f.categoria, f.beneficiada, f.paga,
+      f.clave, f.concepto + (f.compraDe ? ` (parte de ${f.compraDe})` : ""), clasificacion(f), f.beneficiada, f.paga,
       NOMBRE_ORIGEN[f.origen] + (f.lugar && f.origen === "anticipo" ? ` · ${LUGAR[f.lugar]}` : "") + (f.turnoCerrado ? " · turno cerrado" : ""),
       f.autorizo ?? "Sin autorización", NOMBRE_AUTORIZACION_PREVIA[f.autorizacionPrevia],
       f.pagadoEl + (f.horaDeclarada ? ` ${f.horaDeclarada} (declarada)` : ""), fechaHora(f.registradoEn),
@@ -198,7 +198,7 @@ export async function excelGastos(a: ArchivoGastos): Promise<Buffer> {
 }
 
 function seguro(t: string) {
-  return t.replace(/[−–—]/g, "-").replace(/→/g, "->").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[«»]/g, '"').replace(/…/g, "...")
+  return t.replace(/[−–—]/g, "-").replace(/→/g, "->").replace(/›/g, ">").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[«»]/g, '"').replace(/…/g, "...")
     .replace(/[^\x20-\x7E\xA0-\xFF]/g, "?");
 }
 const textoCelda = (x: Celda) => (x === null ? "" : typeof x === "string" ? x : "importe" in x ? dinero(x.importe) : String(x.n));

@@ -26,20 +26,21 @@ const BLOQUE: Record<Exclude<TipoEgreso, "prueba">, [number, number]> = {
 };
 export const TIPOS_CREABLES = Object.keys(BLOQUE) as Exclude<TipoEgreso, "prueba">[];
 
-export type Subcuenta = { codigo: string; clave: string; nombre: string; activa: boolean };
+export type Subcuenta = { codigo: string; clave: string; nombre: string; activa: boolean; requierePeriodo: boolean };
 export type Cuenta = { codigo: string; nombre: string; activa: boolean; restringida: boolean; subcuentas: Subcuenta[] };
 export type Grupo = { codigo: string; nombre: string; tipo: TipoEgreso; activo: boolean; dePrueba: boolean; cuentas: Cuenta[] };
 export type CambioCatalogo = {
-  nivel: "grupo" | "cuenta" | "subcuenta"; accion: "crear" | "renombrar" | "desactivar" | "reactivar" | "restringir" | "quitar_restriccion"; codigo: string;
+  nivel: "grupo" | "cuenta" | "subcuenta"; accion: "crear" | "renombrar" | "desactivar" | "reactivar" | "restringir" | "quitar_restriccion" | "requerir_periodo" | "quitar_periodo"; codigo: string;
   nombreAnterior: string | null; nombreNuevo: string | null; motivo: string; por: string; en: Date;
 };
 export type PantallaCatalogo = { grupos: Grupo[]; historial: CambioCatalogo[] };
 
-export type AccionCatalogo = "crear_grupo" | "crear_cuenta" | "crear_subcuenta" | "renombrar" | "desactivar" | "reactivar" | "restringir" | "quitar_restriccion";
+export type AccionCatalogo = "crear_grupo" | "crear_cuenta" | "crear_subcuenta" | "renombrar" | "desactivar" | "reactivar" | "restringir" | "quitar_restriccion"
+  | "requerir_periodo" | "quitar_periodo";
 export type ErrorCatalogo =
   | "sin_permiso" | "bloqueado_produccion" | "accion" | "tipo" | "destino" | "prueba" | "nombre" | "nombre_repetido"
   | "motivo" | "sin_cambio" | "inactivo" | "ya_inactivo" | "ya_activo" | "sin_codigos" | "codigo_cambio"
-  | "ya_restringida" | "no_restringida" | "confirmar_quitar";
+  | "ya_restringida" | "no_restringida" | "confirmar_quitar" | "ya_requiere" | "no_requiere";
 export type PreviaCatalogo = {
   accion: AccionCatalogo; codigo: string; nivel: CambioCatalogo["nivel"]; ruta: string[];
   nombreAnterior: string | null; nombreNuevo: string | null; tipo: TipoEgreso | null;
@@ -51,6 +52,9 @@ export type PreviaCatalogo = {
    * Al marcar o desmarcar una cuenta restringida (8 dic 2026): gastos registrados con sus subcuentas (se ocultan a quien
    * no tiene acceso, o vuelven a verse), personas con acceso vigente a ella y obligaciones en curso de esos gastos.
    */
+  /** «Requiere periodo» (17 dic 2026): al crear una subcuenta, o al cambiarlo, y cuántas solicitudes sin pagar la usan (no cambian). */
+  requierePeriodo: boolean | null;
+  periodo: { sinPagar: number } | null;
   restriccion: {
     gastos: number; obligaciones: number; conAcceso: string[];
     /** Sucursales de esos gastos (beneficiada o que paga), con cuántos. */
@@ -73,8 +77,8 @@ export async function pantallaCatalogo(sql: Sql, usuarioId: string): Promise<Pan
     select id, codigo, nombre, tipo::text as tipo, activo, de_prueba as "dePrueba" from catalogo_grupo order by codigo`;
   const cuentas = await sql<{ id: string; grupoId: string; codigo: string; nombre: string; activa: boolean; restringida: boolean }[]>`
     select id, grupo_id as "grupoId", codigo, nombre, activa, restringida from catalogo_cuenta order by codigo`;
-  const subs = await sql<{ cuentaId: string; codigo: string; clave: string; nombre: string; activa: boolean }[]>`
-    select cuenta_id as "cuentaId", codigo, clave, nombre, activa from categoria_gasto order by codigo`;
+  const subs = await sql<{ cuentaId: string; codigo: string; clave: string; nombre: string; activa: boolean; requierePeriodo: boolean }[]>`
+    select cuenta_id as "cuentaId", codigo, clave, nombre, activa, requiere_periodo as "requierePeriodo" from categoria_gasto order by codigo`;
   const historial = await sql<CambioCatalogo[]>`
     select c.nivel, c.accion, c.codigo, c.nombre_anterior as "nombreAnterior", c.nombre_nuevo as "nombreNuevo", c.motivo, u.nombre as por, c.en
     from catalogo_cambio c join usuario u on u.id = c.por order by c.en desc, c.id desc`;
@@ -83,7 +87,7 @@ export async function pantallaCatalogo(sql: Sql, usuarioId: string): Promise<Pan
       codigo: g.codigo, nombre: g.nombre, tipo: g.tipo, activo: g.activo, dePrueba: g.dePrueba,
       cuentas: cuentas.filter((c) => c.grupoId === g.id).map((c) => ({
         codigo: c.codigo, nombre: c.nombre, activa: c.activa, restringida: c.restringida,
-        subcuentas: subs.filter((s) => s.cuentaId === c.id).map(({ codigo, clave, nombre, activa }) => ({ codigo, clave, nombre, activa })),
+        subcuentas: subs.filter((s) => s.cuentaId === c.id).map(({ codigo, clave, nombre, activa, requierePeriodo }) => ({ codigo, clave, nombre, activa, requierePeriodo })),
       })),
     })),
     historial: [...historial],
@@ -101,7 +105,7 @@ const siguiente = (usados: string[], min: number, max: number) => {
 };
 
 type Elemento = { nivel: CambioCatalogo["nivel"]; id: string; codigo: string; nombre: string; activo: boolean; dePrueba: boolean; ruta: string[]; grupoActivo: boolean; cuentaActiva: boolean;
-                  restringida?: boolean };
+                  restringida?: boolean; requierePeriodo?: boolean };
 
 async function buscar(db: Sql | postgres.TransactionSql, codigo: string, bloquear = false): Promise<Elemento | null> {
   const nivel = nivelDe(codigo);
@@ -120,31 +124,37 @@ async function buscar(db: Sql | postgres.TransactionSql, codigo: string, bloquea
                  ruta: [`${c.grupo_codigo} · ${c.grupo}`, `${codigo} · ${c.nombre}`], grupoActivo: c.grupo_activo, cuentaActiva: c.activa,
                  restringida: c.restringida } : null;
   }
-  const [s] = await db<{ clave: string; nombre: string; activa: boolean; cuenta: string; cuenta_codigo: string; cuenta_activa: boolean; grupo: string; grupo_codigo: string; grupo_activo: boolean; de_prueba: boolean }[]>`
-    select s.clave, s.nombre, s.activa, c.nombre as cuenta, c.codigo as cuenta_codigo, c.activa as cuenta_activa,
+  const [s] = await db<{ clave: string; nombre: string; activa: boolean; cuenta: string; cuenta_codigo: string; cuenta_activa: boolean; grupo: string; grupo_codigo: string; grupo_activo: boolean; de_prueba: boolean; requiere_periodo: boolean }[]>`
+    select s.clave, s.nombre, s.activa, s.requiere_periodo, c.nombre as cuenta, c.codigo as cuenta_codigo, c.activa as cuenta_activa,
            g.nombre as grupo, g.codigo as grupo_codigo, g.activo as grupo_activo, s.de_prueba
     from categoria_gasto s join catalogo_cuenta c on c.id = s.cuenta_id join catalogo_grupo g on g.id = c.grupo_id
     where s.codigo = ${codigo} ${bloquear ? db`for update of s` : db``}`;
   return s ? { nivel, id: s.clave, codigo, nombre: s.nombre, activo: s.activa, dePrueba: s.de_prueba,
                ruta: [`${s.grupo_codigo} · ${s.grupo}`, `${s.cuenta_codigo} · ${s.cuenta}`, `${codigo} · ${s.nombre}`],
-               grupoActivo: s.grupo_activo, cuentaActiva: s.cuenta_activa } : null;
+               grupoActivo: s.grupo_activo, cuentaActiva: s.cuenta_activa, requierePeriodo: s.requiere_periodo } : null;
 }
 
 type Datos = {
   accion: string; destino: string; nombre: string; tipo: string; motivo: string; codigoEsperado: string; nombreEsperado?: string; confirmar: boolean;
   /** Quitar la restricción exige marcar expresamente que se entiende el efecto. */
   confirmarQuitar?: boolean;
+  /** Al crear una subcuenta: si requiere el periodo que cubre (ninguna opción viene marcada). */
+  requierePeriodo?: boolean;
+  /** Lo que mostró la vista previa: si cambió, se muestra de nuevo antes de guardar. */
+  requierePeriodoEsperado?: boolean;
 };
 type Plan = { previa: PreviaCatalogo; padre: Elemento | null; objetivo: Elemento | null };
 
 /** Calcula lo que haría el cambio (código, ruta y efectos), con los datos tal como están en `db`. */
 async function planear(db: Sql | postgres.TransactionSql, d: Datos, bloquear: boolean, usuarioId: string): Promise<{ ok: true; plan: Plan } | { ok: false; error: ErrorCatalogo }> {
   const accion = d.accion as AccionCatalogo;
-  if (!["crear_grupo", "crear_cuenta", "crear_subcuenta", "renombrar", "desactivar", "reactivar", "restringir", "quitar_restriccion"].includes(accion)) return { ok: false, error: "accion" };
+  if (!["crear_grupo", "crear_cuenta", "crear_subcuenta", "renombrar", "desactivar", "reactivar", "restringir", "quitar_restriccion", "requerir_periodo", "quitar_periodo"]
+    .includes(accion)) return { ok: false, error: "accion" };
   const nombre = limpiarNombre(d.nombre);
-  const necesitaNombre = !["desactivar", "reactivar", "restringir", "quitar_restriccion"].includes(accion);
+  const necesitaNombre = !["desactivar", "reactivar", "restringir", "quitar_restriccion", "requerir_periodo", "quitar_periodo"].includes(accion);
   if (necesitaNombre && (nombre.length < 2 || nombre.length > 80)) return { ok: false, error: "nombre" };
-  const base = { accion, subcuentasAfectadas: 0, gastosRegistrados: 0, quedanDisponibles: 0, superiorInactivo: false, tipo: null, nombreAnterior: null, restriccion: null } as const;
+  const base = { accion, subcuentasAfectadas: 0, gastosRegistrados: 0, quedanDisponibles: 0, superiorInactivo: false, tipo: null, nombreAnterior: null, restriccion: null,
+                 requierePeriodo: null, periodo: null } as const;
 
   if (accion === "crear_grupo") {
     const tipo = d.tipo as Exclude<TipoEgreso, "prueba">;
@@ -175,6 +185,7 @@ async function planear(db: Sql | postgres.TransactionSql, d: Datos, bloquear: bo
     const codigo = `${elemento.codigo}.${parte}`;
     return { ok: true, plan: { padre: elemento, objetivo: null, previa: {
       ...base, codigo, nivel: accion === "crear_cuenta" ? "cuenta" : "subcuenta", ruta: [...elemento.ruta, `${codigo} · ${nombre}`], nombreNuevo: nombre,
+      requierePeriodo: accion === "crear_subcuenta" ? Boolean(d.requierePeriodo) : null,
     } } };
   }
 
@@ -190,6 +201,21 @@ async function planear(db: Sql | postgres.TransactionSql, d: Datos, bloquear: bo
     if (repetido.length) return { ok: false, error: "nombre_repetido" };
     return { ok: true, plan: { padre: null, objetivo: elemento, previa: {
       ...base, codigo: elemento.codigo, nivel: elemento.nivel, ruta: elemento.ruta, nombreAnterior: elemento.nombre, nombreNuevo: nombre,
+    } } };
+  }
+
+  if (accion === "requerir_periodo" || accion === "quitar_periodo") {
+    if (elemento.nivel !== "subcuenta") return { ok: false, error: "destino" };
+    if (accion === "requerir_periodo" && elemento.requierePeriodo) return { ok: false, error: "ya_requiere" };
+    if (accion === "quitar_periodo" && !elemento.requierePeriodo) return { ok: false, error: "no_requiere" };
+    // Solicitudes sin pagar cuya versión vigente usa la subcuenta: no cambian; al corregirlas se aplican las reglas vigentes.
+    const [x] = await db<{ n: number }[]>`
+      select count(*)::int as n from gasto g
+      join lateral (select categoria from gasto_version v where v.gasto_id = g.id order by v.version desc limit 1) v on true
+      where v.categoria = ${elemento.id} and not exists (select 1 from pago_gasto p where p.gasto_id = g.id)`;
+    return { ok: true, plan: { padre: null, objetivo: elemento, previa: {
+      ...base, codigo: elemento.codigo, nivel: "subcuenta", ruta: elemento.ruta, nombreNuevo: null,
+      requierePeriodo: accion === "requerir_periodo", periodo: { sinPagar: x.n },
     } } };
   }
 
@@ -286,7 +312,8 @@ export async function cambiarCatalogo(
     if (!r.ok) return r;
     const { previa, padre, objetivo } = r.plan;
     // Si el catálogo o lo escrito cambió entre la vista previa y la confirmación, se muestra la vista previa nueva.
-    if (previa.codigo !== d.codigoEsperado || (previa.nombreNuevo ?? "") !== (d.nombreEsperado ?? "")) {
+    if (previa.codigo !== d.codigoEsperado || (previa.nombreNuevo ?? "") !== (d.nombreEsperado ?? "")
+        || (previa.accion === "crear_subcuenta" && Boolean(previa.requierePeriodo) !== Boolean(d.requierePeriodoEsperado))) {
       return { ok: false as const, error: "codigo_cambio" as const, previa };
     }
     if (previa.accion === "quitar_restriccion" && !d.confirmarQuitar) return { ok: false as const, error: "confirmar_quitar" as const, previa };
@@ -295,20 +322,26 @@ export async function cambiarCatalogo(
       : previa.accion === "crear_subcuenta" ? claveDe(previa.codigo) : objetivo!.id;
     await tx`insert into catalogo_cambio (nivel, objeto, accion, codigo, nombre_anterior, nombre_nuevo, motivo, por)
              values (${previa.nivel}, ${objeto}, ${accionHistorial}, ${previa.codigo}, ${previa.nombreAnterior}, ${previa.nombreNuevo}, ${motivo}, ${usuarioId})`;
+    if (previa.accion === "crear_subcuenta" && previa.requierePeriodo) {
+      await tx`insert into catalogo_cambio (nivel, objeto, accion, codigo, motivo, por)
+               values ('subcuenta', ${objeto}, 'requerir_periodo', ${previa.codigo}, ${motivo}, ${usuarioId})`;
+    }
     if (previa.accion === "crear_grupo") {
       await tx`insert into catalogo_grupo (id, codigo, nombre, tipo, de_prueba) values (${objeto}, ${previa.codigo}, ${previa.nombreNuevo}, ${previa.tipo}::tipo_egreso, false)`;
     } else if (previa.accion === "crear_cuenta") {
       await tx`insert into catalogo_cuenta (id, grupo_id, codigo, nombre) values (${objeto}, ${padre!.id}, ${previa.codigo}, ${previa.nombreNuevo})`;
     } else if (previa.accion === "crear_subcuenta") {
       const [{ orden }] = await tx<{ orden: number }[]>`select coalesce(max(orden), 0) + 1 as orden from categoria_gasto`;
-      await tx`insert into categoria_gasto (clave, nombre, de_prueba, orden, cuenta_id, codigo)
-               values (${objeto}, ${previa.nombreNuevo}, false, ${orden}, ${padre!.id}, ${previa.codigo})`;
+      await tx`insert into categoria_gasto (clave, nombre, de_prueba, orden, cuenta_id, codigo, requiere_periodo)
+               values (${objeto}, ${previa.nombreNuevo}, false, ${orden}, ${padre!.id}, ${previa.codigo}, ${Boolean(previa.requierePeriodo)})`;
     } else {
       const tabla = tx(previa.nivel === "grupo" ? "catalogo_grupo" : previa.nivel === "cuenta" ? "catalogo_cuenta" : "categoria_gasto");
       const llave = tx(previa.nivel === "subcuenta" ? "clave" : "id");
       const activo = tx(previa.nivel === "grupo" ? "activo" : "activa");
       if (previa.accion === "renombrar") await tx`update ${tabla} set nombre = ${previa.nombreNuevo} where ${llave} = ${objeto}`;
-      else if (previa.accion === "restringir" || previa.accion === "quitar_restriccion") {
+      else if (previa.accion === "requerir_periodo" || previa.accion === "quitar_periodo") {
+        await tx`update categoria_gasto set requiere_periodo = ${previa.accion === "requerir_periodo"} where clave = ${objeto}`;
+      } else if (previa.accion === "restringir" || previa.accion === "quitar_restriccion") {
         await tx`update catalogo_cuenta set restringida = ${previa.accion === "restringir"} where id = ${objeto}`;
       } else await tx`update ${tabla} set ${activo} = ${previa.accion === "reactivar"} where ${llave} = ${objeto}`;
     }

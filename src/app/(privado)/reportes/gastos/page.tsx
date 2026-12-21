@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO } from "@/lib/datos-gasto";
 import { obtenerBaseDatos } from "@/lib/db";
-import { LEYENDA_RESTRINGIDOS, NOMBRE_GRUPO, NOMBRE_VISTA, reporteGastos, TIPOS_APARTE, VISTAS, type TipoAparte, type Vista } from "@/lib/reporte-gastos";
+import { clasificacion, LEYENDA_RESTRINGIDOS, NOMBRE_GRUPO, NOMBRE_VISTA, reporteGastos, TIPOS_APARTE, VISTAS, type TipoAparte, type Vista } from "@/lib/reporte-gastos";
 import { requerirSesion } from "@/lib/sesion-servidor";
 import { $, fecha, hora, texto } from "../caja/comun";
 import { PanelDescarga } from "../caja/panel-descarga";
@@ -170,7 +170,7 @@ export default async function ReporteGastosPagina({ searchParams }: PageProps<"/
                 {r.filas.map((f) => (
                   <tr key={f.id} data-testid="fila-gasto">
                     <td data-etiqueta="Clave"><Link prefetch={false} href={`/sucursales/${f.codigo}/gastos/${f.clave}`}><span className="clave-caso">{f.clave}</span></Link></td>
-                    <td data-etiqueta="Concepto">{f.concepto}<br /><span className="sub">{f.categoria}{f.compraDe ? ` · parte de ${f.compraDe}` : ""}</span></td>
+                    <td data-etiqueta="Concepto">{f.concepto}<br /><span className="sub">{clasificacion(f)}{f.compraDe ? ` · parte de ${f.compraDe}` : ""}</span></td>
                     <td data-etiqueta="Se carga a">{f.beneficiada}{f.pagaOtra ? <><br /><span className="sub">Pagó {f.paga}</span></> : null}</td>
                     <td data-etiqueta="Origen">{NOMBRE_ORIGEN[f.origen]}{f.origen === "anticipo" && f.lugar ? ` · ${LUGAR[f.lugar]}` : ""}{f.turnoCerrado ? <><br /><span className="sub">Turno cerrado</span></> : null}
                       {f.anticipo ? <><br /><span className="sub">Entregado {hora.format(f.anticipo.entregadoEn)} · comprobado {hora.format(f.anticipo.comprobadoEn)}</span></> : null}</td>

@@ -10,6 +10,7 @@ export const metadata = { title: "Catálogo de egresos · Fitnessland" };
 const fechaHora = new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_City", dateStyle: "medium", timeStyle: "short" });
 const ACCION: Record<CambioCatalogo["accion"], string> = {
   crear: "Creó", renombrar: "Renombró", desactivar: "Desactivó", reactivar: "Reactivó", restringir: "Marcó como restringida la", quitar_restriccion: "Quitó la restricción de la",
+  requerir_periodo: "Indicó «Requiere periodo» en la", quitar_periodo: "Quitó «Requiere periodo» de la",
 };
 const NIVEL: Record<CambioCatalogo["nivel"], string> = { grupo: "grupo", cuenta: "cuenta principal", subcuenta: "subcuenta" };
 
@@ -38,6 +39,10 @@ export default async function CatalogoEgresos({ searchParams }: PageProps<"/cata
       ...c.subcuentas.filter((s) => !s.activa).map((s) => ({ valor: s.codigo, texto: `${s.codigo} · ${s.nombre}` })),
     ]),
   ]);
+  const sinPeriodo: Opcion[] = editables.flatMap((g) => g.cuentas.flatMap((c) => c.subcuentas.filter((x) => x.activa && !x.requierePeriodo)
+    .map((x) => ({ valor: x.codigo, texto: `${x.codigo} · ${g.nombre} › ${c.nombre} › ${x.nombre}` }))));
+  const conPeriodo: Opcion[] = editables.flatMap((g) => g.cuentas.flatMap((c) => c.subcuentas.filter((x) => x.requierePeriodo)
+    .map((x) => ({ valor: x.codigo, texto: `${x.codigo} · ${g.nombre} › ${c.nombre} › ${x.nombre}` }))));
   const restringibles: Opcion[] = editables.flatMap((g) => g.cuentas.filter((c) => c.activa && !c.restringida).map((c) => ({ valor: c.codigo, texto: `${c.codigo} · ${g.nombre} › ${c.nombre}` })));
   const restringidas: Opcion[] = editables.flatMap((g) => g.cuentas.filter((c) => c.restringida).map((c) => ({ valor: c.codigo, texto: `${c.codigo} · ${g.nombre} › ${c.nombre}` })));
   const tipos: Opcion[] = TIPOS_CREABLES.map((t) => ({ valor: t, texto: NOMBRE_TIPO[t] }));
@@ -71,7 +76,8 @@ export default async function CatalogoEgresos({ searchParams }: PageProps<"/cata
                 </tr>,
                 ...c.subcuentas.map((s) => (
                   <tr key={s.codigo} data-codigo={s.codigo}>
-                    <td>{s.codigo}</td><td>{s.nombre}</td><td>{g.dePrueba ? "Se puede usar" : !s.activa ? "Desactivada" : c.activa && g.activo ? "Activa" : "No se puede elegir: su cuenta o grupo está desactivado"}</td>
+                    <td>{s.codigo}</td><td>{s.nombre}</td><td>{g.dePrueba ? "Se puede usar" : !s.activa ? "Desactivada" : c.activa && g.activo ? "Activa" : "No se puede elegir: su cuenta o grupo está desactivado"}
+                      {s.requierePeriodo ? <> · <strong data-testid="subcuenta-requiere-periodo">Requiere periodo</strong></> : null}</td>
                   </tr>
                 )),
               ]),
@@ -122,6 +128,24 @@ export default async function CatalogoEgresos({ searchParams }: PageProps<"/cata
           {restringidas.length
             ? <FormularioCatalogo key={`quitar_restriccion-${k}`} accion="quitar_restriccion" destinos={restringidas} nombreTipo={NOMBRE_TIPO} />
             : <p className="sub" data-testid="sin-restringidas">No hay cuentas marcadas.</p>}
+        </section>
+      ) : null}
+
+      {editables.length ? (
+        <section className="tarjeta" aria-labelledby="t-periodo" data-testid="seccion-periodo">
+          <h2 id="t-periodo" className="titulo-seccion">Requiere periodo</h2>
+          <p className="sub">
+            En las subcuentas que lo requieren, cada solicitud indica el periodo que cubre (fecha inicial y final; puede ser futuro). Es un dato aparte de la
+            fecha del pago: no reparte el gasto por meses. Cambiarlo no modifica lo ya registrado.
+          </p>
+          <h3>Indicar «Requiere periodo»</h3>
+          {sinPeriodo.length
+            ? <FormularioCatalogo key={`requerir_periodo-${k}`} accion="requerir_periodo" destinos={sinPeriodo} nombreTipo={NOMBRE_TIPO} />
+            : <p className="sub">No hay subcuentas activas sin esa indicación.</p>}
+          <h3>Quitar «Requiere periodo»</h3>
+          {conPeriodo.length
+            ? <FormularioCatalogo key={`quitar_periodo-${k}`} accion="quitar_periodo" destinos={conPeriodo} nombreTipo={NOMBRE_TIPO} />
+            : <p className="sub" data-testid="sin-requiere-periodo">Ninguna subcuenta requiere periodo.</p>}
         </section>
       ) : null}
 
