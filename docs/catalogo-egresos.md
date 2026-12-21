@@ -187,9 +187,12 @@ Marcar y desmarcar piden motivo y quedan en el historial; desmarcar exige ademá
   - **Corrección de clasificación:** se compró lo mismo, pero quedó en la subcuenta equivocada. Se corrige con reclasificación de Dirección (sección 7), sin nueva autorización.
   - **Cambio en lo que se compró:** se compró algo distinto o adicional. Puede requerir nueva autorización.
 
-**Propuesta:**
-- Con un importe distinto, quien paga captura el desglose real del comprobante, sin que la plataforma proponga uno.
-- Con una sola partida, lo pagado va completo a esa subcuenta.
+**Acordado (21 dic 2026, 09:30) — importe distinto:**
+- Quien paga captura el desglose real del comprobante. No hay reparto proporcional automático.
+- Con una sola partida, todo lo pagado va a esa subcuenta.
+- Las partidas suman exactamente lo pagado.
+- Una reducción de precio por comprar lo mismo no implica por sí sola «Cambio en lo comprado».
+- Si cuesta más de lo autorizado, se conserva el circuito del excedente.
 
 **Acordado (12:41):**
 - **Cambio real que aún no se paga:** requiere **nueva autorización antes de entregar dinero**. Quien solicitó corrige la solicitud (versión nueva) y esa versión se autoriza como cualquier otra.
@@ -210,15 +213,21 @@ Marcar y desmarcar piden motivo y quedan en el historial; desmarcar exige ademá
 - Cambiarla después no reescribe lo registrado; las correcciones aplican la regla vigente y conservan la versión anterior.
 - Programada en el PR 6 (migración 0075). Varias partidas siguen bloqueadas hasta completar y verificar el desglose real al pagar y al comprobar anticipos.
 
-**Propuesta:**
-- La revisión posterior la hace, con motivo, quien tenga facultad suficiente para el gasto, nunca quien pagó o recibió el anticipo (salvo Dirección con lo propio). Puede darlo por revisado o, si solo fue clasificación, pedir a Dirección la reclasificación.
-- Mientras tanto, se reporta con lo realmente pagado, marcado «Por revisar».
-- Si se pagó más, sigue su regla actual: el excedente se autoriza aparte.
-- Nunca se agrega una partida restringida a un gasto que no lo era: se rechaza y se pide una solicitud aparte.
-- El excedente sigue su regla actual: otra solicitud de la misma compra.
-- Los límites, el acumulado diario y la compra dividida siguen usando el total, como hoy.
+**Acordado (21 dic 2026, 09:30):**
+- **Revisión posterior** de un «Cambio en lo comprado»:
+  - La hace, con motivo, quien tenga acceso completo y facultad suficiente para la compra completa en todas las sucursales involucradas.
+  - Nunca la hace quien pagó o recibió el anticipo, salvo Dirección con lo propio.
+  - La reclasificación sigue siendo exclusiva de Dirección.
+  - Revisar algo ya pagado nunca lo convierte en autorización previa.
+- **Mientras se revisa:** el reporte incluye lo realmente pagado una sola vez, con su marca pendiente. Resolver la revisión no vuelve a sumar ni mueve dinero.
+- **Partida restringida:** no se agrega a un gasto que no era restringido. Si el pago ya ocurrió, se registra con el circuito de gasto ya pagado restringido, con acceso y revisión, sin duplicar la salida.
+- **Sin pagar:** el desglose solicitado aparece únicamente en «Aparte», con su estado; no entra en el total gastado.
+- Estas comprobaciones se verifican en pantalla, Excel y PDF, respetando el corte.
+
+**Se conserva como hoy:**
+- Si se pagó más, el excedente sigue su regla actual: otra solicitud de la misma compra, autorizada aparte.
+- Los límites, el acumulado diario y la compra dividida siguen usando el total.
 - Los gastos ya registrados quedan como una sola partida, con su categoría y su clasificación original.
-- Mientras un gasto no se paga, el reporte usa el desglose solicitado e indica su estado.
 
 ## 7. Reclasificación
 
@@ -264,6 +273,26 @@ Más adelante, cada subcuenta podría vincularse a una o varias cuentas del cat�
 
 **Pendiente menor:** en la fila del grupo 00 se repite «Categorías de prueba · Categorías de prueba» (nombre y tipo). Se corrige junto con el próximo cambio de esa pantalla.
 
+## Capacidad de códigos (límite del esquema actual)
+
+La capacidad depende del esquema de códigos de 2 dígitos por nivel (`GG.CC.SS`), con un bloque por tipo de egreso y sin reutilizar códigos, ni siquiera los desactivados. **No es un límite de la base de datos.** Ampliarlo sería una decisión aparte: usar los códigos libres 01–09 y 90–98 o pasar a más dígitos.
+
+Comprobado con una prueba automática que carga, en una base temporal vacía, la forma del catálogo aprobado (26 cuentas y 91 subcuentas):
+
+| Tipo de egreso | Bloque | Grupos del catálogo aprobado | Quedan libres |
+|---|---|---|---|
+| Operativo | 10–49 (40) | 12 | 28 |
+| Equipo y obras | 50–59 (10) | 1 | 9 |
+| Mercancía | 60–69 (10) | 1 | 9 |
+| Impuestos | 70–79 (10) | 1 | 9 |
+| Depósitos | 80–89 (10) | 1 | 9 |
+| Por clasificar | 99 (1) | 1 | 0 |
+
+- Hasta 99 cuentas principales por grupo y 99 subcuentas por cuenta (01–99). Lo mayor del catálogo aprobado es 3 cuentas en un grupo y 6 subcuentas en una cuenta.
+- Al agotarse un bloque, la plataforma rechaza crear otro grupo de ese tipo («sin códigos»); no toma códigos de otro bloque.
+- **Sitio de pruebas:** las migraciones solo crean el grupo 00 de categorías de prueba. La revisión del 8 dic se hizo sin guardar, precisamente para no ocupar códigos; su constancia está arriba («No se guardó nada»). Las pruebas automáticas usan bases propias, locales y de GitHub, que se crean y se borran en cada corrida; nunca escriben en la base del sitio.
+- La carga del catálogo real y la preparación de la base de producción siguen pendientes de revisión.
+
 ## 10. Falta decidir antes de cargar el catálogo real
 
 Resueltos el 7 dic a las 12:20: remuneraciones en efectivo, otras cuentas restringidas, subcuentas con periodo, desglose al pagar el mismo importe, cambios al pagar, y conservar por ahora los nombres de mercancía (60.01) e impuestos (70.01), sin cálculos contables ni fiscales.
@@ -272,7 +301,7 @@ Resueltos el 7 dic a las 12:41: el alcance del permiso (sin otorgamiento automá
 
 Siguen pendientes:
 1. Si un egreso restringido puede pagarse con anticipo.
-2. Quién hace la revisión posterior de un «Cambio en lo comprado» ya pagado (sección 6).
+2. ~~Quién hace la revisión posterior de un «Cambio en lo comprado» ya pagado~~: acordado el 21 dic 2026, 09:30 (sección 6).
 3. La clave aparte para lo restringido: no aprobada; se conservan las claves TEN-G.
 4. ~~Reactivar~~: acordado el 7 dic 2026, 14:39 (sección 3).
 
