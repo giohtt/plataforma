@@ -230,10 +230,28 @@ Marcar y desmarcar piden motivo y quedan en el historial; desmarcar exige ademá
 - Reporte en pantalla, Excel y PDF: la clasificación de cada fila muestra el desglose real, la vista por subcuenta reparte lo pagado según ese desglose (el total no cambia) y «Aparte» muestra el desglose solicitado. Todo respeta el corte.
 - Varias partidas siguen bloqueadas. Falta la solicitud con varias partidas (solicitar, corregir y gasto ya pagado), que va en la parte 3 junto con el desbloqueo.
 
-**Falta decidir (21 dic 2026):**
-1. **Excedente de una compra con varias partidas** (al comprobar un anticipo o al pedirlo antes de pagar): a qué subcuentas va el excedente. Mientras tanto se rechaza con un aviso; con una sola partida sigue como hoy.
-2. **Comprobación desde «Mis obligaciones»** de un anticipo con varias partidas: quien lo recibió no tiene acceso y no ve subcuentas, así que no puede capturar el desglose. Mientras tanto se rechaza; con una sola partida sigue como hoy.
-3. **Una subcuenta solicitada pagada por más de lo solicitado** (sin pasar del total autorizado): hoy no se marca como «Cambio en lo comprado»; solo lo marca una subcuenta que no estaba en lo solicitado.
+**Acordado (21 dic 2026, 10:31):**
+1. **Excedente con varias partidas.**
+   - Quien registra captura el desglose real de la compra completa y señala qué parte de cada línea es excedente. La plataforma comprueba que esa parte sume exactamente la diferencia, sin reparto proporcional.
+   - El desglose completo se conserva para consultar la compra. Cada importe se suma una sola vez entre el gasto original y el excedente; no se copian las partidas completas en ambos.
+   - Si el excedente se pide antes de pagar, requiere autorización antes de entregar más dinero. Si ya se pagó, conserva la fecha real y la marca correspondiente; autorizar después no cambia esa secuencia.
+2. **Varias partidas desde «Mis obligaciones».**
+   - Quien recibió el anticipo registra lo que compró, sus importes, la fecha y los comprobantes o el motivo de su falta, sin ver el catálogo restringido, y confirma lo que puso de su bolsillo.
+   - Una persona con acceso completo y permiso para clasificar asigna las subcuentas. No modifica lo declarado; las discrepancias quedan para aclaración, con historial.
+   - Mientras falte clasificar, lo pagado sí entra en el total como «Desglose por clasificar». No se usa el desglose solicitado como si fuera el real ni se duplica al completarse. Clasificar no autoriza el excedente ni su reembolso.
+3. **Una partida supera lo solicitado sin superar el total.** Los importes por partida son una estimación; el límite autorizado sigue siendo el total. Si se compró lo mismo y solo cambiaron los precios, se registra el desglose real y se muestra la variación, sin pedir otra autorización. Si cambió lo comprado, aplica la revisión acordada; si fue un error de clasificación, la reclasificación es de Dirección. Siguen las reglas de remuneraciones aparte y de acceso restringido.
+
+**Programado (PR 6, parte 3, abierto para revisión; migración 0077):**
+- Desglose de la compra completa al comprobar un anticipo (`linea_comprobada`) y al pedir un excedente antes de pagar (`linea_excedente_previo`), con la parte del excedente por línea.
+- Lo declarado sin acceso queda con pago «por clasificar» y sin líneas; al clasificar (`clasificacion_linea`) toman su parte el pago del gasto y, si ya se registró, el del excedente. Aclaraciones en `aclaracion_desglose`; quien lo declaró solo ve que hay una aclaración pendiente, no la nota.
+- **Acordado (21 dic 2026, 11:24):** clasifica Dirección con acceso completo y alcance vigente en ambas sucursales; no se crea otro permiso por ahora. Clasificar y reclasificar quedan como acciones distintas en el historial («Clasificó lo declarado…»; la reclasificación de Dirección, en su PR, será otra acción).
+- **Aclaraciones (acordado el 21 dic 2026, 11:24):**
+  - **Pregunta** a quien declaró, concreta y sobre su propia declaración (puede señalar una línea), por ejemplo «¿Los $200 corresponden a dos garrafones o incluyen otro artículo?». La ve en «Mis obligaciones» junto con su línea y la responde; mientras no responda, la obligación sigue a la vista. La plataforma rechaza la pregunta si menciona una subcuenta, cuenta o grupo restringido o una clave de egreso. **Ese filtro es solo una ayuda** (21 dic 2026, 14:54): revisa nombres y claves exactos, pero no garantiza por sí solo que un texto libre no revele información sensible (por ejemplo, un monto, una descripción o un sinónimo). La responsabilidad sigue siendo de quien pregunta, y el formulario le avisa de forma destacada que ese texto lo recibirá tal cual la persona que declaró.
+  - **Nota interna**, separada: solo para quien tiene acceso; quien declaró no la ve.
+  - La respuesta queda registrada, una sola vez, y no reemplaza lo declarado. Pregunta, respuesta, nota y clasificación quedan en el historial.
+- **Cambio en lo comprado sin subcuentas nuevas (acordado el 21 dic 2026, 11:24):** al pagar o comprobar un anticipo se puede marcar «Se compró algo distinto o adicional»; queda por revisar con la revisión acordada, aunque el total no aumente. Si solo cambiaron los precios de lo mismo, se registra la variación sin otra autorización.
+- Reporte en pantalla, Excel y PDF, respetando el corte: «Desglose por clasificar» como pendiente y en la vista por subcuenta; la parte del excedente en su fila; la variación de cada partida frente a lo solicitado.
+- Varias partidas siguen bloqueadas: falta la solicitud con varias partidas (solicitar, corregir y gasto ya pagado) y el desbloqueo, en la parte 4.
 
 **Se conserva como hoy:**
 - Si se pagó más, el excedente sigue su regla actual: otra solicitud de la misma compra, autorizada aparte.

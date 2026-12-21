@@ -157,7 +157,8 @@ describe.skipIf(!URL_ADMIN)("desglose real de lo pagado", () => {
     expect(d.cambioComprado).toBeNull();
     const f = (await reporte())!.filas.find((x) => x.clave === c)!;
     expect(f).toMatchObject({ importe: "750.00", cambioComprado: null });
-    expect(clasificacion(f)).toMatch(/Utensilios ficticios: \$480\.00; .*Hojas ficticias: \$270\.00$/);
+    // Con la variación de cada partida respecto de lo solicitado (21 dic 2026, 10:31).
+    expect(clasificacion(f)).toMatch(/Utensilios ficticios: \$480\.00 \(solicitado \$500\.00; −\$20\.00\); .*Hojas ficticias: \$270\.00 \(solicitado \$300\.00; −\$30\.00\)$/);
     expect(f.pendientes).not.toContain(CAMBIO_POR_REVISAR);
   });
 
@@ -231,7 +232,7 @@ describe.skipIf(!URL_ADMIN)("desglose real de lo pagado", () => {
     expect((await reporteGastos(sql, e.adm, { codigo: e.codigo, desde: hoy(), hasta: hoy() }))?.filas.some((x) => x.clave === r) ?? false).toBe(false);
   });
 
-  it("al comprobar un anticipo: desglose de lo comprobado; con excedente y varias partidas queda pendiente de decidir", async () => {
+  it("al comprobar un anticipo: desglose de lo comprobado; con excedente, su parte de cada línea es obligatoria", async () => {
     const t = await abrirTurno(sql, e.caja, e.codigo, { bolsa: "2000.00", cajon: "0.00" }, PRUEBAS);
     if (!t.ok) throw new Error(t.error);
     const c = await conPartidas([[e.limpieza, 500], [e.papeleria, 300]]);
@@ -240,7 +241,8 @@ describe.skipIf(!URL_ADMIN)("desglose real de lo pagado", () => {
     expect(await confirmarAnticipo(sql, e.rec, e.codigo, { clave: c }, PRUEBAS)).toEqual({ ok: true });
     const comprobar = (gastado: string, desglose?: DatosDesglose) => comprobarAnticipo(sql, e.rec, e.codigo, {
       clave: c, gastado, pagadoEl: hoy(), aQuien: "", envio: randomUUID(), tipo: "nota", folio: "", motivoSin: "", desglose }, PRUEBAS);
-    expect(await comprobar("900", { lineas: [{ partida: 1, importe: "600" }, { partida: 2, importe: "300" }], confirmo: false })).toEqual({ ok: false, error: "excedente_varias_partidas" });
+    // Con excedente, hay que señalar su parte en cada línea (21 dic 2026, 10:31; se prueba en desglose-compra).
+    expect(await comprobar("900", { lineas: [{ partida: 1, importe: "600" }, { partida: 2, importe: "300" }], confirmo: false })).toEqual({ ok: false, error: "desglose_excedente" });
     expect(await comprobar("700")).toEqual({ ok: false, error: "desglose_falta" });
     expect(await comprobar("700", { lineas: [{ partida: 1, importe: "450" }, { partida: 2, importe: "250" }], confirmo: false })).toEqual({ ok: true, cambio: "100.00", excedente: null });
     expect(await lineas(c)).toMatchObject([{ partida: 1, importe: "450.00" }, { partida: 2, importe: "250.00" }]);

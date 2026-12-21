@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { CabeceraMarca } from "@/components/CabeceraMarca";
 import {
-  FormularioAvisarError, FormularioComprobarObligacion, FormularioConfirmarRecepcion, FormularioConfirmarReembolsoObligacion, FormularioRecibirCambioObligacion,
+  FormularioAvisarError, FormularioComprobarObligacion, FormularioResponderPregunta, FormularioConfirmarRecepcion, FormularioConfirmarReembolsoObligacion, FormularioRecibirCambioObligacion,
   FormularioRegistrarExcedente,
 } from "@/components/Obligaciones";
 import { obtenerBaseDatos } from "@/lib/db";
@@ -18,7 +18,7 @@ const LUGAR = { bolsa_visitas: "bolsa de visitas", cajon_mensualidades: "cajón 
 const TITULO: Record<Obligacion["paso"], string> = {
   confirmar_recepcion: "Anticipo por confirmar", comprobar: "Anticipo por comprobar", devolver_cambio: "Cambio por devolver",
   recibir_cambio: "Cambio por recibir", confirmar_reembolso: "Reembolso por confirmar",
-  excedente_por_autorizar: "Excedente por autorizar", registrar_excedente: "Excedente por registrar",
+  excedente_por_autorizar: "Excedente por autorizar", registrar_excedente: "Excedente por registrar", responder_pregunta: "Pregunta sobre lo que registraste",
 };
 const AVISO: Record<string, string> = {
   recibido: "Quedó confirmado que recibiste el anticipo. Ahora está a tu cargo hasta comprobarlo.",
@@ -28,6 +28,7 @@ const AVISO: Record<string, string> = {
   comprobado_cambio: "Anticipo comprobado. El cambio queda por devolver: entra a caja cuando la responsable lo cuente y lo reciba.",
   cambio_recibido: "Cambio recibido: entró a caja una sola vez.",
   reembolso_recibido: "Quedó confirmado que recibiste el reembolso. No se registró otro pago.",
+  respondida: "Tu respuesta quedó registrada. Lo que habías registrado no cambia.",
   error_avisado: "Aviso enviado a Dirección. No cambia importes ni detiene los plazos.",
 };
 
@@ -62,7 +63,7 @@ export default async function PaginaObligaciones({ searchParams }: { searchParam
             {o.devolverAntes && (o.paso === "devolver_cambio" || o.paso === "recibir_cambio") ? <><dt>Devolver antes de</dt><dd>{hora.format(o.devolverAntes)}</dd></> : null}
           </dl>
           {o.paso === "confirmar_recepcion" ? <FormularioConfirmarRecepcion referencia={o.referencia} importe={o.importe} /> : null}
-          {o.paso === "comprobar" ? <FormularioComprobarObligacion referencia={o.referencia} entregado={o.importe} desde={o.desde} hoy={o.hoy} /> : null}
+          {o.paso === "comprobar" ? <FormularioComprobarObligacion referencia={o.referencia} entregado={o.importe} desde={o.desde} hoy={o.hoy} variasPartidas={o.variasPartidas} /> : null}
           {o.paso === "devolver_cambio" ? (
             <p className="aviso aviso-info" data-testid="obligacion-devolver">
               Entrega {pesos.format(Number(o.pendiente))} a la responsable vigente. Entra a caja cuando ella lo cuente y lo reciba (puede ser en partes).
@@ -76,6 +77,21 @@ export default async function PaginaObligaciones({ searchParams }: { searchParam
           ) : null}
           {o.paso === "registrar_excedente" ? <FormularioRegistrarExcedente referencia={o.referencia} importe={o.excedente!} /> : null}
           {o.paso === "confirmar_reembolso" ? <FormularioConfirmarReembolsoObligacion referencia={o.referencia} importe={o.importe} /> : null}
+          {o.preguntas.length ? (
+            <div data-testid="obligacion-preguntas">
+              <h3>Preguntas sobre lo que registraste</h3>
+              {o.preguntas.map((q) => (
+                <div key={q.id} className="tarjeta-interna" data-testid="obligacion-pregunta">
+                  {q.linea ? <p className="sub">Sobre: «{q.linea.descripcion}» · {pesos.format(Number(q.linea.importe))}</p> : null}
+                  <p><strong>{q.pregunta}</strong> <span className="sub">· {hora.format(q.en)}</span></p>
+                  {q.respuesta
+                    ? <p data-testid="obligacion-respuesta">Respondiste: «{q.respuesta.texto}» · {hora.format(q.respuesta.en)}</p>
+                    : <FormularioResponderPregunta referencia={o.referencia} pregunta={q.id} />}
+                </div>
+              ))}
+              <p className="sub">Tu respuesta queda registrada y no reemplaza lo que registraste.</p>
+            </div>
+          ) : null}
           {o.avisos.length ? (
             <ul className="lista-simple" data-testid="avisos-obligacion">
               {o.avisos.map((a, i) => (

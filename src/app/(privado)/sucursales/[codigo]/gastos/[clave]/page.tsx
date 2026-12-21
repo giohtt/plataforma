@@ -4,6 +4,7 @@ import {
   FormularioCambioAnticipo, FormularioComprobante, FormularioComprobarAnticipo, FormularioConfirmarAnticipo, FormularioConfirmarReembolso, FormularioCorreccion,
   FormularioDecision, FormularioDecisionReembolso, FormularioEntregarAnticipo, FormularioExcedente, FormularioPago, FormularioPagoReembolso,
   FormularioAmpliarPlazo, FormularioCompraDividida, FormularioPresentarReembolso, FormularioRelacion, FormularioRevision, FormularioRevisionCambio,
+  FormularioClasificarDesglose, FormularioAclararDesglose,
 } from "@/components/Gastos";
 import { obtenerBaseDatos } from "@/lib/db";
 import { detalleGasto, marcarVisto, NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ESTADO_GASTO, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO } from "@/lib/gastos";
@@ -12,12 +13,14 @@ import { obligacionesDelGasto } from "@/lib/obligaciones";
 import { FormularioRevisarAviso } from "@/components/Obligaciones";
 import { NOMBRE_RESULTADO_REVISION, textoComprobacion, textoEstadoGasto, textoRevisionAutorizacion } from "@/lib/datos-gasto";
 
-const TEXTO_DESGLOSE = {
+const TEXTO_DESGLOSE: Record<string, string> = {
   unica_partida: "Una sola partida: todo lo pagado va a ella.",
   propuesto_confirmado: "Mismo importe que lo solicitado: quien pagó confirmó el desglose propuesto contra el comprobante.",
   capturado: "Capturado del comprobante por quien pagó.",
-  igual_al_registrado: "Igual al registrado (gasto ya pagado).",
-} as const;
+  igual_al_registrado: "Igual a sus partidas registradas.",
+  por_clasificar: "Desglose por clasificar: lo declaró quien recibió el anticipo, sin ver el catálogo. Lo pagado ya cuenta en el total.",
+  clasificado: "Clasificado a partir de lo declarado por quien recibió el anticipo.",
+};
 
 export const metadata = { title: "Solicitud de gasto · Fitnessland" };
 
@@ -50,6 +53,9 @@ const AVISO: Record<string, string> = {
   aviso_revisado: "Revisión del aviso guardada. No cambia importes ni plazos; cualquier ajuste se hace con los pasos normales.",
   revisado: "Revisión guardada desde tu cuenta. No cambia importes ni dinero, ni autoriza el reembolso.",
   cambio_revisado: "Cambio en lo comprado revisado. No es autorización previa, no suma de nuevo ni mueve dinero.",
+  clasificado: "Clasificación guardada. Lo pagado no cambia ni se suma de nuevo; no autoriza el excedente ni su reembolso.",
+  pregunta: "Pregunta enviada a quien lo declaró. Su respuesta quedará registrada; no reemplaza lo declarado.",
+  nota_interna: "Nota interna registrada. Quien lo declaró no la ve.",
 };
 const TIPO_COMPROBANTE = { ticket: "Ticket", nota: "Nota", factura: "Factura" } as const;
 const hoyDe = (f: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(f);
@@ -147,7 +153,7 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
         ) : (
           <p className="aviso aviso-info" data-testid="sin-plazo-anticipo">La sucursal que paga no tiene plazos de anticipos configurados: no se entregan anticipos hasta que Dirección los configure.</p>
         )) : null}
-        {d.puedePedirExcedente && d.autorizado ? <FormularioExcedente codigo={codigo} clave={g.clave} autorizado={pesos.format(Number(d.autorizado))} /> : null}
+        {d.puedePedirExcedente && d.autorizado ? <FormularioExcedente codigo={codigo} clave={g.clave} autorizado={d.autorizado} partidas={d.partidas} subcuentas={d.subcuentasPago} /> : null}
         {d.puedeCorregir ? (
           <FormularioCorreccion codigo={codigo} clave={g.clave} version={ultima.version} categorias={d.categorias}
             actual={{ concepto: ultima.concepto, categoria: g.categoriaClave, importe: ultima.importe, proveedor: ultima.proveedor, nota: ultima.nota, periodo: ultima.periodo }} />
@@ -226,12 +232,13 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
             {d.pago.referencia ? <><dt>Referencia</dt><dd>{d.pago.referencia}</dd></> : null}
             <dt>Comprobación</dt><dd data-testid="comprobacion">{g.comprobacion ? textoComprobacion(g.comprobacion, g.revisionComprobante) : "—"}</dd>
           </dl>
-          {d.desglosePagado && (d.desglosePagado.lineas.length > 1 || d.cambioComprado) ? (
+          {d.desglosePagado && (d.desglosePagado.lineas.length > 1 || d.cambioComprado || d.desglosePagado.modo === "por_clasificar") ? (
             <>
               <h3>Desglose real de lo pagado</h3>
               <ul className="lista-simple" data-testid="desglose-pagado">
                 {d.desglosePagado.lineas.map((l, i) => (
                   <li key={i}>{l.codigo} · {l.ruta}{l.periodo ? ` · periodo ${fechaCorta(l.periodo.desde)} al ${fechaCorta(l.periodo.hasta)}` : ""}: {pesos.format(Number(l.importe))}
+                    {l.solicitado && l.solicitado !== l.importe ? <span className="sub" data-testid="variacion"> · solicitado {pesos.format(Number(l.solicitado))} (variación {Number(l.importe) > Number(l.solicitado) ? "+" : "−"}{pesos.format(Math.abs(Number(l.importe) - Number(l.solicitado)))})</span> : null}
                     {l.nueva ? <strong> · no estaba en lo solicitado</strong> : null}</li>
                 ))}
               </ul>
@@ -260,6 +267,46 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
           <p className="sub">Las fotos de los comprobantes se agregarán cuando se active el almacenamiento.</p>
           {d.puedeComprobar ? <FormularioComprobante codigo={codigo} clave={g.clave} /> : null}
         </section>
+      ) : null}
+      {d.desgloseCompra ? (
+        <section className="tarjeta" aria-labelledby="t-desglose-compra" data-testid="desglose-compra">
+              <h2 id="t-desglose-compra" className="titulo-seccion">Desglose de la compra completa</h2>
+              <p className="sub">{d.desgloseCompra.origen === "comprobacion" ? "Registrado al comprobar el anticipo." : "Capturado al pedir el excedente antes de pagar."} Cada importe se suma una sola vez entre el gasto original y el excedente.</p>
+              <ul className="lista-simple">
+                {d.desgloseCompra.lineas.map((l) => (
+                  <li key={l.orden}>{l.descripcion ? `«${l.descripcion}» · ` : ""}{l.codigo ? `${l.codigo} · ${l.ruta}` : <strong>por clasificar</strong>}
+                    {l.periodo ? ` · periodo ${fechaCorta(l.periodo.desde)} al ${fechaCorta(l.periodo.hasta)}` : ""}: {pesos.format(Number(l.importe))}
+                    {Number(l.excedente) > 0 ? ` · excedente ${pesos.format(Number(l.excedente))}` : ""}
+                    {l.clasificada ? <span className="sub"> · clasificó {l.clasificada.por} · {fechaHora.format(l.clasificada.en)}</span> : null}</li>
+                ))}
+              </ul>
+              {d.desgloseCompra.porClasificar ? <p className="aviso aviso-info" data-testid="por-clasificar">Desglose por clasificar: lo declaró quien recibió el anticipo, sin ver el catálogo. Lo pagado ya cuenta una vez en el total.</p> : null}
+              {d.desgloseCompra.preguntas.length ? (
+                <>
+                  <h3>Preguntas a quien lo declaró</h3>
+                  <ul className="lista-simple" data-testid="preguntas-desglose">
+                    {d.desgloseCompra.preguntas.map((q, i) => (
+                      <li key={i}>{q.orden ? `Línea ${q.orden}: ` : ""}«{q.pregunta}» · {q.por} · {fechaHora.format(q.en)}
+                        {q.respuesta ? <><br />Respuesta: «{q.respuesta.texto}» · {fechaHora.format(q.respuesta.en)}</> : <span className="sub"> · sin responder</span>}</li>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
+              {d.desgloseCompra.notasInternas.length ? (
+                <>
+                  <h3>Notas internas (no las ve quien lo declaró)</h3>
+                  <ul className="lista-simple" data-testid="notas-internas">
+                    {d.desgloseCompra.notasInternas.map((a, i) => <li key={i}>«{a.nota}» · {a.por} · {fechaHora.format(a.en)}</li>)}
+                  </ul>
+                </>
+              ) : null}
+              {d.puedeClasificar ? (
+                <>
+                  <FormularioClasificarDesglose codigo={codigo} clave={g.clave} lineas={d.desgloseCompra.lineas} subcuentas={d.subcuentasClasificar} />
+                  <FormularioAclararDesglose codigo={codigo} clave={g.clave} lineas={d.desgloseCompra.lineas} />
+                </>
+              ) : null}
+            </section>
       ) : null}
       {d.compraDividida?.oculta ? (
         <section className="tarjeta" aria-labelledby="t-compra-dividida" data-testid="compra-dividida-oculta">
