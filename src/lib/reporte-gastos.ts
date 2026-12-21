@@ -49,10 +49,31 @@ export const NOMBRE_VISTA: Record<Vista, string> = {
 };
 export const VISTAS = Object.keys(NOMBRE_VISTA) as Vista[];
 
-/** Clasificación histórica de una fila, igual que en el detalle del gasto: código · ruta (y el periodo, si tiene). */
-export function clasificacion(f: { categoria: string; subcuentaCodigo: string | null; ruta: string | null; periodo: { desde: string; hasta: string } | null }) {
+/** Una línea del desglose: real (lo pagado) o solicitado (en «Aparte»). `nueva`: no estaba en lo solicitado. */
+export type LineaReporte = { codigo: string; nombre: string; ruta: string; importe: string; periodo: { desde: string; hasta: string } | null; nueva: boolean };
+
+const textoLinea = (l: Pick<LineaReporte, "codigo" | "ruta" | "periodo">) => `${l.codigo} · ${l.ruta}` + (l.periodo ? ` · periodo ${l.periodo.desde} a ${l.periodo.hasta}` : "");
+
+/**
+ * Clasificación histórica de una fila, igual que en el detalle del gasto: código · ruta (y el periodo, si tiene). Con
+ * varias líneas (21 dic 2026), cada una con su importe; la que no estaba en lo solicitado lo dice.
+ */
+export function clasificacion(f: { categoria: string; subcuentaCodigo: string | null; ruta: string | null; periodo: { desde: string; hasta: string } | null; desglose?: LineaReporte[] }) {
+  const d = f.desglose ?? [];
+  if (d.length > 1 || d.some((l) => l.nueva)) {
+    return d.map((l) => `${textoLinea(l)}: $${l.importe}${l.nueva ? " (no estaba en lo solicitado)" : ""}`).join("; ");
+  }
+  if (d.length === 1) return textoLinea(d[0]);
   return (f.subcuentaCodigo && f.ruta ? `${f.subcuentaCodigo} · ${f.ruta}` : f.categoria) + (f.periodo ? ` · periodo ${f.periodo.desde} a ${f.periodo.hasta}` : "");
 }
+
+/** Desglose solicitado de una partida de «Aparte» (con su estado; no se suma al total gastado). */
+export function clasificacionSolicitada(x: { desglose: LineaReporte[] }) {
+  return x.desglose.length > 1 ? x.desglose.map((l) => `${textoLinea(l)}: $${l.importe}`).join("; ") : x.desglose.length ? textoLinea(x.desglose[0]) : "";
+}
+
+export const CAMBIO_POR_REVISAR = "Cambio en lo comprado · por revisar";
+export const CAMBIO_REVISADO = "Cambio en lo comprado · revisado después del pago (no es autorización previa)";
 
 export type FilaGasto = {
   id: string; clave: string; codigo: string; concepto: string; categoria: string; beneficiada: string; paga: string; pagaOtra: boolean;
@@ -90,6 +111,13 @@ export type FilaGasto = {
   /** Clasificación histórica de la partida (código y ruta con que se registró), como en el detalle del gasto. */
   subcuentaCodigo: string | null;
   ruta: string | null;
+  /**
+   * Desglose real de lo pagado (21 dic 2026): distribuye el importe de la fila, que se suma una sola vez. En un excedente
+   * declarado sin pago registrado, su partida solicitada.
+   */
+  desglose: LineaReporte[];
+  /** «Cambio en lo comprado» al corte. Revisarlo no suma de nuevo ni mueve dinero. */
+  cambioComprado: "por_revisar" | "revisado" | null;
 };
 export type Renglon = { etiqueta: string; n: number; importe: string };
 export type Aparte = { n: number; importe: string };
@@ -105,6 +133,8 @@ export const TIPOS_APARTE = Object.keys(NOMBRE_APARTE) as TipoAparte[];
 /** Una partida de «Aparte» al corte: no se suma al total gastado. `paso` dice quién hizo el último paso y cuándo. */
 export type FilaAparte = {
   tipo: TipoAparte; clave: string; codigo: string; concepto: string; beneficiada: string; importe: string; estado: string;
+  /** Desglose solicitado de la versión al corte (21 dic 2026): solo aquí, con su estado; no entra en el total gastado. */
+  desglose: LineaReporte[];
   /** Anticipo con su plazo vencido al corte (5 dic 2026). Desglose: ya está sumado en su tipo; no se suma otra vez. */
   vencido?: boolean;
   paso: { que: string; por: string; en: Date };
@@ -190,6 +220,25 @@ function agrupar(filas: FilaGasto[], etiqueta: (f: FilaGasto) => string, orden?:
   return orden ? lista.sort((a, b) => orden.indexOf(a.etiqueta) - orden.indexOf(b.etiqueta)) : lista.sort((a, b) => cent(b.importe) - cent(a.importe) || a.etiqueta.localeCompare(b.etiqueta));
 }
 
+/**
+ * Por subcuenta: lo pagado se distribuye según el desglose real (21 dic 2026); el total es el mismo. Con una sola línea,
+ * la fila va completa a su subcuenta, como antes.
+ */
+function porSubcuenta(filas: FilaGasto[]): Renglon[] {
+  const m = new Map<string, { n: number; c: number }>();
+  for (const f of filas) {
+    const lineas = f.desglose.length > 1 ? f.desglose.map((l) => ({ k: l.nombre, c: cent(l.importe) })) : [{ k: f.categoria, c: cent(f.importe) }];
+    for (const l of lineas) {
+      const x = m.get(l.k) ?? { n: 0, c: 0 };
+      x.n += 1;
+      x.c += l.c;
+      m.set(l.k, x);
+    }
+  }
+  return [...m.entries()].map(([k, x]) => ({ etiqueta: k, n: x.n, importe: pesos(x.c) }))
+    .sort((a, b) => cent(b.importe) - cent(a.importe) || a.etiqueta.localeCompare(b.etiqueta));
+}
+
 /** Sucursales donde consulta gastos. */
 async function sucursalesGastos(tx: Tx | Sql, usuarioId: string) {
   return tx<{ id: string; codigo: string; nombre: string; descargar: boolean }[]>`
@@ -238,7 +287,14 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
            (select case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end
             from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as periodo,
            (select x.codigo from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as "subcuentaCodigo",
-           (select x.ruta from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as ruta
+           (select x.ruta from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as ruta,
+           (select json_agg(json_build_object('codigo', x.codigo, 'nombre', x.nombre, 'ruta', x.ruta, 'importe', x.importe::text, 'nueva', x.partida_orden is null,
+                                              'periodo', case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end)
+                            order by x.orden)
+            from pago_partida x where x.pago_id = p.id) as desglose,
+           case when cambio_en_lo_comprado(p.id) then
+             case when exists (select 1 from revision_cambio_compra rc where rc.pago_id = p.id and rc.en <= ${c}::text::timestamptz) then 'revisado' else 'por_revisar' end
+           end as "cambioComprado"
     from pago_gasto p join gasto g on g.id = p.gasto_id
     join sucursal b on b.id = g.sucursal_id join sucursal pa on pa.id = g.sucursal_paga_id
     left join gasto o on o.id = g.compra_de
@@ -267,7 +323,12 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
            (select case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end
             from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as periodo,
            (select x.codigo from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as "subcuentaCodigo",
-           (select x.ruta from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as ruta
+           (select x.ruta from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as ruta,
+           (select json_agg(json_build_object('codigo', x.codigo, 'nombre', x.nombre, 'ruta', x.ruta, 'importe', x.importe::text, 'nueva', false,
+                                              'periodo', case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end)
+                            order by x.orden)
+            from gasto_partida x where x.gasto_id = g.id and x.version = v.version) as desglose,
+           null as "cambioComprado"
     from anticipo_comprobado k join pago_gasto pk on pk.id = k.pago_id join gasto g on g.id = k.excedente_gasto_id
     join sucursal b on b.id = g.sucursal_id join sucursal pa on pa.id = g.sucursal_paga_id
     left join gasto o on o.id = g.compra_de
@@ -282,7 +343,10 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
     const base = { ...f, anticipo: anticipoEntregado && anticipoComprobado ? { entregadoEn: anticipoEntregado, comprobadoEn: anticipoComprobado } : null };
     const pendientes = pendientesDe(base);
     if (f.declarado) pendientes.unshift("Declarado al comprobar el anticipo: lo cubrió con dinero personal quien lo recibió · falta registrar su pago");
-    return { ...base, grupo: grupoDe(base), pendientes, revisado: revisadoDe(base) };
+    if (f.cambioComprado === "por_revisar") pendientes.push(CAMBIO_POR_REVISAR);
+    const revisado = revisadoDe(base);
+    if (f.cambioComprado === "revisado") revisado.push(CAMBIO_REVISADO);
+    return { ...base, desglose: f.desglose ?? [], grupo: grupoDe(base), pendientes, revisado };
   });
   const total = { n: filas.length, importe: pesos(filas.reduce((n, f) => n + cent(f.importe), 0)) };
   const vistas: Record<Vista, Renglon[]> = {
@@ -291,14 +355,14 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
     lugar: agrupar(filas, (f) => (f.lugar ? NOMBRE_LUGAR[f.lugar] : "No fue efectivo"), [...Object.values(NOMBRE_LUGAR), "No fue efectivo"]),
     autorizo: agrupar(filas, (f) => f.autorizo ?? "Sin autorización"),
     origen: agrupar(filas, (f) => NOMBRE_ORIGEN[f.origen], Object.values(NOMBRE_ORIGEN)),
-    categoria: agrupar(filas, (f) => f.categoria),
+    categoria: porSubcuenta(filas),
   };
 
   // Aparte (al corte; no se suman al total gastado): cada partida con su clave, y la suma por tipo.
   const gastosAparte = await tx<{
     clave: string; codigo: string; concepto: string; beneficiada: string; importe: string; version: number;
     decision: "autorizado" | "rechazado" | null; decidido_en: Date | null; decidio: string | null; motivo: string | null;
-    pagado: boolean; con_anticipo: boolean; ya_pagado: boolean; solicito: string; version_en: Date;
+    pagado: boolean; con_anticipo: boolean; ya_pagado: boolean; solicito: string; version_en: Date; desglose: LineaReporte[] | null;
   }[]>`
     with g as (
       select g.id, g.clave, b.codigo, b.nombre as beneficiada, v.version, v.concepto, v.importe, v.en as version_en, uv.nombre as solicito,
@@ -314,7 +378,11 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
       where g.sucursal_id = any(${ids}::uuid[]) and g.solicitado_en <= ${c}::text::timestamptz and egreso_visible(${usuarioId}, g.id)
         -- El excedente declarado al comprobar un anticipo ya está gastado: va en «Gastos», no aparte.
         and not exists (select 1 from anticipo_comprobado k where k.excedente_gasto_id = g.id and k.en <= ${c}::text::timestamptz))
-    select clave, codigo, concepto, beneficiada, importe::text as importe, version, decision, decidido_en, decidio, motivo, pagado, con_anticipo, ya_pagado, solicito, version_en
+    select clave, codigo, concepto, beneficiada, importe::text as importe, version, decision, decidido_en, decidio, motivo, pagado, con_anticipo, ya_pagado, solicito, version_en,
+           (select json_agg(json_build_object('codigo', x.codigo, 'nombre', x.nombre, 'ruta', x.ruta, 'importe', x.importe::text, 'nueva', false,
+                                              'periodo', case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end)
+                            order by x.orden)
+            from gasto_partida x where x.gasto_id = g.id and x.version = g.version) as desglose
     from g
     where (decision is null and not pagado and not ya_pagado)
        or (decision = 'autorizado' and not pagado and not con_anticipo)
@@ -323,13 +391,17 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
   const anticiposAparte = await tx<{
     clave: string; codigo: string; concepto: string; beneficiada: string; importe: string; entregado_en: Date; recibe: string;
     confirmado: boolean; comprobado_en: Date | null; cambio: string; devuelto: string;
-    comprobar_antes: Date | null; devolver_antes: Date | null; vencido_comprobar: boolean; vencido_cambio: boolean;
+    comprobar_antes: Date | null; devolver_antes: Date | null; vencido_comprobar: boolean; vencido_cambio: boolean; desglose: LineaReporte[] | null;
   }[]>`
     select g.clave, b.codigo, v.concepto, b.nombre as beneficiada, a.importe::text as importe, a.en as entregado_en, ur.nombre as recibe,
            exists (select 1 from anticipo_recibido r where r.anticipo_id = a.id and r.en <= ${c}::text::timestamptz) as confirmado,
            k.en as comprobado_en, coalesce(k.cambio, 0)::text as cambio,
            (select coalesce(sum(x.importe), 0) from anticipo_cambio x where x.anticipo_id = a.id and x.en <= ${c}::text::timestamptz)::numeric(12, 2)::text as devuelto,
-           p.comprobar_antes, p.devolver_antes, coalesce(p.vencido_comprobar, false) as vencido_comprobar, coalesce(p.vencido_cambio, false) as vencido_cambio
+           p.comprobar_antes, p.devolver_antes, coalesce(p.vencido_comprobar, false) as vencido_comprobar, coalesce(p.vencido_cambio, false) as vencido_cambio,
+           (select json_agg(json_build_object('codigo', x.codigo, 'nombre', x.nombre, 'ruta', x.ruta, 'importe', x.importe::text, 'nueva', false,
+                                              'periodo', case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end)
+                            order by x.orden)
+            from gasto_partida x where x.gasto_id = g.id and x.version = a.version) as desglose
     from anticipo_gasto a join gasto g on g.id = a.gasto_id join sucursal b on b.id = g.sucursal_id
     cross join lateral plazo_anticipo_al(a.id, ${c}::text::timestamptz) p
     join gasto_version v on v.gasto_id = g.id and v.version = a.version
@@ -339,7 +411,7 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
     order by a.en, g.clave`;
   const aparteDetalle: FilaAparte[] = [];
   for (const x of gastosAparte) {
-    const base = { clave: x.clave, codigo: x.codigo, concepto: x.concepto, beneficiada: x.beneficiada, importe: x.importe };
+    const base = { clave: x.clave, codigo: x.codigo, concepto: x.concepto, beneficiada: x.beneficiada, importe: x.importe, desglose: x.desglose ?? [] };
     const version = x.version > 1 ? ` · versión ${x.version}` : "";
     if (x.decision === null) {
       aparteDetalle.push({ ...base, tipo: "porAutorizar", estado: `Por autorizar${version}`, paso: { que: x.version > 1 ? "Corrigió" : "Solicitó", por: x.solicito, en: x.version_en } });
@@ -350,7 +422,7 @@ async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, 
     }
   }
   for (const x of anticiposAparte) {
-    const base = { clave: x.clave, codigo: x.codigo, concepto: x.concepto, beneficiada: x.beneficiada };
+    const base = { clave: x.clave, codigo: x.codigo, concepto: x.concepto, beneficiada: x.beneficiada, desglose: x.desglose ?? [] };
     if (!x.comprobado_en) {
       const plazo = x.comprobar_antes ? ` · ${x.vencido_comprobar ? "Vencido el" : "comprobar a más tardar el"} ${fechaCorta(x.comprobar_antes)}` : " · sin plazo";
       aparteDetalle.push({ ...base, tipo: "anticiposPorComprobar", importe: x.importe, vencido: x.vencido_comprobar,
@@ -555,6 +627,9 @@ async function historial(tx: Tx, usuarioId: string, claves: string[], corte: Dat
              u.nombre, null, 15 as o
       from g join pago_gasto p on p.gasto_id = g.id join relacion_gasto_diferencia x on x.pago_id = p.id
       join clave_diferencia k on k.clase = x.clase and k.caso_id = x.caso_id join usuario u on u.id = x.por
+      union all
+      select g.clave, rc.en, 'Cambio en lo comprado · revisado después del pago (no es autorización previa) · «' || rc.motivo || '»', u.nombre, null, 16 as o
+      from g join revision_cambio_compra rc on rc.gasto_id = g.id join usuario u on u.id = rc.por
       union all
       -- Plazos de anticipos (5 dic 2026): ampliaciones y vencimientos, que se conservan aunque se amplíe.
       select g.clave, x.en, 'Amplió el plazo ' || case when x.plazo = 'comprobar' then 'para comprobar' else 'para devolver el cambio' end

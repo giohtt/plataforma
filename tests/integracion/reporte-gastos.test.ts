@@ -389,7 +389,7 @@ describe.skipIf(!URL_ADMIN)("reporte de gastos y gastos en caja", () => {
     if (!resumen.ok || !detalle.ok) throw new Error("descarga");
     for (const a of [resumen.archivo, detalle.archivo]) {
       const xl = await textoExcel(await excelGastos(a));
-      expect(xl).toContain(`[Gastos] Por autorizar (compromiso) | ${claves.f} | Papel ficticio | Reportes ${S.codigo} | Por autorizar | Solicitó Recepción RG`);
+      expect(xl).toContain(`[Gastos] Por autorizar (compromiso) | ${claves.f} | Papel ficticio | 00.01.04 · Categorías de prueba › Categorías de prueba › Papelería (de prueba) | Reportes ${S.codigo} | Por autorizar | Solicitó Recepción RG`);
       expect(xl).toContain(`[Gastos] Rechazados en el periodo | ${claves.g} | Capricho ficticio`);
       expect(xl).toMatch(/Total gastado en el periodo \| 6 \| 1050/);
       const pdf = textoPdf(await pdfGastos({ ...a, formato: "pdf" }));

@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
 import { NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO } from "@/lib/datos-gasto";
-import { clasificacion, LEYENDA_RESTRINGIDOS, NOMBRE_APARTE, NOMBRE_GRUPO, NOMBRE_VISTA, TIPOS_APARTE, VISTAS, type ArchivoGastos, type ReporteGastos } from "@/lib/reporte-gastos";
+import { clasificacion, clasificacionSolicitada, LEYENDA_RESTRINGIDOS, NOMBRE_APARTE, NOMBRE_GRUPO, NOMBRE_VISTA, TIPOS_APARTE, VISTAS, type ArchivoGastos, type ReporteGastos } from "@/lib/reporte-gastos";
 
 /**
  * Archivos del reporte de gastos (bloque 6, PR 9; acordado el 28 nov 2026). Mismo corte y mismas claves que la
@@ -51,12 +51,13 @@ function hojas(a: ArchivoGastos): Hoja[] {
   const aparteDetalle: Tabla = {
     titulo: "Aparte al corte, por clave (no se suman al total)",
     columnas: [
-      { titulo: "Aparte", ancho: 30, pdf: 96 }, { titulo: "Clave", ancho: 12, pdf: 46 }, { titulo: "Concepto", ancho: 30, pdf: 110 },
-      { titulo: "Sucursal (se carga a)", ancho: 20, pdf: 64 }, { titulo: "Estado al corte", ancho: 36, pdf: 120 },
-      { titulo: "Último paso", ancho: 36, pdf: 110 }, { titulo: "Importe", ancho: 13, pdf: 52, derecha: true },
+      { titulo: "Aparte", ancho: 30, pdf: 90 }, { titulo: "Clave", ancho: 12, pdf: 46 }, { titulo: "Concepto", ancho: 30, pdf: 90 },
+      { titulo: "Clasificación solicitada", ancho: 44, pdf: 130 },
+      { titulo: "Sucursal (se carga a)", ancho: 20, pdf: 60 }, { titulo: "Estado al corte", ancho: 36, pdf: 100 },
+      { titulo: "Último paso", ancho: 36, pdf: 100 }, { titulo: "Importe", ancho: 13, pdf: 52, derecha: true },
     ],
     filas: r.aparteDetalle.map((x) => ({ celdas: [
-      NOMBRE_APARTE[x.tipo], x.clave, x.concepto, x.beneficiada, x.estado, `${x.paso.que} ${x.paso.por} · ${fechaHora(x.paso.en)}`, c$(x.importe),
+      NOMBRE_APARTE[x.tipo], x.clave, x.concepto, clasificacionSolicitada(x), x.beneficiada, x.estado, `${x.paso.que} ${x.paso.por} · ${fechaHora(x.paso.en)}`, c$(x.importe),
     ] })),
   };
   const vistas: Tabla[] = VISTAS.filter((v) => v !== "estado").map((v) => ({
@@ -74,7 +75,7 @@ function hojas(a: ArchivoGastos): Hoja[] {
       { titulo: "Autorizó", ancho: 22, pdf: 60 }, { titulo: "Autorización previa", ancho: 24, pdf: 66 },
       { titulo: "Fecha del pago", ancho: 14, pdf: 52 }, { titulo: "Registrado", ancho: 18, pdf: 60 },
       { titulo: "Anticipo: entrega y comprobación", ancho: 30, pdf: 0 },
-      { titulo: "Importe", ancho: 13, pdf: 52, derecha: true }, { titulo: "Estado", ancho: 30, pdf: 0 }, { titulo: "Pendientes", ancho: 40, pdf: 96 }, { titulo: "Revisado por Dirección", ancho: 36, pdf: 80 },
+      { titulo: "Importe", ancho: 13, pdf: 52, derecha: true }, { titulo: "Estado", ancho: 30, pdf: 0 }, { titulo: "Pendientes", ancho: 40, pdf: 96 }, { titulo: "Revisado", ancho: 36, pdf: 80 },
       { titulo: "Fotos", ancho: 8, pdf: 0, derecha: true },
     ],
     filas: r.filas.map((f) => ({ celdas: [

@@ -10,6 +10,7 @@ import { leerEntorno } from "@/lib/entorno";
 import {
   registrarGastoPagado, comprobarAnticipo, confirmarAnticipo, confirmarReembolso, corregirGasto, decidirGasto, decidirReembolso, entregarAnticipo, pagarReembolso, pedirExcedente,
   ampliarPlazoAnticipo, presentarReembolso, recibirCambioAnticipo, registrarComprobante, registrarPago, relacionarDiferencia, resolverCompraDividida, revisarGasto, solicitarGasto, TEXTO_IMPEDIMENTO, type ErrorGasto,
+  revisarCambioComprado, type DatosDesglose,
 } from "@/lib/gastos";
 import { MENSAJES } from "@/lib/mensajes-gasto";
 import { obtenerSesionActual } from "@/lib/sesion-servidor";
@@ -23,6 +24,8 @@ const CAMPO: Partial<Record<ErrorGasto, string>> = {
   no_excede: "importeReal",
   pagado_por: "pagadoPor", turno: "turno", turno_abierto: "turno", motivo_ya_pagado: "motivoPagado", hora: "hora",
   revision: "resultado", motivo_revision: "motivo", relacion: "decision",
+  desglose: "desglose", desglose_falta: "desglose", desglose_suma: "desglose", desglose_confirmar: "desglose_confirmo",
+  desglose_restringida: "desglose", desglose_mezcla: "desglose", desglose_aparte: "desglose",
 };
 
 async function inicio() {
@@ -87,6 +90,29 @@ export async function accionDecidirGasto(previo: EstadoGasto, datos: FormData): 
   return conError(r.error, valores, intento);
 }
 
+/**
+ * Desglose real (21 dic 2026): una línea por partida solicitada (`desglose_p_<orden>`) y, si se compró algo que no estaba
+ * en lo solicitado, hasta tres subcuentas más (`desglose_n_<i>_…`). Los valores vuelven al formulario si hay un error.
+ */
+function leerDesglose(datos: FormData, leer: ReturnType<typeof lector>): { desglose: DatosDesglose | undefined; valores: Record<string, string> } {
+  const valores: Record<string, string> = {};
+  const lineas: DatosDesglose["lineas"] = [];
+  for (const [k, v] of datos.entries()) {
+    const m = /^desglose_p_(\d{1,2})$/.exec(k);
+    if (m && typeof v === "string") {
+      valores[k] = v.slice(0, 20);
+      lineas.push({ partida: Number(m[1]), importe: v.slice(0, 20) });
+    }
+  }
+  for (let i = 1; i <= 3; i++) {
+    const f = (c: string, max: number) => (valores[`desglose_n_${i}_${c}`] = leer(`desglose_n_${i}_${c}`, max));
+    const categoria = f("categoria", 60), importe = f("importe", 20), periodoDesde = f("desde", 10), periodoHasta = f("hasta", 10);
+    if (categoria || importe) lineas.push({ partida: null, categoria, importe, periodoDesde, periodoHasta });
+  }
+  valores.desglose_confirmo = leer("desglose_confirmo", 4);
+  return { desglose: lineas.length ? { lineas, confirmo: valores.desglose_confirmo === "si" } : undefined, valores };
+}
+
 const comprobante = (leer: ReturnType<typeof lector>) => ({ tipo: leer("tipo", 12), folio: leer("folio", 80), motivoSin: leer("motivoSin", 400) });
 
 export async function accionRegistrarPago(previo: EstadoGasto, datos: FormData): Promise<EstadoGasto> {
@@ -94,10 +120,11 @@ export async function accionRegistrarPago(previo: EstadoGasto, datos: FormData):
   const leer = lector(datos);
   const codigo = leer("codigo", 8);
   const clave = leer("clave", 20);
+  const d = leerDesglose(datos, leer);
   const valores = { origen: leer("origen", 30), importe: leer("importe", 20), aQuien: leer("aQuien", 200), pagadoEl: leer("pagadoEl", 10),
-                    cuenta: leer("cuenta", 60), referencia: leer("referencia", 80), hora: leer("hora", 8), ...comprobante(leer) };
+                    cuenta: leer("cuenta", 60), referencia: leer("referencia", 80), hora: leer("hora", 8), ...comprobante(leer), ...d.valores };
   const intento = (previo?.intento ?? 0) + 1;
-  const r = await registrarPago(sql, sesion.usuarioId, codigo, { ...valores, clave, version: Number(leer("version", 8)) }, { entorno: leerEntorno() });
+  const r = await registrarPago(sql, sesion.usuarioId, codigo, { ...valores, clave, version: Number(leer("version", 8)), desglose: d.desglose }, { entorno: leerEntorno() });
   if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=pagado`);
   if (r.error === "motivo") return { error: "Revisa los campos marcados.", errores: { motivoSin: "Escribe por qué no hay comprobante (de 5 a 300 caracteres)." }, valores, intento };
   return conError(r.error, valores, intento);
@@ -158,9 +185,10 @@ export async function accionComprobarAnticipo(previo: EstadoGasto, datos: FormDa
   const leer = lector(datos);
   const codigo = leer("codigo", 8);
   const clave = leer("clave", 20);
-  const valores = { gastado: leer("gastado", 20), pagadoEl: leer("pagadoEl", 10), aQuien: leer("aQuien", 200), ...comprobante(leer) };
+  const d = leerDesglose(datos, leer);
+  const valores = { gastado: leer("gastado", 20), pagadoEl: leer("pagadoEl", 10), aQuien: leer("aQuien", 200), ...comprobante(leer), ...d.valores };
   const intento = (previo?.intento ?? 0) + 1;
-  const r = await comprobarAnticipo(sql, sesion.usuarioId, codigo, { ...valores, clave, envio: leer("envio", 40) }, { entorno: leerEntorno() });
+  const r = await comprobarAnticipo(sql, sesion.usuarioId, codigo, { ...valores, clave, envio: leer("envio", 40), desglose: d.desglose }, { entorno: leerEntorno() });
   if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=${r.excedente ? "anticipo_excedente" : Number(r.cambio) > 0 ? "anticipo_cambio" : "anticipo_comprobado"}`);
   if (r.error === "importe") return { error: "Revisa los campos marcados.", errores: { gastado: MENSAJES.importe }, valores, intento };
   if (r.error === "fecha") return { error: "Revisa los campos marcados.", errores: { pagadoEl: "La fecha del pago al proveedor va desde el día de la entrega del anticipo hasta hoy." }, valores, intento };
@@ -211,6 +239,19 @@ export async function accionRevisarGasto(previo: EstadoGasto, datos: FormData): 
   const intento = (previo?.intento ?? 0) + 1;
   const r = await revisarGasto(sql, sesion.usuarioId, codigo, { clave, asunto, ...valores }, { entorno: leerEntorno() });
   if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=revisado`);
+  return conError(r.error, valores, intento);
+}
+
+/** Revisión posterior de un «Cambio en lo comprado» ya pagado (21 dic 2026), con motivo. */
+export async function accionRevisarCambio(previo: EstadoGasto, datos: FormData): Promise<EstadoGasto> {
+  const { sesion, sql } = await inicio();
+  const leer = lector(datos);
+  const codigo = leer("codigo", 8);
+  const clave = leer("clave", 20);
+  const valores = { motivo: leer("motivo", 400) };
+  const intento = (previo?.intento ?? 0) + 1;
+  const r = await revisarCambioComprado(sql, sesion.usuarioId, codigo, { clave, motivo: valores.motivo }, { entorno: leerEntorno() });
+  if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=cambio_revisado`);
   return conError(r.error, valores, intento);
 }
 

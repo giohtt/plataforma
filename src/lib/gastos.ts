@@ -44,7 +44,9 @@ export type ErrorGasto =
   | "pagado_por" | "turno" | "turno_abierto" | "motivo_ya_pagado" | "hora"
   | "revision" | "revision_no_aplica" | "motivo_revision"
   | "relacion" | "relacion_no_aplica" | "ya_relacionado"
-  | "restringido_pendiente" | "periodo" | "periodo_requerido";
+  | "restringido_pendiente" | "periodo" | "periodo_requerido"
+  | "desglose" | "desglose_falta" | "desglose_suma" | "desglose_confirmar" | "desglose_restringida" | "desglose_mezcla" | "desglose_aparte"
+  | "excedente_varias_partidas" | "revision_cambio";
 
 
 
@@ -125,6 +127,99 @@ async function validar(db: Sql | Tx, c: CamposGasto): Promise<{ ok: false; error
  * La partida de una versión, con su periodo (17 dic 2026). Sin periodo, la base la crea sola al confirmar (una partida
  * por el importe); por ahora hay una sola partida por versión.
  */
+/**
+ * Desglose real de un pago (21 dic 2026). Cada línea corresponde a una partida solicitada (`partida`, su orden) o es una
+ * subcuenta que no estaba en lo solicitado («Cambio en lo comprado · por revisar»). Suma exactamente lo pagado.
+ */
+export type LineaDesglose = { partida: number | null; categoria?: string; importe: string; periodoDesde?: string; periodoHasta?: string };
+export type DatosDesglose = { lineas: LineaDesglose[]; confirmo: boolean };
+export type ModoDesglose = "unica_partida" | "propuesto_confirmado" | "capturado";
+type DesgloseListo = { modo: ModoDesglose; lineas: { partida: number | null; categoria: string | null; importe: string; periodo: Periodo | null }[] };
+
+/** Partidas solicitadas de una versión, en orden (lo que se propone al pagar el mismo importe). */
+export async function partidasDe(db: Sql | Tx, gastoId: string, version: number) {
+  return db<{ orden: number; categoria: string; importe: string; codigo: string; ruta: string; desde: string | null; hasta: string | null }[]>`
+    select orden, categoria, importe::text as importe, codigo, ruta,
+           to_char(periodo_desde, 'YYYY-MM-DD') as desde, to_char(periodo_hasta, 'YYYY-MM-DD') as hasta
+    from gasto_partida where gasto_id = ${gastoId} and version = ${version} order by orden`;
+}
+
+/**
+ * Revisa el desglose antes de registrar el pago. Una sola partida: todo va a ella, sin capturar nada. Varias: mismo
+ * importe que lo solicitado, se propone y quien paga lo confirma (puede ajustarlo contra el comprobante); importe
+ * distinto, se captura. Nunca se reparte en forma proporcional.
+ */
+async function leerDesglose(db: Sql | Tx, gastoId: string, version: number, pagado: string, d: DatosDesglose | undefined): Promise<{ ok: true; v: DesgloseListo } | { ok: false; error: ErrorGasto }> {
+  const partidas = await partidasDe(db, gastoId, version);
+  const dadas = (d?.lineas ?? []).filter((l) => texto(l.importe) !== "" || l.categoria);
+  if (partidas.length <= 1) return dadas.length ? { ok: false, error: "desglose" } : { ok: true, v: { modo: "unica_partida", lineas: [] } };
+  if (!dadas.length) return { ok: false, error: "desglose_falta" };
+  const lineas: DesgloseListo["lineas"] = [];
+  const usadas = new Set<number>();
+  for (const l of dadas) {
+    const i = leerImporte(l.importe);
+    if (!i.ok || Number(i.valor) < 0) return { ok: false, error: "desglose" };
+    if (Number(i.valor) === 0) continue; // Lo que no se compró se deja en cero.
+    if (l.partida !== null) {
+      if (!partidas.some((x) => x.orden === l.partida) || usadas.has(l.partida)) return { ok: false, error: "desglose" };
+      usadas.add(l.partida);
+      lineas.push({ partida: l.partida, categoria: null, importe: i.valor, periodo: null });
+    } else {
+      const categoria = texto(l.categoria ?? "");
+      if (!categoria || partidas.some((x) => x.categoria === categoria) || lineas.some((x) => x.categoria === categoria)) return { ok: false, error: "desglose" };
+      const desde = texto(l.periodoDesde ?? ""), hasta = texto(l.periodoHasta ?? "");
+      const fecha = /^\d{4}-\d{2}-\d{2}$/;
+      if (!!desde !== !!hasta || (desde && (!fecha.test(desde) || !fecha.test(hasta) || desde > hasta))) return { ok: false, error: "periodo" };
+      lineas.push({ partida: null, categoria, importe: i.valor, periodo: desde ? { desde, hasta } : null });
+    }
+  }
+  if (!lineas.length) return { ok: false, error: "desglose_falta" };
+  const c = (v: string) => Math.round(Number(v) * 100);
+  if (lineas.reduce((n, l) => n + c(l.importe), 0) !== c(pagado)) return { ok: false, error: "desglose_suma" };
+  const solicitado = partidas.reduce((n, x) => n + c(x.importe), 0);
+  if (c(pagado) === solicitado) {
+    if (!d?.confirmo) return { ok: false, error: "desglose_confirmar" };
+    const igual = lineas.length === partidas.length && lineas.every((l) => l.partida !== null && c(partidas.find((x) => x.orden === l.partida)!.importe) === c(l.importe));
+    return { ok: true, v: { modo: igual ? "propuesto_confirmado" : "capturado", lineas } };
+  }
+  return { ok: true, v: { modo: "capturado", lineas } };
+}
+
+/** Guarda las líneas del desglose (la base revisa la suma, la restricción, «Va en solicitud aparte» y el periodo). */
+async function guardarDesglose(tx: Tx, pagoId: string, v: DesgloseListo) {
+  for (const [i, l] of v.lineas.entries()) {
+    await tx`insert into pago_partida (pago_id, orden, partida_orden, categoria, importe, periodo_desde, periodo_hasta, codigo, nombre, ruta)
+             values (${pagoId}, ${i + 1}, ${l.partida}, ${l.categoria ?? ""}, ${l.importe}, ${l.periodo?.desde ?? null}, ${l.periodo?.hasta ?? null}, '', '', '')`;
+  }
+}
+
+/** Errores de la base al confirmar un desglose, en el idioma de la pantalla. */
+export function errorDeDesglose(e: unknown): ErrorGasto | null {
+  if (!(e instanceof Error)) return null;
+  const m = e.message;
+  if (m.includes("partida restringida a un gasto")) return "desglose_restringida";
+  if (m.includes("No se mezclan partidas")) return "desglose_mezcla";
+  if (m.includes("va en una solicitud aparte")) return "desglose_aparte";
+  if (m.includes("requiere el periodo")) return "periodo_requerido";
+  if (m.includes("no está disponible")) return "categoria";
+  if (m.includes("desglose real debe sumar")) return "desglose_suma";
+  if (m.includes("Falta el desglose real")) return "desglose_falta";
+  return null;
+}
+
+/**
+ * Subcuentas que se pueden capturar en el desglose real como «Cambio en lo comprado»: disponibles y del mismo tipo que el
+ * gasto (restringidas, con acceso en ambas sucursales, solo si el gasto ya lo era; nunca se mezclan).
+ */
+async function categoriasPara(db: Sql | Tx, usuarioId: string, gastoId: string, sucursalId: string, pagaId: string): Promise<Categoria[]> {
+  return db<Categoria[]>`
+    select c.clave, c.nombre, c.de_prueba as "dePrueba", c.requiere_periodo as "requierePeriodo"
+    from categoria_gasto c join catalogo_cuenta cu on cu.id = c.cuenta_id
+    where subcuenta_seleccionable(c.clave) and cu.restringida = gasto_restringido(${gastoId})
+      and (not cu.restringida or (acceso_restringido_en(${usuarioId}, cu.id, ${sucursalId}) and acceso_restringido_en(${usuarioId}, cu.id, ${pagaId})))
+    order by c.codigo`;
+}
+
 async function partidaConPeriodo(tx: Tx, gastoId: string, version: number, v: { categoria: string; importe: string; periodo: Periodo | null }) {
   if (!v.periodo) return;
   await tx`insert into gasto_partida (gasto_id, version, orden, categoria, importe, periodo_desde, periodo_hasta, codigo, nombre, ruta)
@@ -356,7 +451,21 @@ export type DetalleGasto = {
   compraDividida: CompraDividida | null;
   /** Detecciones y decisiones de compra dividida, para el historial. */
   eventosCompra: { en: Date; texto: string; por: string | null }[];
+  /** Partidas solicitadas de la versión vigente (o de la pagada), en orden: lo que se propone al pagar el mismo importe. */
+  partidas: PartidaSolicitada[];
+  /**
+   * Desglose real de lo pagado (21 dic 2026), con la clasificación con que se registró. `nueva`: subcuenta que no estaba
+   * en lo solicitado («Cambio en lo comprado»).
+   */
+  desglosePagado: { modo: ModoDesglose | "igual_al_registrado"; lineas: LineaPagada[] } | null;
+  /** «Cambio en lo comprado»: por revisar, o revisado (quién, cuándo y por qué). No es autorización previa. */
+  cambioComprado: { revision: { motivo: string; por: string; en: Date } | null } | null;
+  puedeRevisarCambio: boolean;
+  /** Subcuentas que esta persona puede elegir al capturar una subcuenta que no estaba en lo solicitado. */
+  subcuentasPago: Categoria[];
 };
+export type PartidaSolicitada = { orden: number; categoria: string; importe: string; codigo: string; ruta: string; periodo: Periodo | null };
+export type LineaPagada = { codigo: string; ruta: string; importe: string; periodo: Periodo | null; nueva: boolean };
 export type CompraDividida = {
   pendiente: boolean;
   /**
@@ -566,10 +675,34 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
   const [{ compraVisible }] = await sql<{ compraVisible: boolean }[]>`select compra_visible(${usuarioId}, ${g.id}) as "compraVisible"`;
   const eventosCompra = compraDividida?.oculta || !compraVisible ? [] : await sql<DetalleGasto["eventosCompra"]>`
     select e.en, e.texto, u.nombre as por from eventos_compra_dividida(${g.id}) e left join usuario u on u.id = e.por order by e.en, e.orden`;
+  const versionPartidas = pago ? (await sql<{ version: number }[]>`select version from pago_gasto where gasto_id = ${g.id}`)[0].version : versiones[versiones.length - 1].version;
+  const partidas = (await partidasDe(sql, g.id, versionPartidas)).map((x) => ({
+    orden: x.orden, categoria: x.categoria, importe: x.importe, codigo: x.codigo, ruta: x.ruta, periodo: x.desde && x.hasta ? { desde: x.desde, hasta: x.hasta } : null,
+  }));
+  let desglosePagado: DetalleGasto["desglosePagado"] = null;
+  let cambioComprado: DetalleGasto["cambioComprado"] = null;
+  let puedeRevisarCambio = false;
+  if (pago) {
+    const [pg] = await sql<{ id: string; desglose: ModoDesglose | "igual_al_registrado" }[]>`select id, desglose from pago_gasto where gasto_id = ${g.id}`;
+    const lineas = await sql<(LineaPagada & { desde: string | null; hasta: string | null })[]>`
+      select codigo, ruta, importe::text as importe, partida_orden is null as nueva,
+             to_char(periodo_desde, 'YYYY-MM-DD') as desde, to_char(periodo_hasta, 'YYYY-MM-DD') as hasta
+      from pago_partida where pago_id = ${pg.id} order by orden`;
+    desglosePagado = { modo: pg.desglose, lineas: lineas.map(({ desde, hasta, ...l }) => ({ ...l, periodo: desde && hasta ? { desde, hasta } : null })) };
+    if (lineas.some((l) => l.nueva)) {
+      const [r] = await sql<{ motivo: string; por: string; en: Date }[]>`
+        select r.motivo, u.nombre as por, r.en from revision_cambio_compra r join usuario u on u.id = r.por where r.pago_id = ${pg.id}`;
+      cambioComprado = { revision: r ?? null };
+      const [{ impedimento }] = await sql<{ impedimento: string | null }[]>`select impedimento_revision_cambio(${usuarioId}, ${pg.id}) as impedimento`;
+      puedeRevisarCambio = impedimento === null;
+    }
+  }
+  const subcuentasPago = op.origenes.length || (anticipo && anticipo.recibeId === usuarioId) ? await categoriasPara(sql, usuarioId, g.id, g.sucursalId, g.pagaId) : [];
   const { sucursalId, pagaId, ...resto } = g;
   void pagaId;
   void sucursalId;
   return {
+    partidas, desglosePagado, cambioComprado, puedeRevisarCambio, subcuentasPago,
     revisiones: [...revisiones], revisar, faltantes, puedeRelacionar: relaciona && faltantes.length > 0, compraDividida, eventosCompra: [...eventosCompra],
     gasto: { ...resto, partes: [...partes], totalCompra: total }, versiones: [...versiones], decisiones: [...decisiones], puedenDecidir,
     puedeCorregir: g.propia && !pago && !anticipoFila && !op.deAnticipo, categorias: [...categorias],
@@ -640,6 +773,35 @@ export async function revisarGasto(
     }
     if (!op[asunto].includes(resultado)) return { ok: false as const, error: "revision_no_aplica" as const };
     await tx`insert into revision_gasto (gasto_id, asunto, resultado, motivo, por) values (${g.id}, ${asunto}, ${resultado}, ${motivo || null}, ${usuarioId})`;
+    return { ok: true as const };
+  });
+}
+
+/**
+ * Revisión posterior de un «Cambio en lo comprado» ya pagado (21 dic 2026), con motivo. La hace quien tiene acceso
+ * completo y facultad suficiente para la compra completa en todas las sucursales involucradas, nunca quien pagó o recibió
+ * el anticipo (salvo Dirección con lo propio). No es autorización previa, no suma de nuevo ni mueve dinero; la
+ * reclasificación sigue siendo de Dirección.
+ */
+export async function revisarCambioComprado(
+  sql: Sql, usuarioId: string, codigo: string, d: { clave: string; motivo: string }, { entorno }: { entorno: Entorno },
+): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
+  if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
+  if (!CODIGO.test(codigo) || !CLAVE.test(d.clave)) return { ok: false, error: "no_encontrada" };
+  const motivo = texto(d.motivo);
+  if (motivo.length < 5 || motivo.length > 300) return { ok: false, error: "motivo_revision" };
+  return sql.begin(async (tx) => {
+    const s = await sucursalDe(tx, usuarioId, codigo);
+    if (!s) return { ok: false as const, error: "no_encontrada" as const };
+    const [p] = await tx<{ id: string }[]>`
+      select p.id from gasto g join pago_gasto p on p.gasto_id = g.id
+      where g.clave = ${d.clave} and (g.sucursal_id = ${s.id} or g.sucursal_paga_id = ${s.id}) and egreso_visible(${usuarioId}, g.id) for update of g`;
+    if (!p) return { ok: false as const, error: "no_encontrada" as const };
+    const [{ impedimento }] = await tx<{ impedimento: string | null }[]>`select impedimento_revision_cambio(${usuarioId}, ${p.id}) as impedimento`;
+    if (impedimento === "no_encontrado") return { ok: false as const, error: "no_encontrada" as const };
+    if (impedimento === "sin_cambio" || impedimento === "ya_revisado") return { ok: false as const, error: "revision_no_aplica" as const };
+    if (impedimento) return { ok: false as const, error: "revision_cambio" as const };
+    await tx`insert into revision_cambio_compra (pago_id, gasto_id, motivo, por) values (${p.id}, (select gasto_id from pago_gasto where id = ${p.id}), ${motivo}, ${usuarioId})`;
     return { ok: true as const };
   });
 }
@@ -1106,7 +1268,7 @@ async function guardarComprobante(tx: Tx, usuarioId: string, gastoId: string, v:
  */
 export async function registrarPago(
   sql: Sql, usuarioId: string, codigo: string,
-  d: { clave: string; version: number; origen: string; importe: string; aQuien: string; pagadoEl: string; cuenta: string; referencia: string; hora?: string } & DatosComprobante,
+  d: { clave: string; version: number; origen: string; importe: string; aQuien: string; pagadoEl: string; cuenta: string; referencia: string; hora?: string; desglose?: DatosDesglose } & DatosComprobante,
   { entorno }: { entorno: Entorno },
 ): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
   if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
@@ -1177,11 +1339,14 @@ export async function registrarPago(
         if (!f.ok) return { ok: false as const, error: "fecha" as const };
       }
       if (await horaFutura(tx, g.sucursal_paga_id, pagadoEl, hora)) return { ok: false as const, error: "hora" as const };
+      const desglose = await leerDesglose(tx, g.id, v.version, i.valor, d.desglose);
+      if (!desglose.ok) return desglose;
       const [p] = await tx<{ id: string }[]>`
-        insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, a_quien, cuenta, referencia, hora_declarada)
+        insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, a_quien, cuenta, referencia, hora_declarada, desglose)
         values (${g.id}, ${v.version}, ${origen}, ${i.valor}, ${pagadoEl}, ${usuarioId}, ${usuarioId}, ${aQuien || null},
-                ${origen === "transferencia" || origen === "tarjeta" ? cuenta : null}, ${referencia || null}, ${hora})
+                ${origen === "transferencia" || origen === "tarjeta" ? cuenta : null}, ${referencia || null}, ${hora}, ${desglose.v.modo})
         returning id`;
+      await guardarDesglose(tx, p.id, desglose.v);
       if (efectivo) {
         const [t] = await tx<{ id: string }[]>`select id from turno where sucursal_id = ${g.sucursal_paga_id} and cerrado_en is null for update`;
         const [r] = await tx<{ lugar_id: string }[]>`
@@ -1195,6 +1360,8 @@ export async function registrarPago(
     });
   } catch (e) {
     if (e instanceof Error && "code" in e && e.code === "23505") return { ok: false, error: "ya_pagado" };
+    const x = errorDeDesglose(e);
+    if (x) return { ok: false, error: x };
     throw e;
   }
 }
@@ -1249,6 +1416,10 @@ export async function pedirExcedente(
     where g.clave = ${d.clave} and egreso_visible(${usuarioId}, g.id)`;
   if (!g) return { ok: false, error: "no_encontrada" };
   if (!g.autorizado || g.pagado) return { ok: false, error: "no_autorizado" };
+  // Falta decidir cómo se clasifica el excedente de una compra con varias partidas (21 dic 2026).
+  const [{ n }] = await sql<{ n: number }[]>`
+    select count(*)::int as n from gasto_partida where gasto_id = ${g.id} and version = (select max(version) from gasto_version where gasto_id = ${g.id})`;
+  if (n > 1) return { ok: false, error: "excedente_varias_partidas" };
   const excedente = Math.round((Number(i.valor) - Number(g.autorizado)) * 100) / 100;
   if (excedente <= 0) return { ok: false, error: "no_excede" };
   const r = await solicitarGasto(sql, usuarioId, g.codigo, {
@@ -1413,7 +1584,7 @@ export async function nucleoConfirmarAnticipo(tx: Tx, usuarioId: string, gastoId
  */
 export async function comprobarAnticipo(
   sql: Sql, usuarioId: string, codigo: string,
-  d: { clave: string; gastado: string; pagadoEl: string; aQuien: string; envio: string } & DatosComprobante,
+  d: { clave: string; gastado: string; pagadoEl: string; aQuien: string; envio: string; desglose?: DatosDesglose } & DatosComprobante,
   { entorno }: { entorno: Entorno },
 ): Promise<{ ok: true; cambio: string; excedente: string | null } | { ok: false; error: ErrorGasto }> {
   if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
@@ -1435,6 +1606,8 @@ export async function comprobarAnticipo(
     });
   } catch (e) {
     if (e instanceof Error && "code" in e && e.code === "23505") return { ok: false, error: "anticipo_estado" };
+    const x = errorDeDesglose(e);
+    if (x) return { ok: false, error: x };
     throw e;
   }
 }
@@ -1445,7 +1618,7 @@ export async function comprobarAnticipo(
 export async function nucleoComprobarAnticipo(
   tx: Tx, usuarioId: string, g: { id: string; sucursal_id: string; sucursal_paga_id: string; compra_de: string | null },
   d: { gastado: string; pagadoEl: string; aQuien: string; envio: string; comprobante: { tipo: "ticket" | "nota" | "factura"; folio: string | null } | { sin: string };
-       excedente: { clave: string } },
+       excedente: { clave: string }; desglose?: DatosDesglose },
 ): Promise<{ ok: true; cambio: string; excedente: string | null } | { ok: false; error: ErrorGasto }> {
   const i = { valor: d.gastado };
   const aQuien = d.aQuien;
@@ -1467,6 +1640,10 @@ export async function nucleoComprobarAnticipo(
   const excedente = (Math.max(gastado - entregado, 0) / 100).toFixed(2);
   let excedenteId: string | null = null;
   let excedenteClave: string | null = null;
+  // Desglose real de lo comprobado. Con varias partidas y excedente: falta decidir cómo se clasifica (21 dic 2026).
+  if (gastado > entregado && (await partidasDe(tx, g.id, a.version)).length > 1) return { ok: false as const, error: "excedente_varias_partidas" as const };
+  const desglose = await leerDesglose(tx, g.id, a.version, pagado, d.desglose);
+  if (!desglose.ok) return desglose;
   if (gastado > entregado) {
     const [ok] = await tx<{ ok: boolean }[]>`
       select tiene_permiso(${usuarioId}, 'gasto.solicitar', ${g.sucursal_id}) and tiene_permiso(${usuarioId}, 'gasto.solicitar', ${g.sucursal_paga_id}) as ok`;
@@ -1490,8 +1667,9 @@ export async function nucleoComprobarAnticipo(
     excedenteClave = x.clave;
   }
   const [p] = await tx<{ id: string }[]>`
-    insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, a_quien)
-    values (${g.id}, ${a.version}, 'anticipo', ${pagado}, ${d.pagadoEl}, ${usuarioId}, ${usuarioId}, ${aQuien || null}) returning id`;
+    insert into pago_gasto (gasto_id, version, origen, importe, pagado_el, pagado_por, registrado_por, a_quien, desglose)
+    values (${g.id}, ${a.version}, 'anticipo', ${pagado}, ${d.pagadoEl}, ${usuarioId}, ${usuarioId}, ${aQuien || null}, ${desglose.v.modo}) returning id`;
+  await guardarDesglose(tx, p.id, desglose.v);
   await tx`insert into anticipo_comprobado (anticipo_id, gastado, cambio, excedente, pago_id, excedente_gasto_id)
            values (${a.id}, ${i.valor}, ${cambio}, ${excedente}, ${p.id}, ${excedenteId})`;
   await guardarComprobante(tx, usuarioId, g.id, d.comprobante);
@@ -1514,6 +1692,8 @@ export async function recibirCambioAnticipo(
     });
   } catch (e) {
     if (e instanceof Error && "code" in e && e.code === "23505") return { ok: false, error: "anticipo_estado" };
+    const x = errorDeDesglose(e);
+    if (x) return { ok: false, error: x };
     throw e;
   }
 }
