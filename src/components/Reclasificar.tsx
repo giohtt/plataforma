@@ -3,7 +3,7 @@
 import { useActionState, useState } from "react";
 import { accionReclasificar } from "@/app/acciones-reclasificacion";
 import type { Categoria } from "@/lib/gastos";
-import type { LineaReclasificable } from "@/lib/reclasificacion";
+import { NOMBRE_PARTE, type LineaReclasificable } from "@/lib/reclasificacion";
 
 const pesos = (v: string) => new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(Number(v));
 const periodo = (p: { desde: string; hasta: string } | null) => (p ? ` · periodo ${p.desde} a ${p.hasta}` : "");
@@ -15,7 +15,8 @@ const periodo = (p: { desde: string; hasta: string } | null) => (p ? ` · period
 export function FormularioReclasificar({ codigo, clave, lineas, subcuentas }: { codigo: string; clave: string; lineas: LineaReclasificable[]; subcuentas: Categoria[] }) {
   const [estado, accion, enviando] = useActionState(accionReclasificar, null);
   const v = estado?.valores ?? {};
-  const [elegidas, setElegidas] = useState<Record<number, string>>(() => Object.fromEntries(lineas.map((l) => [l.orden, v[`linea_${l.orden}_categoria`] ?? ""])));
+  const campo = (l: Pick<LineaReclasificable, "parte" | "orden">) => `${l.parte === "excedente" ? "excedente" : "linea"}_${l.orden}`;
+  const [elegidas, setElegidas] = useState<Record<string, string>>(() => Object.fromEntries(lineas.map((l) => [campo(l), v[`${campo(l)}_categoria`] ?? ""])));
   // «Volver a editar» oculta la vista previa de este intento (el siguiente envío calcula otra).
   const [editarEn, setEditarEn] = useState<number | null>(null);
   const previa = estado?.previa && editarEn !== estado.intento ? estado.previa : null;
@@ -31,7 +32,7 @@ export function FormularioReclasificar({ codigo, clave, lineas, subcuentas }: { 
           <p className="aviso aviso-info">Vista previa: todavía no se guarda nada.</p>
           <ul className="lista-simple">
             {previa.lineas.map((l) => (
-              <li key={l.orden} data-testid={`previa-linea-${l.orden}`}>{pesos(l.importe)}: {l.antes.codigo} · {l.antes.ruta}{periodo(l.antes.periodo)} → <b>{l.despues.codigo} · {l.despues.ruta}{periodo(l.despues.periodo)}</b></li>
+              <li key={campo(l)} data-testid={`previa-${campo(l)}`}><b>{NOMBRE_PARTE[l.parte]}{l.descripcion ? ` de «${l.descripcion}»` : ""}</b> · {pesos(l.importe)}: {l.antes.codigo} · {l.antes.ruta}{periodo(l.antes.periodo)} → <b>{l.despues.codigo} · {l.despues.ruta}{periodo(l.despues.periodo)}</b></li>
             ))}
           </ul>
           <p className="sub" data-testid="previa-total">Total pagado: {pesos(previa.total)}, sin cambio. El mismo importe pasa de una subcuenta a otra; no se suma de nuevo ni cambia fechas, proveedor, autorizaciones ni dinero.</p>
@@ -40,8 +41,10 @@ export function FormularioReclasificar({ codigo, clave, lineas, subcuentas }: { 
               <p><b>Cambia quién puede consultar este egreso.</b></p>
               {previa.pierden.length ? <p>Pierden acceso: {previa.pierden.join(", ")}.</p> : null}
               {previa.ganan.length ? <p>Ganan acceso: {previa.ganan.join(", ")}.</p> : null}
+              {previa.advertencia ? <p data-testid="previa-advertencia"><b>{previa.advertencia}</b></p> : null}
               <p className="sub">Los permisos y restricciones vigentes protegen también las consultas con cortes anteriores.</p>
-              <label className="casilla"><input type="checkbox" name="confirmo_acceso" value="si" data-testid="confirmo-acceso" /> Revisé quién gana o pierde acceso y lo confirmo</label>
+              <label className="casilla"><input type="checkbox" name="confirmo_acceso" value="si" data-testid="confirmo-acceso" />
+                {previa.ganan.length ? " Revisé quién gana o pierde acceso y confirmo que podrán consultar también el historial y las clasificaciones anteriormente restringidas" : " Revisé quién pierde acceso y lo confirmo"}</label>
             </div>
           ) : <p className="sub" data-testid="previa-sin-acceso">No cambia quién puede consultar este egreso.</p>}
           <p className="sub">No resuelve la revisión de un «Cambio en lo comprado» ni autoriza un excedente o reembolso.</p>
@@ -53,12 +56,13 @@ export function FormularioReclasificar({ codigo, clave, lineas, subcuentas }: { 
       ) : (
         <>
           {lineas.map((l) => {
-            const sub = subcuentas.find((c) => c.clave === elegidas[l.orden]);
+            const k = campo(l);
+            const sub = subcuentas.find((c) => c.clave === elegidas[k]);
             return (
-              <div className="campos-fila" key={l.orden} data-testid={`reclasificar-${l.orden}`}>
+              <div className="campos-fila" key={k} data-testid={`reclasificar-${k}`}>
                 <div className="campo">
-                  <label htmlFor={`reclasificar-${l.orden}`}>{l.codigo} · {l.ruta}{periodo(l.periodo)} · {pesos(l.importe)}{l.reclasificada ? " (reclasificada)" : ""}</label>
-                  <select id={`reclasificar-${l.orden}`} name={`linea_${l.orden}_categoria`} value={elegidas[l.orden]} onChange={(e) => setElegidas({ ...elegidas, [l.orden]: e.target.value })}>
+                  <label htmlFor={`reclasificar-${k}`}>{NOMBRE_PARTE[l.parte]}{l.descripcion ? ` de «${l.descripcion}»` : ""} · {pesos(l.importe)} · {l.codigo} · {l.ruta}{periodo(l.periodo)}{l.reclasificada ? " (reclasificada)" : ""}</label>
+                  <select id={`reclasificar-${k}`} name={`${k}_categoria`} value={elegidas[k]} onChange={(e) => setElegidas({ ...elegidas, [k]: e.target.value })}>
                     <option value="">Sin cambio</option>
                     {subcuentas.filter((c) => c.clave !== l.categoria || c.requierePeriodo).map((c) => <option key={c.clave} value={c.clave}>{c.nombre}{c.requierePeriodo ? " · requiere periodo" : ""}</option>)}
                   </select>
@@ -66,12 +70,12 @@ export function FormularioReclasificar({ codigo, clave, lineas, subcuentas }: { 
                 {sub?.requierePeriodo ? (
                   <>
                     <div className="campo">
-                      <label htmlFor={`reclasificar-${l.orden}-desde`}>Periodo: desde</label>
-                      <input id={`reclasificar-${l.orden}-desde`} name={`linea_${l.orden}_desde`} type="date" defaultValue={v[`linea_${l.orden}_desde`] ?? ""} />
+                      <label htmlFor={`reclasificar-${k}-desde`}>Periodo: desde</label>
+                      <input id={`reclasificar-${k}-desde`} name={`${k}_desde`} type="date" defaultValue={v[`${k}_desde`] ?? ""} />
                     </div>
                     <div className="campo">
-                      <label htmlFor={`reclasificar-${l.orden}-hasta`}>Hasta</label>
-                      <input id={`reclasificar-${l.orden}-hasta`} name={`linea_${l.orden}_hasta`} type="date" defaultValue={v[`linea_${l.orden}_hasta`] ?? ""} />
+                      <label htmlFor={`reclasificar-${k}-hasta`}>Hasta</label>
+                      <input id={`reclasificar-${k}-hasta`} name={`${k}_hasta`} type="date" defaultValue={v[`${k}_hasta`] ?? ""} />
                     </div>
                   </>
                 ) : null}
@@ -82,7 +86,9 @@ export function FormularioReclasificar({ codigo, clave, lineas, subcuentas }: { 
             <label htmlFor="motivo-reclasificar">Motivo (obligatorio)</label>
             <textarea id="motivo-reclasificar" name="motivo" rows={2} maxLength={300} defaultValue={v.motivo ?? ""} />
           </div>
-          <p className="sub">Corrige la subcuenta de lo realmente comprado. Se conserva la clasificación anterior y queda en el historial; cada reporte usa la que corresponde a su corte.</p>
+          <p className="sub">Corrige una clasificación equivocada de lo realmente comprado; solo cambia el importe de cada parte que elijas. Si de verdad se compró algo distinto, no es una reclasificación: va en la revisión de «Cambio en lo comprado».
+            Pasar algo a una cuenta restringida (por ejemplo, remuneraciones) solo procede si siempre fue eso y se registró mal; respeta la separación y el periodo, y la vista previa muestra quién gana o pierde acceso.
+            Se conserva la clasificación anterior en el historial; cada reporte usa la que corresponde a su corte.</p>
           <button className="boton boton-principal" type="submit" name="paso" value="previa" disabled={enviando}>{enviando ? "Calculando…" : "Ver vista previa"}</button>
         </>
       )}

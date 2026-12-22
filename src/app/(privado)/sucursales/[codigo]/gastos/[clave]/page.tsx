@@ -76,7 +76,7 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
   if (!d) notFound();
   // Abrir el gasto quita la marca «Nuevo para ti» de quien lo abre (no lo autoriza ni cambia su historial).
   await marcarVisto(obtenerBaseDatos()!, sesion.usuarioId, d.gasto.id);
-  const reclasificar = d.pago ? await opcionesReclasificacion(obtenerBaseDatos()!, sesion.usuarioId, d.gasto.id) : null;
+  const reclasificar = await opcionesReclasificacion(obtenerBaseDatos()!, sesion.usuarioId, d.gasto.id);
   const { aviso } = await searchParams;
   const texto = typeof aviso === "string" ? AVISO[aviso] : undefined;
   const obligaciones = await obligacionesDelGasto(obtenerBaseDatos()!, sesion.usuarioId, d.gasto.id);
@@ -259,7 +259,7 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
               <h3>Reclasificaciones (Dirección)</h3>
               <ul className="lista-simple" data-testid="reclasificaciones">
                 {d.reclasificaciones.map((r, i) => (
-                  <li key={i}>{fechaHora.format(r.en)} · {r.por}: {r.antes} → <b>{r.despues}</b> · {pesos.format(Number(r.importe))}, mismo importe · «{r.motivo}»</li>
+                  <li key={i}>{fechaHora.format(r.en)} · {r.por}{r.parte === "excedente" ? " · parte del excedente" : ""}: {r.antes} → <b>{r.despues}</b> · {pesos.format(Number(r.importe))}, mismo importe · «{r.motivo}»</li>
                 ))}
               </ul>
             </>
@@ -286,6 +286,18 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
           {d.sinComprobante ? <p className="sub" data-testid="sin-comprobante">Sin comprobante: «{d.sinComprobante.motivo}» · {d.sinComprobante.registradoPor} · {fechaHora.format(d.sinComprobante.en)}</p> : null}
           <p className="sub">Las fotos de los comprobantes se agregarán cuando se active el almacenamiento.</p>
           {d.puedeComprobar ? <FormularioComprobante codigo={codigo} clave={g.clave} /> : null}
+        </section>
+      ) : null}
+      {!d.pago && reclasificar ? (
+        <section className="tarjeta" data-testid="reclasificar-excedente">
+          {d.reclasificaciones.length ? (
+            <ul className="lista-simple" data-testid="reclasificaciones">
+              {d.reclasificaciones.map((r, i) => (
+                <li key={i}>{fechaHora.format(r.en)} · {r.por} · parte del excedente: {r.antes} → <b>{r.despues}</b> · {pesos.format(Number(r.importe))}, mismo importe · «{r.motivo}»</li>
+              ))}
+            </ul>
+          ) : null}
+          <FormularioReclasificar codigo={codigo} clave={g.clave} lineas={reclasificar.lineas} subcuentas={reclasificar.subcuentas} />
         </section>
       ) : null}
       {d.desgloseCompra ? (

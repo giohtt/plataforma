@@ -9,7 +9,7 @@ import {
 } from "@/lib/gastos";
 import { comprobarObligacion, confirmarRecepcionObligacion, misObligaciones, registrarExcedenteObligacion, responderPregunta } from "@/lib/obligaciones";
 import { CAMBIO_POR_REVISAR, clasificacion, NOTA_POR_CATEGORIA, POR_CLASIFICAR, prepararDescargaGastos, reporteGastos } from "@/lib/reporte-gastos";
-import { pendientesClasificacion, reclasificarPartidas } from "@/lib/reclasificacion";
+import { opcionesReclasificacion, pendientesClasificacion, reclasificarPartidas } from "@/lib/reclasificacion";
 import { reporteCatalogo } from "@/lib/reporte-catalogo";
 import { abrirTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
@@ -307,10 +307,44 @@ describe.skipIf(!URL_ADMIN)("desglose de la compra completa", () => {
     expect((await totales()).pantalla).toBe(r2.pantalla);
     const cat = (vista: string) => reporteCatalogo(sql, e.dg, { sucursales: [e.codigo], desde: hoy(), hasta: hoy(), vista }).then((x) => x!);
     expect((await cat("hoy")).total).toEqual((await cat("historica")).total);
+    // La reclasificación de arriba solo cambió la parte del anticipo ($200 del bono): la del excedente ($70) sigue en bonos.
+    const codigoDe = async (c: string) => (await sql<{ c: string }[]>`select codigo as c from categoria_gasto where clave = ${c}`)[0].c;
+    const [cSueldos, cBonos] = [await codigoDe(e.sueldos), await codigoDe(e.bonos)];
+    const filaExc = async (corte?: string) => (await reporte(corte))!.filas.find((x) => x.clave === exc)!;
+    expect((await filaExc()).desglose.map((l) => [l.codigo, l.importe])).toEqual([[cBonos, "70.00"]]);
+    // Reclasificar la parte del excedente antes de autorizarlo: identifica exactamente ese importe.
+    const ox = (await opcionesReclasificacion(sql, e.dg, (await sql<{ id: string }[]>`select id from gasto where clave = ${e.nomina}`)[0].id))!;
+    expect(ox.lineas.map((l) => [l.parte, l.orden, l.importe, l.codigo])).toEqual([
+      ["anticipo", 1, "600.00", cSueldos], ["anticipo", 2, "200.00", cSueldos], ["excedente", 2, "70.00", cBonos]]);
+    const antesExc = new Date();
+    await espera();
+    const vx = await reclasificarPartidas(sql, e.dg, e.codigo, { clave: e.nomina, lineas: [], excedentes: [{ orden: 2, categoria: e.sueldos }], motivo: "También el excedente era sueldo", confirmar: false }, PRUEBAS);
+    if (!vx.ok) throw new Error(vx.error);
+    expect(vx.previa.lineas).toMatchObject([{ parte: "excedente", orden: 2, importe: "70.00", descripcion: "Bono de puntualidad", antes: { codigo: cBonos }, despues: { codigo: cSueldos } }]);
+    expect(await reclasificarPartidas(sql, e.dg, e.codigo, { clave: e.nomina, lineas: [], excedentes: [{ orden: 2, categoria: e.sueldos }], motivo: "También el excedente era sueldo",
+      confirmar: true, huella: vx.previa.huella, confirmoAcceso: true }, PRUEBAS)).toMatchObject({ ok: true, guardado: true });
+    await espera();
+    const trasExc = new Date();
+    // Solo cambió esa parte: el pago del gasto, igual; el excedente sigue por autorizar; nada se suma de nuevo.
+    expect(await pagos(e.nomina)).toMatchObject([{ importe: "800.00", lineas: [{ importe: "600.00" }, { importe: "200.00" }] }]);
+    expect((await detalleGasto(sql, e.dg, e.codigo, exc))!.gasto.estado).toBe("por_autorizar");
+    expect((await filaExc(antesExc.toISOString())).desglose.map((l) => l.codigo)).toEqual([cBonos]);
+    expect((await filaExc()).desglose).toMatchObject([{ codigo: cSueldos, importe: "70.00", reclasificada: true }]);
+    expect((await totales()).pantalla).toBe(r2.pantalla);
+    expect((await detalleGasto(sql, e.dg, e.codigo, exc))!.reclasificaciones).toMatchObject([{ parte: "excedente", importe: "70.00", motivo: "También el excedente era sueldo" }]);
     expect(await registrarExcedenteObligacion(sql, e.rec, ref, PRUEBAS)).toEqual({ ok: false, error: "obligacion" });
     expect(await decidirGasto(sql, e.dg, e.codigo, { clave: exc, version: 1, decision: "autorizado", motivo: "" }, PRUEBAS)).toEqual({ ok: true });
     expect(await registrarExcedenteObligacion(sql, e.rec, ref, PRUEBAS)).toEqual({ ok: true });
     expect(await pagos(exc)).toMatchObject([{ desglose: "clasificado", importe: "70.00", lineas: [{ importe: "70.00", partida: null }] }]);
+    // Su pago conserva la clasificación vigente de ese importe (no la original) y no lo duplica; los cortes anteriores, como entonces.
+    expect((await pagos(exc))[0].lineas!.map((l) => [l.codigo, l.importe])).toEqual([[cSueldos, "70.00"]]);
+    expect((await filaExc()).desglose.map((l) => [l.codigo, l.importe])).toEqual([[cSueldos, "70.00"]]);
+    expect((await filaExc(antesExc.toISOString())).desglose.map((l) => l.codigo)).toEqual([cBonos]);
+    expect((await filaExc(trasExc.toISOString())).desglose.map((l) => l.codigo)).toEqual([cSueldos]);
+    expect((await reporte())!.filas.filter((x) => x.clave === exc)).toHaveLength(1);
+    const hx = await prepararDescargaGastos(sql, e.dg, { codigo: e.codigo, desde: hoy(), hasta: hoy(), formato: "xlsx", contenido: "detalle" }, PRUEBAS);
+    if (!hx.ok) throw new Error(hx.error);
+    expect(hx.archivo.historial!.filter((x) => x.clave === exc).map((x) => x.evento).some((x) => x.startsWith("Reclasificó la parte del excedente de «Bono de puntualidad»"))).toBe(true);
     expect((await sql<{ n: number }[]>`select count(*)::int as n from reembolso_gasto r join pago_gasto p on p.id = r.pago_id join gasto g on g.id = p.gasto_id where g.clave = ${exc}`)[0].n).toBe(0);
     expect((await totales()).pantalla).toBe(r2.pantalla);
     // Historial: clasificar es una acción propia; la pregunta y la respuesta también quedan.

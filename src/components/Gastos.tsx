@@ -222,6 +222,13 @@ export function FormularioCorreccion({ codigo, clave, version, categorias, actua
         <textarea id="motivo" name="motivo" maxLength={300} defaultValue={estado?.valores?.motivo ?? ""} aria-invalid={estado?.errores?.motivo ? true : undefined} />
         <ErrorCampo estado={estado} campo="motivo" />
       </div>
+      {estado?.valores?.ganan ? (
+        <div className="aviso aviso-error" data-testid="correccion-acceso">
+          <p><b>Cambia quién puede consultar esta solicitud.</b> Ganan acceso: {estado.valores.ganan}.</p>
+          <p><b>Estas personas podrán consultar también el historial y las clasificaciones anteriormente restringidas.</b></p>
+          <label className="casilla"><input type="checkbox" name="confirmo_acceso" value="si" data-testid="confirmo-acceso-correccion" /> Lo revisé y confirmo que podrán consultarlo, con su historial</label>
+        </div>
+      ) : null}
       <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Guardando…" : "Guardar corrección"}</button>
     </form>
   );
@@ -1070,7 +1077,9 @@ export function FormularioClasificarDesglose({ codigo, clave, lineas, subcuentas
         return (
           <div className="campos-fila" key={l.orden} data-testid={`clasificar-${l.orden}`}>
             <div className="campo">
-              <label htmlFor={`clasificar-${l.orden}`}>«{l.descripcion}» · {pesosMx(l.importe)}{Number(l.excedente) > 0 ? ` (de su bolsillo ${pesosMx(l.excedente)})` : ""}</label>
+              <label htmlFor={`clasificar-${l.orden}`}>«{l.descripcion}» · {pesosMx(l.importe)} · afecta {Number(l.excedente) > 0
+                ? `la parte del anticipo (${pesosMx(String(Number(l.importe) - Number(l.excedente)))}) y la del excedente (${pesosMx(l.excedente)}, de su bolsillo)`
+                : `la parte del anticipo (${pesosMx(l.importe)})`}</label>
               <select id={`clasificar-${l.orden}`} name={`clasificar_${l.orden}_categoria`} value={elegidas[l.orden]} onChange={(e) => setElegidas({ ...elegidas, [l.orden]: e.target.value })}>
                 <option value="">Elige la subcuenta…</option>
                 {subcuentas.map((c) => <option key={c.clave} value={c.clave}>{c.nombre}{c.requierePeriodo ? " · requiere periodo" : ""}</option>)}

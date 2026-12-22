@@ -81,12 +81,12 @@ test("reclasificar desde el gasto, con vista previa, y la bandeja de Dirección"
   // Reclasificar: vista previa (no guarda), luego confirmar.
   await page.goto(`/sucursales/${x.codigo}/gastos/${g1}`);
   const f = page.getByTestId("formulario-reclasificar");
-  await f.getByLabel(new RegExp(`^${utensilios.replaceAll(".", "\\.")} · `)).selectOption({ label: `${jabon} · Limpieza RCL › Jabón RCL` });
+  await f.getByLabel(new RegExp(`${utensilios.replaceAll(".", "\\.")} · `)).selectOption({ label: `${jabon} · Limpieza RCL › Jabón RCL` });
   await f.getByLabel("Motivo (obligatorio)").fill("Eran bolsas de jabón");
   await f.getByRole("button", { name: "Ver vista previa" }).click();
   const previa = page.getByTestId("previa-reclasificar");
-  await expect(previa.getByTestId("previa-linea-1")).toContainText(`$250.00: ${utensilios}`);
-  await expect(previa.getByTestId("previa-linea-1")).toContainText(`${jabon} · Operación RCL ${s} › Limpieza RCL › Jabón RCL`);
+  await expect(previa.getByTestId("previa-linea_1")).toContainText(`$250.00: ${utensilios}`);
+  await expect(previa.getByTestId("previa-linea_1")).toContainText(`${jabon} · Operación RCL ${s} › Limpieza RCL › Jabón RCL`);
   await expect(previa.getByTestId("previa-total")).toContainText("Total pagado: $250.00, sin cambio");
   await expect(previa.getByTestId("previa-sin-acceso")).toBeVisible();
   await expect(page.getByTestId("reclasificaciones")).toHaveCount(0);
@@ -112,7 +112,7 @@ test("reclasificar desde el gasto, con vista previa, y la bandeja de Dirección"
   // Otra cuenta restringida: muestra quién pierde acceso y pide confirmación expresa.
   await page.goto(`/sucursales/${x.codigo}/gastos/${g2}`);
   const r = page.getByTestId("formulario-reclasificar");
-  await r.getByLabel(new RegExp(`^${sueldos.replaceAll(".", "\\.")} · `)).selectOption({ label: `${honorarios} · Honorarios RCL › Honorarios RCL` });
+  await r.getByLabel(new RegExp(`${sueldos.replaceAll(".", "\\.")} · `)).selectOption({ label: `${honorarios} · Honorarios RCL › Honorarios RCL` });
   await r.getByLabel("Motivo (obligatorio)").fill("Eran honorarios, no sueldo");
   await r.getByRole("button", { name: "Ver vista previa" }).click();
   await expect(page.getByTestId("previa-acceso")).toContainText("Pierden acceso:");
@@ -124,6 +124,19 @@ test("reclasificar desde el gasto, con vista previa, y la bandeja de Dirección"
   await page.getByTestId("previa-reclasificar").getByRole("button", { name: "Confirmar reclasificación" }).click();
   await expect(page).toHaveURL(/aviso=reclasificado/);
   await expect(page.getByTestId("reclasificaciones")).toContainText(`→ ${honorarios}`);
+
+  // Quitar la restricción: la vista previa advierte que también verán el historial y lo antes restringido.
+  const g4 = await gasto(await clave(sueldos), "90");
+  await page.goto(`/sucursales/${x.codigo}/gastos/${g4}`);
+  const q = page.getByTestId("formulario-reclasificar");
+  await q.getByLabel(new RegExp(`${sueldos.replaceAll(".", "\\.")} · `)).selectOption({ label: `${jabon} · Limpieza RCL › Jabón RCL` });
+  await q.getByLabel("Motivo (obligatorio)").fill("No era sueldo: se compró jabón y se registró mal");
+  await q.getByRole("button", { name: "Ver vista previa" }).click();
+  await expect(page.getByTestId("previa-acceso")).toContainText("Ganan acceso:");
+  await expect(page.getByTestId("previa-advertencia")).toHaveText("Estas personas podrán consultar también el historial y las clasificaciones anteriormente restringidas.");
+  await expect(page.getByTestId("previa-acceso")).toContainText("confirmo que podrán consultar también el historial");
+  await page.getByTestId("previa-reclasificar").getByRole("button", { name: "Volver a editar" }).click();
+  await expect(page.getByTestId("previa-reclasificar")).toHaveCount(0);
 
   // Quien perdió acceso ya no encuentra el gasto.
   await entrar(page, quien.correo);
@@ -145,7 +158,7 @@ test("reclasificar desde el gasto, con vista previa, y la bandeja de Dirección"
   // Se atiende desde su gasto: al reclasificarlo sale de la lista.
   await page.getByTestId("por-clasificar").getByRole("link", { name: g3 }).click();
   const o = page.getByTestId("formulario-reclasificar");
-  await o.getByLabel(new RegExp(`^${otros.replaceAll(".", "\\.")} · `)).selectOption({ label: `${jabon} · Limpieza RCL › Jabón RCL` });
+  await o.getByLabel(new RegExp(`${otros.replaceAll(".", "\\.")} · `)).selectOption({ label: `${jabon} · Limpieza RCL › Jabón RCL` });
   await o.getByLabel("Motivo (obligatorio)").fill("Ya se sabe qué fue: jabón");
   await o.getByRole("button", { name: "Ver vista previa" }).click();
   await page.getByTestId("previa-reclasificar").getByRole("button", { name: "Confirmar reclasificación" }).click();

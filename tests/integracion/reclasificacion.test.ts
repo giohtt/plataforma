@@ -3,9 +3,9 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { excelCatalogo, pdfCatalogo } from "@/lib/archivo-catalogo";
 import { cambiarCatalogo } from "@/lib/catalogo-egresos";
-import { decidirGasto, detalleGasto, registrarPago, revisarCambioComprado, solicitarGasto, type LineaDesglose } from "@/lib/gastos";
+import { corregirGasto, decidirGasto, detalleGasto, registrarPago, revisarCambioComprado, solicitarGasto, type LineaDesglose } from "@/lib/gastos";
 import { inflateSync } from "node:zlib";
-import { pendientesClasificacion, reclasificarPartidas, reclasificacionesDe } from "@/lib/reclasificacion";
+import { ADVERTENCIA_GANAN, pendientesClasificacion, reclasificarPartidas, reclasificacionesDe } from "@/lib/reclasificacion";
 import { prepararDescargaCatalogo, reporteCatalogo, type Nodo, type ReporteCatalogo } from "@/lib/reporte-catalogo";
 import { prepararDescargaGastos, reporteGastos } from "@/lib/reporte-gastos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
@@ -122,6 +122,7 @@ describe.skipIf(!URL_ADMIN)("reclasificación por Dirección", () => {
     e.hojas = await catalogo({ accion: "crear_subcuenta", destino: pap, nombre: "Hojas RX" });
     e.rem = await catalogo({ accion: "crear_cuenta", destino: g, nombre: "Remuneraciones RX" });
     e.sueldos = await catalogo({ accion: "crear_subcuenta", destino: e.rem, nombre: "Sueldos RX" });
+    e.quincena = await catalogo({ accion: "crear_subcuenta", destino: e.rem, nombre: "Sueldo quincenal RX", requierePeriodo: true });
     await catalogo({ accion: "restringir", destino: e.rem });
     await catalogo({ accion: "marcar_aparte", destino: e.rem });
     e.hon = await catalogo({ accion: "crear_cuenta", destino: g, nombre: "Honorarios RX" });
@@ -129,7 +130,7 @@ describe.skipIf(!URL_ADMIN)("reclasificación por Dirección", () => {
     await catalogo({ accion: "restringir", destino: e.hon });
     const otros = await catalogo({ accion: "crear_grupo", tipo: "por_clasificar", nombre: "Otros RX" });
     e.otros = await catalogo({ accion: "crear_subcuenta", destino: await catalogo({ accion: "crear_cuenta", destino: otros, nombre: "Otros" }), nombre: "Por clasificar RX" });
-    for (const k of ["utensilios", "jabon", "inactiva", "renta", "hojas", "sueldos", "honorarios", "otros"]) e[`c_${k}`] = await clave(e[k]);
+    for (const k of ["utensilios", "jabon", "inactiva", "renta", "hojas", "sueldos", "quincena", "honorarios", "otros"]) e[`c_${k}`] = await clave(e[k]);
     const [{ id: remId }] = await sql<{ id: string }[]>`select id from catalogo_cuenta where codigo = ${e.rem}`;
     await sql`insert into acceso_restringido (usuario_id, todas_las_cuentas, cuentas, todas_las_sucursales, otorgado_por, motivo) values (${e.dirRem}, false, ${[remId]}::uuid[], true, ${e.dg}, ${MOTIVO})`;
     await catalogo({ accion: "desactivar", destino: e.inactiva });
@@ -259,7 +260,7 @@ describe.skipIf(!URL_ADMIN)("reclasificación por Dirección", () => {
     await espera();
     expect((await catalogoRep(e.dirRem, [suc[0].codigo])).detalle.some((l) => l.clave === c)).toBe(true);
     const v = await reclasificarPartidas(sql, e.dg, suc[0].codigo, { clave: c, lineas: [{ orden: 1, categoria: e.c_honorarios }], motivo: "Eran honorarios, no sueldo", confirmar: false }, PRUEBAS);
-    expect(v).toMatchObject({ ok: true, guardado: false, previa: { ganan: [] } });
+    expect(v).toMatchObject({ ok: true, guardado: false, previa: { ganan: [], advertencia: null } });
     if (!v.ok) throw new Error(v.error);
     expect(v.previa.pierden).toContain("Dirección con acceso a remuneraciones RX");
     expect(v.previa.pierden).not.toContain("Administración RX"); // Nunca lo consultó.
@@ -283,6 +284,8 @@ describe.skipIf(!URL_ADMIN)("reclasificación por Dirección", () => {
     const w = await reclasificarPartidas(sql, e.dg, suc[0].codigo, { clave: n, lineas: [{ orden: 1, categoria: e.c_jabon }], motivo: "No era sueldo: era jabón", confirmar: false }, PRUEBAS);
     if (!w.ok) throw new Error(w.error);
     expect(w.previa.ganan).toContain("Administración RX");
+    expect(w.previa.advertencia).toBe(ADVERTENCIA_GANAN);
+    expect(ADVERTENCIA_GANAN).toBe("Estas personas podrán consultar también el historial y las clasificaciones anteriormente restringidas.");
     expect(w.previa.pierden).toEqual([]);
     expect(await reclasificarPartidas(sql, e.dg, suc[0].codigo, { clave: n, lineas: [{ orden: 1, categoria: e.c_jabon }], motivo: "No era sueldo: era jabón", confirmar: true, huella: w.previa.huella }, PRUEBAS))
       .toMatchObject({ ok: false, error: "confirmar_acceso" });
@@ -296,6 +299,41 @@ describe.skipIf(!URL_ADMIN)("reclasificación por Dirección", () => {
     // Y se puede volver a restringir, también con vista previa y confirmación.
     const z = await reclasificarPartidas(sql, e.dg, suc[0].codigo, { clave: n, lineas: [{ orden: 1, categoria: e.c_sueldos }], motivo: "Sí era sueldo: se revisó", confirmar: false }, PRUEBAS);
     expect(z.ok && z.previa.pierden).toContain("Administración RX");
+  });
+
+  it("pasar todo el gasto a una cuenta restringida: con el periodo obligatorio, la separación y la confirmación del cambio de acceso", async () => {
+    const c = await gasto(suc[0], [[e.c_jabon, "150"]]);
+    const una = (x: { desde?: string; hasta?: string; confirmoAcceso?: boolean }) =>
+      reclasificar(e.dg, suc[0], c, [{ orden: 1, categoria: e.c_quincena, periodoDesde: x.desde, periodoHasta: x.hasta }], { motivo: "Siempre fue la quincena; se registró mal", confirmoAcceso: x.confirmoAcceso });
+    expect(await una({})).toEqual({ ok: false, error: "periodo_requerido" });
+    expect(await una({ desde: "2026-12-01", hasta: "2026-12-15" })).toMatchObject({ ok: false, error: "confirmar_acceso", previa: { pierden: expect.arrayContaining(["Administración RX"]), ganan: [] } });
+    expect(await una({ desde: "2026-12-01", hasta: "2026-12-15", confirmoAcceso: true })).toMatchObject({ ok: true, guardado: true });
+    expect(await detalleGasto(sql, e.adm, suc[0].codigo, c)).toBeNull();
+  });
+
+  it("antes del pago cuenta la versión vigente de la solicitud: ampliar el acceso al corregir advierte y exige confirmación", async () => {
+    const pedir = async (categoria: string) => {
+      const r = await solicitarGasto(sql, e.dg, suc[0].codigo, { concepto: "Solicitud ficticia para corregir", categoria, importe: "80", proveedor: `Proveedor ${randomUUID().slice(0, 6)}`,
+        nota: "", pagaId: "", compraDe: "", envio: randomUUID() }, PRUEBAS);
+      if (!r.ok) throw new Error(r.error);
+      return r.clave;
+    };
+    const corregir = (c: string, version: number, categoria: string, confirmoAcceso?: boolean) => corregirGasto(sql, e.dg, suc[0].codigo, {
+      concepto: "Solicitud ficticia para corregir", categoria, importe: "80", proveedor: "Proveedor corregido", nota: "",
+      clave: c, version, motivo: "Se eligió mal la subcuenta", confirmoAcceso }, PRUEBAS);
+    // De restringida a no restringida: Administración gana acceso, con la advertencia del historial.
+    const a = await pedir(e.c_sueldos);
+    expect(await detalleGasto(sql, e.adm, suc[0].codigo, a)).toBeNull();
+    expect(await corregir(a, 1, e.c_jabon)).toEqual({ ok: false, error: "confirmar_acceso", ganan: expect.arrayContaining(["Administración RX"]) });
+    expect(await detalleGasto(sql, e.adm, suc[0].codigo, a)).toBeNull();
+    expect(await corregir(a, 1, e.c_jabon, true)).toEqual({ ok: true });
+    // Ya no se acumula la versión anterior; quien ganó acceso ve también el historial (la versión 1).
+    const d = (await detalleGasto(sql, e.adm, suc[0].codigo, a))!;
+    expect(d.versiones.map((v) => v.version)).toEqual([1, 2]);
+    // De no restringida a restringida: pierde acceso; no hace falta confirmar (no amplía).
+    const b = await pedir(e.c_jabon);
+    expect(await corregir(b, 1, e.c_sueldos)).toEqual({ ok: true });
+    expect(await detalleGasto(sql, e.adm, suc[0].codigo, b)).toBeNull();
   });
 
   it("«Pendientes de clasificación y revisión»: «Otros · por clasificar» y «Cambio en lo comprado»; reclasificar no resuelve la revisión", async () => {

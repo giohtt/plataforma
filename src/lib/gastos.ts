@@ -47,7 +47,7 @@ export type ErrorGasto =
   | "restringido_pendiente" | "periodo" | "periodo_requerido"
   | "desglose" | "desglose_falta" | "desglose_suma" | "desglose_confirmar" | "desglose_restringida" | "desglose_mezcla" | "desglose_aparte"
   | "excedente_varias_partidas" | "revision_cambio"
-  | "desglose_excedente" | "desglose_por_clasificar" | "declarado" | "clasificacion" | "ya_clasificado" | "motivo_aclaracion" | "pregunta" | "pregunta_restringida" | "partidas" | "varias_bloqueadas";
+  | "desglose_excedente" | "desglose_por_clasificar" | "declarado" | "clasificacion" | "ya_clasificado" | "motivo_aclaracion" | "pregunta" | "pregunta_restringida" | "partidas" | "varias_bloqueadas" | "confirmar_acceso";
 
 
 
@@ -255,10 +255,11 @@ export function errorDeDesglose(e: unknown): ErrorGasto | null {
  */
 export async function desgloseDelExcedente(tx: Tx, gastoId: string, version: number): Promise<DesgloseListo> {
   const lineas = await tx<{ categoria: string | null; declarada: boolean; excedente: string; desde: string | null; hasta: string | null }[]>`
-    select coalesce(l.categoria, c.categoria) as categoria, l.descripcion is not null as declarada, l.excedente::text as excedente,
-           to_char(coalesce(l.periodo_desde, c.periodo_desde), 'YYYY-MM-DD') as desde, to_char(coalesce(l.periodo_hasta, c.periodo_hasta), 'YYYY-MM-DD') as hasta
+    -- Con la clasificación vigente de cada parte del excedente (también si se reclasificó antes de pagarlo; 22 dic 2026, 11:42).
+    select e.categoria, l.descripcion is not null or e.reclasificada as declarada, l.excedente::text as excedente,
+           to_char(e.periodo_desde, 'YYYY-MM-DD') as desde, to_char(e.periodo_hasta, 'YYYY-MM-DD') as hasta
     from anticipo_comprobado k join linea_comprobada l on l.anticipo_id = k.anticipo_id
-    left join clasificacion_linea c on c.anticipo_id = l.anticipo_id and c.orden = l.orden
+    cross join lateral excedente_al(l.anticipo_id, l.orden, 'infinity') e
     where k.excedente_gasto_id = ${gastoId} and l.excedente > 0 order by l.orden`;
   if (!lineas.length) return { modo: "unica_partida", lineas: [] };
   if (lineas.some((l) => !l.categoria)) return { modo: "por_clasificar", lineas: [] };
@@ -579,15 +580,39 @@ export type DetalleGasto = {
 export type PartidaSolicitada = { orden: number; categoria: string; importe: string; codigo: string; ruta: string; periodo: Periodo | null };
 export type LineaPagada = { codigo: string; ruta: string; importe: string; periodo: Periodo | null; nueva: boolean; solicitado: string | null; reclasificada: boolean };
 /** Reclasificación de Dirección (22 dic 2026): de qué subcuenta a cuál, con el mismo importe y su motivo. */
-export type Reclasificacion = { en: Date; por: string; antes: string; despues: string; importe: string; motivo: string };
+export type Reclasificacion = { en: Date; por: string; parte: "pago" | "excedente"; antes: string; despues: string; importe: string; motivo: string };
+
+/** Quién puede consultar hoy el egreso, entre quienes lo consultan en sus sucursales o participaron en él. */
+export async function consultan(tx: Sql | Tx, gastoId: string): Promise<{ id: string; nombre: string }[]> {
+  return tx<{ id: string; nombre: string }[]>`
+    with g as (select * from gasto where id = ${gastoId})
+    select u.id, u.nombre from usuario u, g
+    where egreso_visible(u.id, g.id)
+      and (exists (select 1 from perfiles_en_sucursal(u.id, g.sucursal_id)) or exists (select 1 from perfiles_en_sucursal(u.id, g.sucursal_paga_id))
+           or u.id in (select v.registrada_por from gasto_version v where v.gasto_id = g.id
+                       union select p.pagado_por from pago_gasto p where p.gasto_id = g.id
+                       union select p.registrado_por from pago_gasto p where p.gasto_id = g.id
+                       union select a.recibe from anticipo_gasto a where a.gasto_id = g.id))
+    order by u.nombre, u.id`;
+}
 
 export async function reclasificacionesDe(db: Sql | Tx, gastoId: string): Promise<Reclasificacion[]> {
-  return db<Reclasificacion[]>`
-    select r.en, u.nombre as por, r.antes_codigo || ' · ' || r.antes_ruta as antes,
+  const xs = await db<(Reclasificacion & { orden: number })[]>`
+    select r.en, u.nombre as por, 'pago' as parte, r.antes_codigo || ' · ' || r.antes_ruta as antes,
            r.codigo || ' · ' || r.ruta || coalesce(' · periodo ' || to_char(r.periodo_desde, 'YYYY-MM-DD') || ' a ' || to_char(r.periodo_hasta, 'YYYY-MM-DD'), '') as despues,
-           x.importe::text as importe, r.motivo
+           x.importe::text as importe, r.motivo, r.orden
     from reclasificacion_partida r join pago_gasto p on p.id = r.pago_id join pago_partida x on x.pago_id = r.pago_id and x.orden = r.orden
-    join usuario u on u.id = r.por where p.gasto_id = ${gastoId} order by r.en, r.orden`;
+    join usuario u on u.id = r.por where p.gasto_id = ${gastoId}
+    union all
+    -- Parte del excedente de lo declarado (antes de registrar su pago): en el gasto original y en el excedente.
+    select r.en, u.nombre, 'excedente', r.antes_codigo || ' · ' || r.antes_ruta,
+           r.codigo || ' · ' || r.ruta || coalesce(' · periodo ' || to_char(r.periodo_desde, 'YYYY-MM-DD') || ' a ' || to_char(r.periodo_hasta, 'YYYY-MM-DD'), ''),
+           l.excedente::text, r.motivo, r.orden
+    from reclasificacion_excedente r join anticipo_comprobado k on k.anticipo_id = r.anticipo_id
+    join anticipo_gasto a on a.id = k.anticipo_id join linea_comprobada l on l.anticipo_id = r.anticipo_id and l.orden = r.orden
+    join usuario u on u.id = r.por where a.gasto_id = ${gastoId} or k.excedente_gasto_id = ${gastoId}
+    order by en, parte desc, orden`;
+  return xs.map(({ orden: _o, ...x }) => x);
 }
 export type LineaCompra = { orden: number; descripcion: string | null; importe: string; excedente: string; codigo: string | null; ruta: string | null;
                             periodo: Periodo | null; clasificada: { por: string; en: Date } | null };
@@ -1383,23 +1408,32 @@ function solicitarEnTransaccion(sql: Sql, usuarioId: string, codigo: string, d: 
 }
 
 /** Corrección de quien solicitó: una versión nueva con motivo; las anteriores se conservan. */
+/**
+ * Corrección que amplía quién puede consultar la solicitud (22 dic 2026, 11:42): el acceso lo da la versión vigente, sin
+ * acumular las anteriores, así que se advierte quién gana acceso —que también verá el historial y lo antes restringido— y
+ * se exige confirmación expresa. Sin ella no se guarda.
+ */
+class CorreccionSinConfirmar extends Error {
+  constructor(readonly ganan: string[]) { super("confirmar acceso"); }
+}
 export async function corregirGasto(
   sql: Sql, usuarioId: string, codigo: string,
-  d: CamposGasto & { clave: string; version: number; motivo: string },
+  d: CamposGasto & { clave: string; version: number; motivo: string; confirmoAcceso?: boolean },
   { entorno }: { entorno: Entorno },
-): Promise<{ ok: true } | { ok: false; error: ErrorGasto }> {
+): Promise<{ ok: true } | { ok: false; error: ErrorGasto; ganan?: string[] }> {
   if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
   if (!CODIGO.test(codigo) || !CLAVE.test(d.clave)) return { ok: false, error: "no_encontrada" };
   try {
     return await corregirEnTransaccion(sql, usuarioId, codigo, d);
   } catch (e) {
+    if (e instanceof CorreccionSinConfirmar) return { ok: false, error: "confirmar_acceso", ganan: e.ganan };
     const x = errorDeDesglose(e);
     if (x) return { ok: false, error: x === "desglose_mezcla" || x === "desglose_aparte" || x === "varias_bloqueadas" || x === "periodo_requerido" ? x : "categoria" };
     throw e;
   }
 }
 
-function corregirEnTransaccion(sql: Sql, usuarioId: string, codigo: string, d: CamposGasto & { clave: string; version: number; motivo: string }) {
+function corregirEnTransaccion(sql: Sql, usuarioId: string, codigo: string, d: CamposGasto & { clave: string; version: number; motivo: string; confirmoAcceso?: boolean }) {
   return sql.begin(async (tx) => {
     const s = await sucursalDe(tx, usuarioId, codigo);
     if (!s) return { ok: false as const, error: "no_encontrada" as const };
@@ -1428,9 +1462,12 @@ function corregirEnTransaccion(sql: Sql, usuarioId: string, codigo: string, d: C
     if (v.v.concepto === u.concepto && v.v.categoria === u.categoria && v.v.importe === u.importe && v.v.proveedor === u.proveedor && v.v.nota === u.nota && antes === ahora) {
       return { ok: false as const, error: "sin_cambio" as const };
     }
+    const antesAcceso = await consultan(tx, g.id);
     await tx`insert into gasto_version (gasto_id, version, concepto, categoria, importe, proveedor, nota, motivo, registrada_por)
              values (${g.id}, ${u.version + 1}, ${v.v.concepto}, ${v.v.categoria}, ${v.v.importe}, ${v.v.proveedor}, ${v.v.nota}, ${motivo}, ${usuarioId})`;
     await guardarPartidas(tx, g.id, u.version + 1, v.v);
+    const ganan = (await consultan(tx, g.id)).filter((x) => !antesAcceso.some((y) => y.id === x.id)).map((x) => x.nombre);
+    if (ganan.length && !d.confirmoAcceso) throw new CorreccionSinConfirmar(ganan);
     return { ok: true as const };
   });
 }

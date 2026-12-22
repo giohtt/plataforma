@@ -370,11 +370,11 @@ export async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio:
            (select x.ruta from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as ruta,
            -- Con el desglose de la compra, su parte del excedente (clasificada al corte); si no, su partida.
            case when exists (select 1 from linea_comprobada l where l.anticipo_id = k.anticipo_id) then
-             (select json_agg(json_build_object('codigo', coalesce(l.codigo, cl.codigo), 'nombre', coalesce(l.nombre, cl.nombre), 'ruta', coalesce(l.ruta, cl.ruta),
-                                                'importe', l.excedente::text, 'nueva', false,
-                                                'periodo', case when coalesce(l.periodo_desde, cl.periodo_desde) is not null then json_build_object('desde', to_char(coalesce(l.periodo_desde, cl.periodo_desde), 'YYYY-MM-DD'), 'hasta', to_char(coalesce(l.periodo_hasta, cl.periodo_hasta), 'YYYY-MM-DD')) end)
+             (select json_agg(json_build_object('orden', l.orden, 'codigo', e.codigo, 'nombre', e.nombre, 'ruta', e.ruta,
+                                                'importe', l.excedente::text, 'nueva', false, 'reclasificada', e.reclasificada,
+                                                'periodo', case when e.periodo_desde is not null then json_build_object('desde', to_char(e.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(e.periodo_hasta, 'YYYY-MM-DD')) end)
                               order by l.orden)
-              from linea_comprobada l left join clasificacion_linea cl on cl.anticipo_id = l.anticipo_id and cl.orden = l.orden and cl.en <= ${c}::text::timestamptz
+              from linea_comprobada l cross join lateral excedente_al(l.anticipo_id, l.orden, ${c}::text::timestamptz) e
               where l.anticipo_id = k.anticipo_id and l.excedente > 0)
            else
              (select json_agg(json_build_object('codigo', x.codigo, 'nombre', x.nombre, 'ruta', x.ruta, 'importe', x.importe::text, 'nueva', false,
@@ -385,11 +385,11 @@ export async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio:
            exists (select 1 from linea_comprobada l left join clasificacion_linea cl on cl.anticipo_id = l.anticipo_id and cl.orden = l.orden and cl.en <= ${c}::text::timestamptz
                    where l.anticipo_id = k.anticipo_id and l.categoria is null and cl.categoria is null) as "porClasificar",
            case when exists (select 1 from linea_comprobada l where l.anticipo_id = k.anticipo_id) then
-             (select json_agg(json_build_object('orden', l.orden, 'codigo', coalesce(l.codigo, cl.codigo), 'nombre', coalesce(l.nombre, cl.nombre), 'ruta', coalesce(l.ruta, cl.ruta),
-                                                'importe', l.excedente::text, 'nueva', false,
-                                                'periodo', case when coalesce(l.periodo_desde, cl.periodo_desde) is not null then json_build_object('desde', to_char(coalesce(l.periodo_desde, cl.periodo_desde), 'YYYY-MM-DD'), 'hasta', to_char(coalesce(l.periodo_hasta, cl.periodo_hasta), 'YYYY-MM-DD')) end)
+             (select json_agg(json_build_object('orden', l.orden, 'codigo', e.codigo, 'nombre', e.nombre, 'ruta', e.ruta,
+                                                'importe', l.excedente::text, 'nueva', false, 'reclasificada', e.reclasificada,
+                                                'periodo', case when e.periodo_desde is not null then json_build_object('desde', to_char(e.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(e.periodo_hasta, 'YYYY-MM-DD')) end)
                               order by l.orden)
-              from linea_comprobada l left join clasificacion_linea cl on cl.anticipo_id = l.anticipo_id and cl.orden = l.orden
+              from linea_comprobada l cross join lateral excedente_al(l.anticipo_id, l.orden, 'infinity') e
               where l.anticipo_id = k.anticipo_id and l.excedente > 0)
            else
              (select json_agg(json_build_object('orden', x.orden, 'codigo', x.codigo, 'nombre', x.nombre, 'ruta', x.ruta, 'importe', x.importe::text, 'nueva', false,
@@ -719,6 +719,13 @@ async function historial(tx: Tx, usuarioId: string, claves: string[], corte: Dat
                             || ' · mismo importe · «' || r.motivo || '»', u.nombre, x.importe::text, 17 as o
       from g join pago_gasto p on p.gasto_id = g.id join reclasificacion_partida r on r.pago_id = p.id
       join pago_partida x on x.pago_id = r.pago_id and x.orden = r.orden join usuario u on u.id = r.por
+      union all
+      select g.clave, r.en, 'Reclasificó la parte del excedente de «' || coalesce(l.descripcion, l.codigo) || '»: ' || r.antes_codigo || ' · ' || r.antes_ruta || ' → ' || r.codigo || ' · ' || r.ruta
+                            || coalesce(' · periodo ' || to_char(r.periodo_desde, 'YYYY-MM-DD') || ' a ' || to_char(r.periodo_hasta, 'YYYY-MM-DD'), '')
+                            || ' · mismo importe · «' || r.motivo || '»', u.nombre, l.excedente::text, 17 as o
+      from g join anticipo_comprobado k on k.excedente_gasto_id = g.id or k.anticipo_id in (select a.id from anticipo_gasto a where a.gasto_id = g.id)
+      join reclasificacion_excedente r on r.anticipo_id = k.anticipo_id
+      join linea_comprobada l on l.anticipo_id = r.anticipo_id and l.orden = r.orden join usuario u on u.id = r.por
       union all
       select g.clave, q.en, 'Pregunta a quien lo declaró · «' || q.pregunta || '»', u.nombre, null, 18 as o
       from g join anticipo_gasto a on a.gasto_id = g.id join pregunta_desglose q on q.anticipo_id = a.id join usuario u on u.id = q.por
