@@ -261,7 +261,7 @@ function porSubcuenta(filas: FilaGasto[]): Renglon[] {
 }
 
 /** Sucursales donde consulta gastos. */
-async function sucursalesGastos(tx: Tx | Sql, usuarioId: string) {
+export async function sucursalesGastos(tx: Tx | Sql, usuarioId: string) {
   return tx<{ id: string; codigo: string; nombre: string; descargar: boolean }[]>`
     select id, codigo, nombre, tiene_permiso(${usuarioId}, 'reporte.gastos_descargar', id) as descargar
     from sucursal where tiene_permiso(${usuarioId}, 'gasto.consultar', id) order by nombre`;
@@ -273,7 +273,7 @@ const ZONA = "America/Mexico_City";
  * hasta ahora, aunque pase el fin del periodo; por omisión, ahora. Acepta fecha y hora ISO o «AAAA-MM-DDTHH:MM» en la
  * hora de la sucursal (como lo manda el formulario).
  */
-async function ventanaGastos(tx: Tx, filtros: { desde?: string; hasta?: string; corte?: string }) {
+export async function ventanaGastos(tx: Tx, filtros: { desde?: string; hasta?: string; corte?: string }) {
   const [{ ahora, hoy }] = await tx<{ ahora: Date; hoy: string }[]>`select now() as ahora, (now() at time zone ${ZONA})::date::text as hoy`;
   let p = periodo(filtros.desde, filtros.hasta, hoy);
   if (p.desde > hoy) p = { ...periodo(undefined, undefined, hoy), invalido: true };
@@ -288,7 +288,7 @@ async function ventanaGastos(tx: Tx, filtros: { desde?: string; hasta?: string; 
   return { p, inicio, fin, corte: valido ? pedido! : ahora, corteInvalido: !!c && !valido, ahora };
 }
 
-async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, fin: Date, corte: Date, desde: string, hasta: string): Promise<Omit<ReporteGastos, "sucursales" | "codigo" | "desde" | "hasta" | "periodoInvalido" | "corte" | "corteInvalido" | "inicio" | "generadoEn" | "descargables">> {
+export async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio: Date, fin: Date, corte: Date, desde: string, hasta: string): Promise<Omit<ReporteGastos, "sucursales" | "codigo" | "desde" | "hasta" | "periodoInvalido" | "corte" | "corteInvalido" | "inicio" | "generadoEn" | "descargables">> {
   const c = hastaElCorte(corte);
   const filasBd = await tx<(Omit<FilaGasto, "grupo" | "pendientes" | "revisado" | "anticipo"> & { anticipoEntregado: Date | null; anticipoComprobado: Date | null })[]>`
     select g.id, g.clave, b.codigo, v.concepto, nombre_subcuenta_al(v.categoria, v.en) as categoria, b.nombre as beneficiada, pa.nombre as paga, g.sucursal_paga_id <> g.sucursal_id as "pagaOtra",

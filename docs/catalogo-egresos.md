@@ -347,6 +347,17 @@ Comprobado con una prueba automática que carga, en una base temporal vacía, la
 - **Sitio de pruebas:** las migraciones solo crean el grupo 00 de categorías de prueba. La revisión del 8 dic se hizo sin guardar, precisamente para no ocupar códigos; su constancia está arriba («No se guardó nada»). Las pruebas automáticas usan bases propias, locales y de GitHub, que se crean y se borran en cada corrida; nunca escriben en la base del sitio.
 - La carga del catálogo real y la preparación de la base de producción siguen pendientes de revisión.
 
+## Reporte por tipo, grupo, cuenta y subcuenta (PR 7; reglas acordadas el 21 dic 2026, 18:23)
+
+Pantalla «Gastos por tipo, grupo, cuenta y subcuenta» (`/reportes/gastos/catalogo`, enlazada desde el reporte de gastos). Usa las mismas filas, periodo (fecha del pago al proveedor), corte y acceso que el reporte de gastos; lo no pagado sigue en «Aparte».
+
+- **Sin movimiento (acordado):** por omisión solo aparece lo que tuvo gasto. La opción «Mostrar también cuentas sin movimiento» agrega, en ceros, las subcuentas que existían al corte, respetando sucursales consultadas y acceso restringido (sin acceso tampoco aparecen en ceros). Excel y PDF conservan la opción.
+- **Comparación entre sucursales (acordado):** una, varias o todas; una columna por sucursal más el total. El PDF va en bloques de 5 sucursales identificados («sucursales 1 a 5 de N: …»); el total y el número de gastos solo en el último bloque. Las descargas incluyen solo sucursales con «Descargar el reporte de gastos» y anotan las excluidas; si ninguna lo tiene, no se descarga.
+- **Renombres (acordado):** se agrupa por código. La vista por omisión, «Clasificación con que se registró (histórica)», muestra los nombres con que se registraron los importes incluidos y marca «cambió de nombre» si son varios; el detalle por partida conserva el nombre y la ruta de cada una. Un renombre posterior al corte no cambia esa vista ni sus archivos. Los nombres actuales solo aparecen en «Con la clasificación de hoy», vista identificada como distinta.
+- **Subtotales (acordado):** cada nivel agrupa lo de abajo y no se suma con otros; el total general sale una sola vez de las partidas y coincide con el reporte de gastos. Un gasto con varias partidas aparece en cada subcuenta y cuenta una vez en cada nivel superior y en el total. Lo declarado sin catálogo va en su propio renglón «Por clasificar».
+- **Descargas:** quedan registradas (contenido `catalogo_historica` o `catalogo_hoy`, migración 0079). Bloqueadas en producción.
+- **Pruebas:** `tests/integracion/reporte-catalogo.test.ts` (niveles y total, acceso restringido, sin movimiento con corte, renombre antes y después del corte en pantalla, Excel y PDF, sucursales con y sin permiso de descarga, bloques del PDF) y `tests/e2e/reporte-catalogo.spec.ts`. Solo datos ficticios.
+
 ## 10. Falta decidir antes de cargar el catálogo real
 
 Resueltos el 7 dic a las 12:20: remuneraciones en efectivo, otras cuentas restringidas, subcuentas con periodo, desglose al pagar el mismo importe, cambios al pagar, y conservar por ahora los nombres de mercancía (60.01) e impuestos (70.01), sin cálculos contables ni fiscales.

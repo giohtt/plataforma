@@ -20,11 +20,11 @@ const dinero = (v: string) => formatoPesos.format(Number(v));
 const LUGAR: Record<string, string> = { bolsa_visitas: "Bolsa de visitas", cajon_mensualidades: "Cajón de mensualidades" };
 const ORIGEN_REEMBOLSO: Record<string, string> = { ...LUGAR, transferencia: "Transferencia" };
 
-type Celda = string | { importe: string } | { n: number } | null;
-type Columna = { titulo: string; ancho: number; pdf: number; derecha?: boolean };
-type Fila = { celdas: Celda[]; negrita?: boolean };
-type Tabla = { titulo: string; columnas: Columna[]; filas: Fila[]; nota?: string };
-type Hoja = { nombre: string; tablas: Tabla[] };
+export type Celda = string | { importe: string } | { n: number } | null;
+export type Columna = { titulo: string; ancho: number; pdf: number; derecha?: boolean };
+export type Fila = { celdas: Celda[]; negrita?: boolean };
+export type Tabla = { titulo: string; columnas: Columna[]; filas: Fila[]; nota?: string };
+export type Hoja = { nombre: string; tablas: Tabla[] };
 
 const c$ = (v: string): Celda => ({ importe: v });
 
@@ -162,9 +162,14 @@ export function nombreArchivoGastos(a: ArchivoGastos) {
 const FORMATO_PESOS = '"$"#,##0.00;-"$"#,##0.00';
 
 export async function excelGastos(a: ArchivoGastos): Promise<Buffer> {
+  return excelDeHojas(hojas(a), notas(a));
+}
+
+/** Escribe hojas y notas en un libro de Excel (lo comparten los reportes de gastos). */
+export async function excelDeHojas(lista: Hoja[], notasDelArchivo: [string, string][]): Promise<Buffer> {
   const libro = new ExcelJS.Workbook();
   libro.creator = "Fitnessland · entorno de pruebas";
-  for (const h of hojas(a)) {
+  for (const h of lista) {
     const hoja = libro.addWorksheet(h.nombre, { pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
     const anchos: number[] = [];
     for (const t of h.tablas) t.columnas.forEach((c, i) => { anchos[i] = Math.max(anchos[i] ?? 0, c.ancho); });
@@ -195,7 +200,7 @@ export async function excelGastos(a: ArchivoGastos): Promise<Buffer> {
   const n = libro.addWorksheet("Notas");
   n.columns = [{ width: 28 }, { width: 110 }];
   n.addRow(["Concepto", "Valor"]).font = { bold: true };
-  for (const [k, v] of notas(a)) n.addRow([k, v]).alignment = { wrapText: true, vertical: "top" };
+  for (const [k, v] of notasDelArchivo) n.addRow([k, v]).alignment = { wrapText: true, vertical: "top" };
   return Buffer.from(await libro.xlsx.writeBuffer());
 }
 
@@ -207,8 +212,17 @@ const textoCelda = (x: Celda) => (x === null ? "" : typeof x === "string" ? x : 
 
 export async function pdfGastos(a: ArchivoGastos): Promise<Buffer> {
   const r: ReporteGastos = a.reporte;
+  return pdfDeHojas({
+    titulo: `Gastos · ${r.codigo === null ? "todas las sucursales que consultas" : r.sucursales.find((s) => s.codigo === r.codigo)?.nombre ?? r.codigo}`,
+    subtitulo: `${dia(r.desde)} al ${dia(r.hasta)} (por la fecha del pago al proveedor) · corte ${fechaHora(r.corte)} (lo registrado hasta entonces)${a.excluidas.length ? ` · no incluidas por permiso: ${a.excluidas.join(", ")}` : ""} · Descargado por ${a.por} el ${fechaHora(a.en)} · ${a.contenido === "detalle" ? "con detalle" : "resumen"} · Solo datos ficticios`,
+    hojas: hojas(a), notas: notas(a).slice(-2), pie: "gastos",
+  });
+}
+
+/** Escribe hojas en un PDF horizontal (lo comparten los reportes de gastos). */
+export async function pdfDeHojas(o: { titulo: string; subtitulo: string; hojas: Hoja[]; notas: [string, string][]; pie: string }): Promise<Buffer> {
   const doc = await PDFDocument.create();
-  doc.setTitle("Gastos · Solo datos ficticios");
+  doc.setTitle(`${o.titulo} · Solo datos ficticios`);
   const normal = await doc.embedFont(StandardFonts.Helvetica);
   const negrita = await doc.embedFont(StandardFonts.HelveticaBold);
   const [ancho, alto] = [792, 612];
@@ -272,16 +286,16 @@ export async function pdfGastos(a: ArchivoGastos): Promise<Buffer> {
     for (const f of t.filas) fila(indices.map((i) => textoCelda(f.celdas[i])), f.negrita ? negrita : normal);
     if (t.nota) { y -= 3; escribir(t.nota, normal, 7.5, gris); }
   };
-  escribir(`Gastos · ${r.codigo === null ? "todas las sucursales que consultas" : r.sucursales.find((s) => s.codigo === r.codigo)?.nombre ?? r.codigo}`, negrita, 16);
-  escribir(`${dia(r.desde)} al ${dia(r.hasta)} (por la fecha del pago al proveedor) · corte ${fechaHora(r.corte)} (lo registrado hasta entonces)${a.excluidas.length ? ` · no incluidas por permiso: ${a.excluidas.join(", ")}` : ""} · Descargado por ${a.por} el ${fechaHora(a.en)} · ${a.contenido === "detalle" ? "con detalle" : "resumen"} · Solo datos ficticios`, normal, 8.5, gris);
-  for (const [i, h] of hojas(a).entries()) {
+  escribir(o.titulo, negrita, 16);
+  escribir(o.subtitulo, normal, 8.5, gris);
+  for (const [i, h] of o.hojas.entries()) {
     if (i > 0) nueva();
     escribir(h.nombre, negrita, 13);
     for (const t of h.tablas) tabla(t);
   }
   y -= 10;
-  for (const [k, v] of notas(a).slice(-2)) escribir(`${k}: ${v}`, normal, 7.5, gris);
+  for (const [k, v] of o.notas) escribir(`${k}: ${v}`, normal, 7.5, gris);
   const paginas = doc.getPages();
-  paginas.forEach((pg, i) => pg.drawText(seguro(`Solo datos ficticios · gastos · página ${i + 1} de ${paginas.length}`), { x: margen, y: 18, size: 7.5, font: normal, color: rgb(0.45, 0.48, 0.52) }));
+  paginas.forEach((pg, i) => pg.drawText(seguro(`Solo datos ficticios · ${o.pie} · página ${i + 1} de ${paginas.length}`), { x: margen, y: 18, size: 7.5, font: normal, color: rgb(0.45, 0.48, 0.52) }));
   return Buffer.from(await doc.save());
 }
