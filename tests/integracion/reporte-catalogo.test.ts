@@ -240,4 +240,33 @@ describe.skipIf(!URL_ADMIN)("reporte por catálogo", () => {
     expect(pdf).toContain(NOTA_CONTEO_CATALOGO);
     expect(pdf).toContain(`$${Number(r.total.total).toLocaleString("en-US", { minimumFractionDigits: 2 })}`);
   });
+
+  it("Excel y PDF conservan «Mostrar también cuentas sin movimiento» y respetan acceso restringido aun en ceros", async () => {
+    const codigosEn = async (u: string, sinMovimiento: boolean) => {
+      const d = await prepararDescargaCatalogo(sql, u, { sucursales: [suc[0].codigo], desde: hoy(), hasta: hoy(), sinMovimiento, formato: "xlsx" }, PRUEBAS);
+      if (!d.ok) throw new Error(d.error);
+      expect(d.archivo.reporte.sinMovimiento).toBe(sinMovimiento);
+      const libro = new (await import("exceljs")).default.Workbook();
+      await libro.xlsx.load((await excelCatalogo(d.archivo)) as unknown as ArrayBuffer);
+      const codigos: string[] = [];
+      libro.getWorksheet("Por catálogo")!.eachRow((f) => codigos.push(String((f.values as unknown[])[2] ?? "")));
+      return { codigos, pdf: textoPdf(await pdfCatalogo({ ...d.archivo, formato: "pdf" })), pantalla: (await reporte(u, [suc[0].codigo], { sinMovimiento }))! };
+    };
+    // Una subcuenta restringida sin gastos: solo la ve en ceros quien tiene acceso.
+    const sinGastos = await catalogo({ accion: "crear_subcuenta", destino: e.rem, nombre: "Aguinaldo ficticio" });
+    const sin = await codigosEn(e.adm, false);
+    expect(sin.codigos).not.toContain(e.sinUso);
+    const con = await codigosEn(e.adm, true);
+    for (const t of [con.codigos.join(" "), con.pdf]) expect(t).toContain(e.sinUso);
+    for (const c of [e.rem, e.sueldos, sinGastos]) {
+      expect(con.codigos).not.toContain(c);
+      expect(con.pdf).not.toContain(c);
+      expect(buscar(con.pantalla, c)).toBeUndefined();
+    }
+    const dg = await codigosEn(e.dg, true);
+    for (const c of [e.rem, e.sueldos, sinGastos, e.sinUso]) expect(dg.codigos).toContain(c);
+    expect(buscar(dg.pantalla, sinGastos)).toMatchObject({ total: "0.00", gastos: 0 });
+    // La opción no cambia el total.
+    expect(con.pantalla.total).toEqual(sin.pantalla.total);
+  });
 });
