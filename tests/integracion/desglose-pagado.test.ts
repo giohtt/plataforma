@@ -157,6 +157,20 @@ describe.skipIf(!URL_ADMIN)("desglose real de lo pagado", () => {
     // Con la variación de cada partida respecto de lo solicitado (21 dic 2026, 10:31).
     expect(clasificacion(f)).toMatch(/Utensilios ficticios: \$480\.00 \(solicitado \$500\.00; −\$20\.00\); .*Hojas ficticias: \$270\.00 \(solicitado \$300\.00; −\$30\.00\)$/);
     expect(f.pendientes).not.toContain(CAMBIO_POR_REVISAR);
+    // Historial (21 dic 2026, 17:55): «Pago registrado» con el desglose real (código, nombre histórico e importe); un pago
+    // de una sola partida queda como antes. Con un corte anterior al pago no hay evento.
+    const d0 = await prepararDescargaGastos(sql, e.dg, { codigo: e.codigo, desde: hoy(), hasta: hoy(), formato: "xlsx", contenido: "detalle" }, PRUEBAS);
+    if (!d0.ok) throw new Error(d0.error);
+    const [lim, pap] = (await sql<{ codigo: string }[]>`select codigo from categoria_gasto where clave in (${e.limpieza}, ${e.papeleria}) order by codigo`).map((x) => x.codigo);
+    const pago = d0.archivo.historial!.filter((h) => h.clave === c && h.evento.startsWith("Pago registrado"));
+    expect(pago).toHaveLength(1);
+    expect(pago[0].evento).toMatch(new RegExp(`· desglose real: ${lim} Utensilios ficticios \\$480\\.00; ${pap} Hojas ficticias \\$270\\.00$`));
+    const unica = (await sql<{ clave: string }[]>`select g.clave from gasto g join pago_gasto p on p.gasto_id = g.id where p.desglose = 'unica_partida' and g.sucursal_id = ${e.s} limit 1`)[0];
+    if (unica) expect(d0.archivo.historial!.find((h) => h.clave === unica.clave && h.evento.startsWith("Pago registrado"))!.evento).not.toContain("desglose real");
+    const antesDelPago = await prepararDescargaGastos(sql, e.dg, { codigo: e.codigo, desde: hoy(), hasta: hoy(), formato: "xlsx", contenido: "detalle",
+      corte: (await sql<{ t: string }[]>`select (p.en - interval '1 second')::text as t from pago_gasto p join gasto g on g.id = p.gasto_id where g.clave = ${c}`)[0].t }, PRUEBAS);
+    if (!antesDelPago.ok) throw new Error(antesDelPago.error);
+    expect(antesDelPago.archivo.historial!.some((h) => h.clave === c && h.evento.startsWith("Pago registrado"))).toBe(false);
   });
 
   it("subcuenta que no estaba en lo solicitado: «Cambio en lo comprado · por revisar»; lo revisa quien tiene acceso y facultad, nunca quien pagó", async () => {

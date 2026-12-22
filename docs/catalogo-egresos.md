@@ -260,7 +260,7 @@ Marcar y desmarcar piden motivo y quedan en el historial; desmarcar exige ademá
 - La pantalla ofrece «Dividir en varias subcuentas» solo cuando la plataforma habilita varias partidas; mientras exista el bloqueo, la base las rechaza con un aviso.
 - Prueba del circuito completo (solicitud, corrección, autorización, pago, anticipo con excedente, gasto ya pagado y reportes), con acceso restringido e importes únicos; el desbloqueo va en su propio PR, al final.
 
-**Programado (PR 6, desbloqueo, abierto para revisión; migración 0078):** habilita varias partidas por solicitud, una vez comprobado el circuito completo. Las partidas de una versión registrada no se agregan, modifican ni borran: solo se registran junto con su versión (0078), y desde 0074 no se modifican ni se borran. Una corrección crea otra versión con sus partidas y conserva la anterior. Comprobado con una prueba (agregar a la versión vigente y a una anterior, modificar importe o subcuenta, borrar y vaciar la tabla: todo rechazado). Prueba de navegador del circuito desde las pantallas.
+**Unido (PR 6, desbloqueo, #118; migración 0078):** habilita varias partidas por solicitud, una vez comprobado el circuito completo. Las partidas de una versión registrada no se agregan, modifican ni borran: solo se registran junto con su versión (0078), y desde 0074 no se modifican ni se borran. Una corrección crea otra versión con sus partidas y conserva la anterior. Comprobado con una prueba (agregar a la versión vigente y a una anterior, modificar importe o subcuenta, borrar y vaciar la tabla: todo rechazado). Prueba de navegador del circuito desde las pantallas.
 
 **Se conserva como hoy:**
 - Si se pagó más, el excedente sigue su regla actual: otra solicitud de la misma compra, autorizada aparte.
@@ -310,6 +310,22 @@ Más adelante, cada subcuenta podría vincularse a una o varias cuentas del cat�
   - Recepción, Encargado, Dirección de una sola sucursal y Administración con alcance general **no pueden modificarlo**: el servidor rechaza la vista previa y la confirmación directa, y la base rechaza el registro aunque se salte la pantalla.
 
 **Pendiente menor:** en la fila del grupo 00 se repite «Categorías de prueba · Categorías de prueba» (nombre y tipo). Se corrige junto con el próximo cambio de esa pantalla.
+
+## Revisión guiada de varias partidas en el sitio de pruebas (21 dic 2026, 16:27–17:49) — comprobada
+
+Desde «Dirección (prueba)», en Tenango y solo con categorías de prueba; sin cambiar permisos ni cargar el catálogo real.
+
+1. **Solicitud TEN-G6** «Insumos ficticios de limpieza y papelería», con «Dividir en varias subcuentas»: Limpieza (de prueba) $500 y Papelería (de prueba) $300; importe $800.00 (suma), con código y ruta de cada partida. Una línea vacía de más no se guardó.
+2. **Autorización** por Dirección (prueba), con lo propio en ambas sucursales; su cuenta ya tenía la facultad.
+3. **Pago** por transferencia de $750, importe distinto: sin propuesta ni confirmación; desglose capturado Limpieza $450 (solicitado $500; −$50) y Papelería $300; sin «Cambio en lo comprado».
+4. **Reporte** al corte 21 dic 2026, 5:36 p.m.: pantalla, Excel y PDF con 1 gasto y $750.00 una sola vez; por categoría Limpieza $450 y Papelería $300; TEN-G6 fuera de «Aparte»; historial con solicitud ($800), autorización y pago ($750).
+5. «Autorización previa no comprobada · por revisar» en TEN-G6 sale de la regla ya acordada para transferencias del mismo día sin hora declarada; no de las partidas.
+
+**Ajustes aprobados en esa revisión (21 dic 2026, 17:55; PR abierto para revisión):**
+- Con varias partidas, la fila «Categoría» del detalle dice «Varias partidas (ver desglose: …)»; el desglose separa «lo que se pidió» de «lo que se pagó».
+- Al pagar: botón «Agregar una subcuenta que no estaba en lo solicitado» (queda por revisar sin marcar nada más) y casilla «Cambió lo comprado dentro de las subcuentas solicitadas». Una diferencia de precio por comprar lo mismo conserva la variación sin otra autorización.
+- Nota «Un gasto con varias partidas aparece en cada subcuenta; el total lo cuenta una vez.» en la vista por categoría de pantalla, Excel y PDF.
+- El evento «Pago registrado» del historial incluye el desglose real (código, nombre histórico e importe de cada línea) cuando hay varias partidas o una subcuenta agregada, tal como estaba al corte y solo para quien tiene acceso. Los pagos de una sola partida se ven como antes; no se reescribe nada guardado.
 
 ## Capacidad de códigos (límite del esquema actual)
 

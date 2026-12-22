@@ -84,6 +84,9 @@ export function clasificacionSolicitada(x: { desglose: LineaReporte[] }) {
   return x.desglose.length > 1 ? x.desglose.map((l) => `${textoLinea(l)}: $${l.importe}`).join("; ") : x.desglose.length ? textoLinea(x.desglose[0]) : "";
 }
 
+/** Nota de la vista por categoría (21 dic 2026, 17:55): pantalla, Excel y PDF. */
+export const NOTA_POR_CATEGORIA = "Un gasto con varias partidas aparece en cada subcuenta; el total lo cuenta una vez.";
+
 export const CAMBIO_POR_REVISAR = "Cambio en lo comprado · por revisar";
 export const CAMBIO_REVISADO = "Cambio en lo comprado · revisado después del pago (no es autorización previa)";
 
@@ -626,7 +629,12 @@ async function historial(tx: Tx, usuarioId: string, claves: string[], corte: Dat
                                                          else 'Anticipo comprobado' end || ' · fecha del pago ' || to_char(p.pagado_el, 'YYYY-MM-DD')
                            || coalesce(' ' || to_char(p.hora_declarada, 'HH24:MI') || ' (hora declarada)', '')
                            || case when p.turno_cerrado_id is not null then ' · de un turno cerrado' else '' end
-                           || ' · pagó ' || up.nombre, ur.nombre, p.importe::text, 7 as o
+                           || ' · pagó ' || up.nombre
+                           -- Con varias partidas (o una que no estaba en lo solicitado), el desglose real con el código, el nombre
+                           -- histórico y el importe de cada línea, tal como estaba al corte (21 dic 2026, 17:55).
+                           || coalesce((select ' · desglose real: ' || string_agg(x.codigo || ' ' || x.nombre || ' $' || x.importe::text, '; ' order by x.orden)
+                                        from pago_partida x where x.pago_id = p.id and x.en <= ${c}::text::timestamptz
+                                        having count(*) > 1 or bool_or(x.partida_orden is null)), ''), ur.nombre, p.importe::text, 7 as o
       from g join pago_gasto p on p.gasto_id = g.id join usuario up on up.id = p.pagado_por join usuario ur on ur.id = p.registrado_por
       union all
       select g.clave, cg.en, 'Comprobante · ' || cg.tipo || coalesce(' · folio ' || cg.folio, ''), u.nombre, null, 8 as o
