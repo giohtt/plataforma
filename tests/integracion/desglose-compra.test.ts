@@ -9,6 +9,7 @@ import {
 } from "@/lib/gastos";
 import { comprobarObligacion, confirmarRecepcionObligacion, misObligaciones, registrarExcedenteObligacion, responderPregunta } from "@/lib/obligaciones";
 import { CAMBIO_POR_REVISAR, clasificacion, NOTA_POR_CATEGORIA, POR_CLASIFICAR, prepararDescargaGastos, reporteGastos } from "@/lib/reporte-gastos";
+import { pendientesClasificacion } from "@/lib/reclasificacion";
 import { abrirTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
 import { crearBaseTemporal, URL_ADMIN } from "./bd-temporal";
@@ -231,6 +232,10 @@ describe.skipIf(!URL_ADMIN)("desglose de la compra completa", () => {
     expect(r1.excelTexto).toContain(NOTA_POR_CATEGORIA);
     expect(r1.pdf).toContain(NOTA_POR_CATEGORIA);
     expect(r1.pdf).toContain(POR_CLASIFICAR);
+    // «Pendientes de clasificación y revisión» (22 dic 2026): lo declarado sin clasificación, para quien puede clasificarlo.
+    expect((await pendientesClasificacion(sql, e.dg)).porClasificar.filter((x) => x.clave === e.nomina))
+      .toMatchObject([{ que: expect.stringMatching(/^Declarado sin clasificación por .+ · 2 líneas$/), importe: "870.00" }]);
+    expect((await pendientesClasificacion(sql, e.rec)).porClasificar).toEqual([]);
     // Quién clasifica: con acceso completo y Dirección en las dos sucursales; no modifica lo declarado.
     const d = (await detalleGasto(sql, e.dg, e.codigo, e.nomina))!;
     expect(d.desgloseCompra).toMatchObject({ porClasificar: true, lineas: [{ descripcion: "Pago de la semana", importe: "600.00", codigo: null }, { descripcion: "Bono de puntualidad", excedente: "70.00" }] });
@@ -264,6 +269,7 @@ describe.skipIf(!URL_ADMIN)("desglose de la compra completa", () => {
     expect(dc.notasInternas.map((x) => x.nota)).toEqual(["Bonos ficticios: parece de otra semana (ficticio)"]);
     expect(dc.preguntas).toMatchObject([{ orden: 2, pregunta: PREGUNTA, respuesta: { texto: "Solo el bono de puntualidad de la semana" } }]);
     expect(await clasificarDesglose(sql, e.dg, e.codigo, { clave: e.nomina, lineas }, PRUEBAS)).toEqual({ ok: true });
+    expect((await pendientesClasificacion(sql, e.dg)).porClasificar.some((x) => x.clave === e.nomina)).toBe(false);
     expect(await clasificarDesglose(sql, e.dg, e.codigo, { clave: e.nomina, lineas }, PRUEBAS)).toEqual({ ok: false, error: "ya_clasificado" });
     await expect(sql`update linea_comprobada set descripcion = 'Otra cosa'`).rejects.toThrow(/no se modifica/);
     // El original toma su parte: sueldos 600 y bonos 200 (de 500 y 300 solicitados: se muestra la variación).

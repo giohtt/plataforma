@@ -10,6 +10,8 @@ import { obtenerBaseDatos } from "@/lib/db";
 import { detalleGasto, marcarVisto, NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ESTADO_GASTO, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO, TEXTO_IMPEDIMENTO } from "@/lib/gastos";
 import { requerirSesion } from "@/lib/sesion-servidor";
 import { obligacionesDelGasto } from "@/lib/obligaciones";
+import { opcionesReclasificacion } from "@/lib/reclasificacion";
+import { FormularioReclasificar } from "@/components/Reclasificar";
 import { FormularioRevisarAviso } from "@/components/Obligaciones";
 import { NOMBRE_RESULTADO_REVISION, textoComprobacion, textoEstadoGasto, textoRevisionAutorizacion } from "@/lib/datos-gasto";
 
@@ -53,6 +55,7 @@ const AVISO: Record<string, string> = {
   aviso_revisado: "Revisión del aviso guardada. No cambia importes ni plazos; cualquier ajuste se hace con los pasos normales.",
   revisado: "Revisión guardada desde tu cuenta. No cambia importes ni dinero, ni autoriza el reembolso.",
   cambio_revisado: "Cambio en lo comprado revisado. No es autorización previa, no suma de nuevo ni mueve dinero.",
+  reclasificado: "Reclasificación guardada con tu motivo. El mismo importe cambió de subcuenta: no se suma de nuevo ni cambia el pago; la anterior queda en el historial.",
   clasificado: "Clasificación guardada. Lo pagado no cambia ni se suma de nuevo; no autoriza el excedente ni su reembolso.",
   pregunta: "Pregunta enviada a quien lo declaró. Su respuesta quedará registrada; no reemplaza lo declarado.",
   nota_interna: "Nota interna registrada. Quien lo declaró no la ve.",
@@ -73,6 +76,7 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
   if (!d) notFound();
   // Abrir el gasto quita la marca «Nuevo para ti» de quien lo abre (no lo autoriza ni cambia su historial).
   await marcarVisto(obtenerBaseDatos()!, sesion.usuarioId, d.gasto.id);
+  const reclasificar = d.pago ? await opcionesReclasificacion(obtenerBaseDatos()!, sesion.usuarioId, d.gasto.id) : null;
   const { aviso } = await searchParams;
   const texto = typeof aviso === "string" ? AVISO[aviso] : undefined;
   const obligaciones = await obligacionesDelGasto(obtenerBaseDatos()!, sesion.usuarioId, d.gasto.id);
@@ -236,19 +240,31 @@ export default async function Gasto({ params, searchParams }: PageProps<"/sucurs
             {d.pago.referencia ? <><dt>Referencia</dt><dd>{d.pago.referencia}</dd></> : null}
             <dt>Comprobación</dt><dd data-testid="comprobacion">{g.comprobacion ? textoComprobacion(g.comprobacion, g.revisionComprobante) : "—"}</dd>
           </dl>
-          {d.desglosePagado && (d.desglosePagado.lineas.length > 1 || d.cambioComprado || d.desglosePagado.modo === "por_clasificar") ? (
+          {d.desglosePagado && (d.desglosePagado.lineas.length > 1 || d.cambioComprado || d.desglosePagado.modo === "por_clasificar" || d.reclasificaciones.length) ? (
             <>
               <h3>Desglose real de lo pagado (lo que se pagó)</h3>
               <ul className="lista-simple" data-testid="desglose-pagado">
                 {d.desglosePagado.lineas.map((l, i) => (
                   <li key={i}>{l.codigo} · {l.ruta}{l.periodo ? ` · periodo ${fechaCorta(l.periodo.desde)} al ${fechaCorta(l.periodo.hasta)}` : ""}: {pesos.format(Number(l.importe))}
                     {l.solicitado && l.solicitado !== l.importe ? <span className="sub" data-testid="variacion"> · solicitado {pesos.format(Number(l.solicitado))} (variación {Number(l.importe) > Number(l.solicitado) ? "+" : "−"}{pesos.format(Math.abs(Number(l.importe) - Number(l.solicitado)))})</span> : null}
-                    {l.nueva ? <strong> · no estaba en lo solicitado</strong> : null}</li>
+                    {l.nueva ? <strong> · no estaba en lo solicitado</strong> : null}
+                    {l.reclasificada ? <span className="sub" data-testid="reclasificada"> · reclasificada</span> : null}</li>
                 ))}
               </ul>
               <p className="sub" data-testid="desglose-modo">{TEXTO_DESGLOSE[d.desglosePagado.modo]}</p>
             </>
           ) : null}
+          {d.reclasificaciones.length ? (
+            <>
+              <h3>Reclasificaciones (Dirección)</h3>
+              <ul className="lista-simple" data-testid="reclasificaciones">
+                {d.reclasificaciones.map((r, i) => (
+                  <li key={i}>{fechaHora.format(r.en)} · {r.por}: {r.antes} → <b>{r.despues}</b> · {pesos.format(Number(r.importe))}, mismo importe · «{r.motivo}»</li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+          {reclasificar ? <FormularioReclasificar codigo={codigo} clave={g.clave} lineas={reclasificar.lineas} subcuentas={reclasificar.subcuentas} /> : null}
           {d.cambioComprado ? (
             <div data-testid="cambio-comprado">
               {d.cambioComprado.revision ? (

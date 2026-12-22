@@ -288,7 +288,7 @@ const sinExcedente = (lineas: LineaLista[]) => lineas
  * Subcuentas que se pueden capturar en el desglose real como «Cambio en lo comprado»: disponibles y del mismo tipo que el
  * gasto (restringidas, con acceso en ambas sucursales, solo si el gasto ya lo era; nunca se mezclan).
  */
-async function categoriasPara(db: Sql | Tx, usuarioId: string, gastoId: string, sucursalId: string, pagaId: string): Promise<Categoria[]> {
+export async function categoriasPara(db: Sql | Tx, usuarioId: string, gastoId: string, sucursalId: string, pagaId: string): Promise<Categoria[]> {
   // Con código y cuenta: puede haber subcuentas del mismo nombre en cuentas distintas.
   return db<Categoria[]>`
     select c.clave, c.codigo || ' · ' || cu.nombre || ' › ' || c.nombre as nombre, c.de_prueba as "dePrueba", c.requiere_periodo as "requierePeriodo"
@@ -380,7 +380,7 @@ const VE_PARA_PAGAR = (db: Sql | Tx, usuarioId: string) => db`(
 const puedeConsultar = (db: Sql | Tx, usuarioId: string, sucursalId: string) =>
   db<{ ok: boolean }[]>`select tiene_permiso(${usuarioId}, 'gasto.consultar', ${sucursalId}) as ok`.then(([r]) => r.ok);
 
-async function sucursalDe(db: Sql | Tx, usuarioId: string, codigo: string) {
+export async function sucursalDe(db: Sql | Tx, usuarioId: string, codigo: string) {
   if (!CODIGO.test(codigo)) return null;
   const [s] = await db<{ id: string; codigo: string; nombre: string; solicitar: boolean; consultar: boolean }[]>`
     select s.id, s.codigo, s.nombre, tiene_permiso(${usuarioId}, 'gasto.solicitar', s.id) as solicitar,
@@ -556,6 +556,7 @@ export type DetalleGasto = {
    * en lo solicitado («Cambio en lo comprado»).
    */
   desglosePagado: { modo: DesgloseListo["modo"]; lineas: LineaPagada[] } | null;
+  reclasificaciones: Reclasificacion[];
   /**
    * Desglose de la compra completa (21 dic 2026, 10:31): al comprobar un anticipo con varias partidas, o al pedir un
    * excedente antes de pagar. Cada línea con la parte que fue excedente; lo declarado sin acceso, con su clasificación.
@@ -576,7 +577,18 @@ export type DetalleGasto = {
   subcuentasPago: Categoria[];
 };
 export type PartidaSolicitada = { orden: number; categoria: string; importe: string; codigo: string; ruta: string; periodo: Periodo | null };
-export type LineaPagada = { codigo: string; ruta: string; importe: string; periodo: Periodo | null; nueva: boolean; solicitado: string | null };
+export type LineaPagada = { codigo: string; ruta: string; importe: string; periodo: Periodo | null; nueva: boolean; solicitado: string | null; reclasificada: boolean };
+/** Reclasificación de Dirección (22 dic 2026): de qué subcuenta a cuál, con el mismo importe y su motivo. */
+export type Reclasificacion = { en: Date; por: string; antes: string; despues: string; importe: string; motivo: string };
+
+export async function reclasificacionesDe(db: Sql | Tx, gastoId: string): Promise<Reclasificacion[]> {
+  return db<Reclasificacion[]>`
+    select r.en, u.nombre as por, r.antes_codigo || ' · ' || r.antes_ruta as antes,
+           r.codigo || ' · ' || r.ruta || coalesce(' · periodo ' || to_char(r.periodo_desde, 'YYYY-MM-DD') || ' a ' || to_char(r.periodo_hasta, 'YYYY-MM-DD'), '') as despues,
+           x.importe::text as importe, r.motivo
+    from reclasificacion_partida r join pago_gasto p on p.id = r.pago_id join pago_partida x on x.pago_id = r.pago_id and x.orden = r.orden
+    join usuario u on u.id = r.por where p.gasto_id = ${gastoId} order by r.en, r.orden`;
+}
 export type LineaCompra = { orden: number; descripcion: string | null; importe: string; excedente: string; codigo: string | null; ruta: string | null;
                             periodo: Periodo | null; clasificada: { por: string; en: Date } | null };
 export type CompraDividida = {
@@ -802,12 +814,13 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
   if (pago) {
     const [pg] = await sql<{ id: string; version: number; desglose: DesgloseListo["modo"]; cambio: boolean }[]>`
       select id, version, desglose, cambio_en_lo_comprado(id) as cambio from pago_gasto where gasto_id = ${g.id}`;
+    // Con la clasificación de hoy (la reclasificación de Dirección no cambia el importe).
     const lineas = await sql<(LineaPagada & { desde: string | null; hasta: string | null })[]>`
-      select x.codigo, x.ruta, x.importe::text as importe,
+      select e.codigo, e.ruta, x.importe::text as importe, e.reclasificada,
              x.partida_orden is null and not exists (select 1 from anticipo_comprobado k where k.excedente_gasto_id = ${g.id}) as nueva,
              (select gp.importe::text from gasto_partida gp where gp.gasto_id = ${g.id} and gp.version = ${pg.version} and gp.orden = x.partida_orden) as solicitado,
-             to_char(x.periodo_desde, 'YYYY-MM-DD') as desde, to_char(x.periodo_hasta, 'YYYY-MM-DD') as hasta
-      from pago_partida x where x.pago_id = ${pg.id} order by x.orden`;
+             to_char(e.periodo_desde, 'YYYY-MM-DD') as desde, to_char(e.periodo_hasta, 'YYYY-MM-DD') as hasta
+      from pago_partida x cross join lateral partida_al(x.pago_id, x.orden, now()) e where x.pago_id = ${pg.id} order by x.orden`;
     desglosePagado = { modo: pg.desglose, lineas: lineas.map(({ desde, hasta, ...l }) => ({ ...l, periodo: desde && hasta ? { desde, hasta } : null })) };
     if (pg.cambio) {
       const [r] = await sql<{ motivo: string; por: string; en: Date }[]>`
@@ -859,7 +872,7 @@ export async function detalleGasto(sql: Sql, usuarioId: string, codigo: string, 
   void pagaId;
   void sucursalId;
   return {
-    partidas, desglosePagado, cambioComprado, puedeRevisarCambio, subcuentasPago, desgloseCompra, puedeClasificar, subcuentasClasificar,
+    partidas, desglosePagado, reclasificaciones: await reclasificacionesDe(sql, g.id), cambioComprado, puedeRevisarCambio, subcuentasPago, desgloseCompra, puedeClasificar, subcuentasClasificar,
     variasPartidas: await variasPartidasDisponibles(sql),
     revisiones: [...revisiones], revisar, faltantes, puedeRelacionar: relaciona && faltantes.length > 0, compraDividida, eventosCompra: [...eventosCompra],
     gasto: { ...resto, partes: [...partes], totalCompra: total }, versiones: [...versiones], decisiones: [...decisiones], puedenDecidir,

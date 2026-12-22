@@ -370,6 +370,19 @@ Siguen pendientes:
 3. La clave aparte para lo restringido: no aprobada; se conservan las claves TEN-G.
 4. ~~Reactivar~~: acordado el 7 dic 2026, 14:39 (sección 3).
 
+## Reclasificación por Dirección y «Pendientes de clasificación y revisión» (PR 8; acordado el 21 dic 2026, 11:24 y el 22 dic, 10:20)
+
+- **Qué es:** corrige la subcuenta de lo realmente comprado (el desglose real de un pago ya registrado). No cambia importes, fechas de pago, proveedor, autorizaciones ni movimientos de dinero: el mismo importe pasa de una subcuenta a otra, sin sumarse otra vez.
+- **Quién:** Dirección con acceso completo al egreso y alcance vigente en las dos sucursales (la que se carga y la que paga), sin otro permiso.
+- **Cómo:** desde el gasto, «Reclasificar lo comprado»: nueva subcuenta por línea, motivo obligatorio, vista previa (antes → después, total sin cambio, quién gana o pierde acceso) y confirmación. Si lo confirmado no coincide con la vista previa, no se guarda.
+- **Registro:** `reclasificacion_partida` (migración 0080), solo inserciones; el registro anterior se conserva. El historial dice «Reclasificó lo comprado: antes → después · mismo importe · «motivo»», distinto de «Clasificó lo declarado». El evento «Pago registrado» conserva lo que se registró.
+- **Cortes:** cada consulta (pantalla, Excel y PDF, incluido el reporte por catálogo en sus dos vistas) usa la clasificación vigente a su corte. Con corte posterior, la línea aparece «reclasificada». La descarga de un reporte no cierra el periodo; el cierre de periodos queda pendiente de diseño (no hay bloqueo).
+- **Reglas de la nueva subcuenta:** activa; con su periodo si lo requiere; no se mezclan cuentas restringidas con otras ni cuentas de «solicitud aparte» (remuneraciones) con otras; quien reclasifica necesita acceso a todas las partidas en ambas sucursales.
+- **Confidencialidad:** la clasificación anterior sigue protegiendo el egreso, también en cortes anteriores. Pasar a otra cuenta restringida exige, para consultarlo, acceso también a la nueva: la vista previa muestra quién lo pierde y pide confirmación expresa. Con la regla vigente de separación, una reclasificación no puede hacer que alguien gane acceso; la vista previa lo mostraría si ocurriera.
+- **No resuelve** la revisión de un «Cambio en lo comprado» ni autoriza un excedente o reembolso.
+- **«Pendientes de clasificación y revisión»** (enlace en el inicio, solo con pendientes): «Por clasificar» reúne lo declarado sin clasificación y lo registrado en una subcuenta del grupo 99 («Otros · por clasificar»); «Por revisar», los cambios en lo comprado sin revisión. Solo los egresos que esa persona de Dirección puede consultar y clasificar. «Mis obligaciones» sigue para anticipos, cambio y reembolsos a cargo de cada quien.
+- **Pruebas:** `tests/integracion/reclasificacion.test.ts` (mismo importe redistribuido; cortes antes y después; historial; Excel y PDF; reglas; quién pierde acceso con confirmación; cortes anteriores protegidos; bandeja), comprobaciones en `desglose-compra.test.ts` (lo declarado en la bandeja) y `tests/e2e/reclasificacion.spec.ts`. Solo datos ficticios.
+
 ## 11. Orden de PR (cada uno abierto hasta su revisión; después de #96, #97 y #98)
 
 1. **Plan:** este documento (en #95).

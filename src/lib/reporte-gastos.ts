@@ -54,9 +54,12 @@ export type LineaReporte = {
   codigo: string; nombre: string; ruta: string; importe: string; periodo: { desde: string; hasta: string } | null; nueva: boolean;
   /** Lo solicitado en su partida (21 dic 2026, 10:31): se muestra la variación; no es por sí sola un cambio en lo comprado. */
   solicitado?: string | null;
+  /** Reclasificada por Dirección hasta el corte (22 dic 2026): la subcuenta es la vigente entonces; el importe no cambia. */
+  reclasificada?: boolean;
 };
 
-const textoLinea = (l: Pick<LineaReporte, "codigo" | "ruta" | "periodo">) => `${l.codigo} · ${l.ruta}` + (l.periodo ? ` · periodo ${l.periodo.desde} a ${l.periodo.hasta}` : "");
+const textoLinea = (l: Pick<LineaReporte, "codigo" | "ruta" | "periodo" | "reclasificada">) =>
+  `${l.codigo} · ${l.ruta}` + (l.periodo ? ` · periodo ${l.periodo.desde} a ${l.periodo.hasta}` : "") + (l.reclasificada ? " (reclasificada)" : "");
 
 /**
  * Clasificación histórica de una fila, igual que en el detalle del gasto: código · ruta (y el periodo, si tiene). Con
@@ -309,12 +312,15 @@ export async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio:
             from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as periodo,
            (select x.codigo from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as "subcuentaCodigo",
            (select x.ruta from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as ruta,
-           (select json_agg(json_build_object('codigo', x.codigo, 'nombre', x.nombre, 'ruta', x.ruta, 'importe', x.importe::text,
+           -- Cada línea con la clasificación vigente al corte (reclasificación de Dirección, 22 dic 2026): mismo importe.
+           (select json_agg(json_build_object('codigo', e.codigo, 'nombre', e.nombre, 'ruta', e.ruta, 'importe', x.importe::text,
                                               'nueva', x.partida_orden is null and not exists (select 1 from anticipo_comprobado kk where kk.excedente_gasto_id = g.id),
                                               'solicitado', (select gp.importe::text from gasto_partida gp where gp.gasto_id = g.id and gp.version = p.version and gp.orden = x.partida_orden),
-                                              'periodo', case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end)
+                                              'reclasificada', e.reclasificada,
+                                              'periodo', case when e.periodo_desde is not null then json_build_object('desde', to_char(e.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(e.periodo_hasta, 'YYYY-MM-DD')) end)
                             order by x.orden)
-            from pago_partida x where x.pago_id = p.id and x.en <= ${c}::text::timestamptz) as desglose,
+            from pago_partida x cross join lateral partida_al(x.pago_id, x.orden, ${c}::text::timestamptz) e
+            where x.pago_id = p.id and x.en <= ${c}::text::timestamptz) as desglose,
            p.desglose = 'por_clasificar' and not exists (select 1 from pago_partida x where x.pago_id = p.id and x.en <= ${c}::text::timestamptz) as "porClasificar",
            case when cambio_al(p.id, ${c}::text::timestamptz) then
              case when exists (select 1 from revision_cambio_compra rc where rc.pago_id = p.id and rc.en <= ${c}::text::timestamptz) then 'revisado' else 'por_revisar' end
@@ -677,6 +683,13 @@ async function historial(tx: Tx, usuarioId: string, claves: string[], corte: Dat
       select g.clave, c.en, 'Clasificó lo declarado: «' || l.descripcion || '» → ' || c.codigo || ' · ' || c.ruta, u.nombre, l.importe::text, 17 as o
       from g join anticipo_gasto a on a.gasto_id = g.id join clasificacion_linea c on c.anticipo_id = a.id
       join linea_comprobada l on l.anticipo_id = c.anticipo_id and l.orden = c.orden join usuario u on u.id = c.por
+      union all
+      -- Reclasificación de Dirección (22 dic 2026): acción distinta de clasificar; no cambia importes ni dinero.
+      select g.clave, r.en, 'Reclasificó lo comprado: ' || r.antes_codigo || ' · ' || r.antes_ruta || ' → ' || r.codigo || ' · ' || r.ruta
+                            || coalesce(' · periodo ' || to_char(r.periodo_desde, 'YYYY-MM-DD') || ' a ' || to_char(r.periodo_hasta, 'YYYY-MM-DD'), '')
+                            || ' · mismo importe · «' || r.motivo || '»', u.nombre, x.importe::text, 17 as o
+      from g join pago_gasto p on p.gasto_id = g.id join reclasificacion_partida r on r.pago_id = p.id
+      join pago_partida x on x.pago_id = r.pago_id and x.orden = r.orden join usuario u on u.id = r.por
       union all
       select g.clave, q.en, 'Pregunta a quien lo declaró · «' || q.pregunta || '»', u.nombre, null, 18 as o
       from g join anticipo_gasto a on a.gasto_id = g.id join pregunta_desglose q on q.anticipo_id = a.id join usuario u on u.id = q.por

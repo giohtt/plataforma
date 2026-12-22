@@ -61,7 +61,7 @@ const cent = (v: string) => Math.round(Number(v) * 100);
 const pesos = (c: number) => (c / 100).toFixed(2);
 
 /** Línea con su clasificación: la histórica (de la partida) o la de hoy (del catálogo actual, por código). */
-type Linea = { fila: FilaGasto; importe: string; subcuenta: string; nombres: { grupo: string; cuenta: string; subcuenta: string }; ruta: string };
+type Linea = { fila: FilaGasto; importe: string; subcuenta: string; nombres: { grupo: string; cuenta: string; subcuenta: string }; ruta: string; reclasificada: boolean };
 
 function lineasDe(f: FilaGasto): { porClasificar: boolean; lineas: Omit<Linea, "fila">[] } {
   if (f.porClasificar) return { porClasificar: true, lineas: [] };
@@ -71,7 +71,7 @@ function lineasDe(f: FilaGasto): { porClasificar: boolean; lineas: Omit<Linea, "
     porClasificar: false,
     lineas: d.map((l) => {
       const [grupo = "", cuenta = "", sub = l.nombre] = l.ruta.split(" › ");
-      return { importe: l.importe, subcuenta: l.codigo, nombres: { grupo, cuenta, subcuenta: sub || l.nombre }, ruta: l.ruta };
+      return { importe: l.importe, subcuenta: l.codigo, nombres: { grupo, cuenta, subcuenta: sub || l.nombre }, ruta: l.ruta, reclasificada: Boolean(l.reclasificada) };
     }),
   };
 }
@@ -149,7 +149,9 @@ export async function calcularCatalogo(
       const rutaHoy = actuales.get(l.subcuenta);
       detalle.push({ clave: f.clave, sucursal: f.codigo, codigo: l.subcuenta, importe: l.importe,
                      ruta: vista === "hoy" && rutaHoy ? `${rutaHoy.grupo} › ${rutaHoy.cuenta} › ${rutaHoy.subcuenta}` : l.ruta,
-                     nota: vista === "hoy" && rutaHoy && `${rutaHoy.grupo} › ${rutaHoy.cuenta} › ${rutaHoy.subcuenta}` !== l.ruta ? `Se registró como «${l.ruta}»` : null });
+                     nota: [l.reclasificada ? "Reclasificada por Dirección hasta el corte (mismo importe)" : null,
+                            vista === "hoy" && rutaHoy && `${rutaHoy.grupo} › ${rutaHoy.cuenta} › ${rutaHoy.subcuenta}` !== l.ruta ? `Se registró como «${l.ruta}»` : null]
+                             .filter(Boolean).join(" · ") || null });
     }
   }
 
