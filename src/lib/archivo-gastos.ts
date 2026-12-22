@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
 import { NOMBRE_AUTORIZACION_PREVIA, NOMBRE_ORIGEN, NOMBRE_REEMBOLSO } from "@/lib/datos-gasto";
-import { clasificacion, clasificacionSolicitada, LEYENDA_RESTRINGIDOS, NOMBRE_APARTE, NOMBRE_GRUPO, NOMBRE_VISTA, TIPOS_APARTE, VISTAS, type ArchivoGastos, type ReporteGastos } from "@/lib/reporte-gastos";
+import { clasificacion, clasificacionSolicitada, LEYENDA_RESTRINGIDOS, NOMBRE_APARTE, NOMBRE_GRUPO, NOMBRE_VISTA, NOTA_POR_CATEGORIA, TIPOS_APARTE, VISTAS, type ArchivoGastos, type ReporteGastos } from "@/lib/reporte-gastos";
 
 /**
  * Archivos del reporte de gastos (bloque 6, PR 9; acordado el 28 nov 2026). Mismo corte y mismas claves que la
@@ -66,6 +66,7 @@ function hojas(a: ArchivoGastos): Hoja[] {
                { titulo: "Gastos", ancho: 10, pdf: 60, derecha: true }, { titulo: "Importe", ancho: 16, pdf: 100, derecha: true }],
     filas: [...r.vistas[v].map((x) => ({ celdas: [x.etiqueta, { n: x.n }, c$(x.importe)] as Celda[] })),
             { celdas: ["Total", { n: r.total.n }, c$(r.total.importe)], negrita: true }],
+    nota: v === "categoria" ? NOTA_POR_CATEGORIA : undefined,
   }));
   const detalle: Tabla = {
     titulo: "Detalle por clave",
