@@ -56,6 +56,12 @@ export default async function ReporteGastosPagina({ searchParams }: PageProps<"/
             <b>{nombre}</b> · periodo {fecha(r.desde)} al {fecha(r.hasta)} (por la fecha del pago al proveedor) · corte <b>{hora.format(r.corte)}</b> (lo registrado hasta entonces)
           </p>
           <p className="sub" data-testid="leyenda-restringidos">{LEYENDA_RESTRINGIDOS}.</p>
+          <p className="sub">
+            <Link prefetch={false} data-testid="enlace-catalogo"
+                  href={`/reportes/gastos/catalogo?${new URLSearchParams({ sucursales: base.sucursal, desde: r.desde, hasta: r.hasta, corte: base.corte })}`}>
+              Ver por tipo, grupo, cuenta y subcuenta (comparar sucursales)
+            </Link>
+          </p>
         </div>
         {r.descargables.length ? (
           <PanelDescarga sucursal={base.sucursal} desde={r.desde} hasta={r.hasta} corte={base.corte} corteTexto={hora.format(r.corte)}
