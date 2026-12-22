@@ -53,6 +53,7 @@ test("desglose real al pagar y revisión del cambio en lo comprado", async ({ pa
   await entrar(page, adm.correo);
   await page.goto(`/sucursales/${x.codigo}/gastos/${clave}`);
   await expect(page.getByTestId("partidas-solicitadas")).toContainText("Limpieza (de prueba): $500.00");
+  await expect(page.getByTestId("categoria-gasto")).toHaveText("Varias partidas (ver desglose: lo solicitado)");
   const f = page.getByTestId("formulario-pago");
   await f.getByRole("radio", { name: "Transferencia" }).check();
   await f.getByLabel("Cuenta de origen (nombre corto)").fill("Cuenta ficticia");
@@ -83,6 +84,7 @@ test("desglose real al pagar y revisión del cambio en lo comprado", async ({ pa
   await expect(page.getByTestId("desglose-pagado")).toContainText("Limpieza (de prueba): $480.00");
   await expect(page.getByTestId("desglose-pagado")).toContainText("Otros (de prueba): $270.00 · no estaba en lo solicitado");
   await expect(page.getByTestId("cambio-comprado")).toContainText("Cambio en lo comprado · por revisar");
+  await expect(page.getByTestId("categoria-gasto")).toHaveText("Varias partidas (ver desglose: lo solicitado y lo realmente pagado)");
   await expect(page.getByTestId("formulario-revision-cambio")).toHaveCount(0);
 
   await entrar(page, dg.correo);
@@ -96,5 +98,7 @@ test("desglose real al pagar y revisión del cambio en lo comprado", async ({ pa
   await expect(page.getByTestId("formulario-revision-cambio")).toHaveCount(0);
 
   await page.goto(`/reportes/gastos?sucursal=${x.codigo}`);
+  await page.getByTestId("vista-categoria").click();
+  await expect(page.getByTestId("nota-por-categoria")).toHaveText("Un gasto con varias partidas aparece en cada subcuenta; el total lo cuenta una vez.");
   await expect(page.getByTestId("revisado-reporte").first()).toContainText("Cambio en lo comprado · revisado después del pago (no es autorización previa)");
 });

@@ -8,7 +8,7 @@ import {
   aclararDesglose, clasificarDesglose, comprobarAnticipo, confirmarAnticipo, decidirGasto, detalleGasto, entregarAnticipo, pedirExcedente, registrarPago,
 } from "@/lib/gastos";
 import { comprobarObligacion, confirmarRecepcionObligacion, misObligaciones, registrarExcedenteObligacion, responderPregunta } from "@/lib/obligaciones";
-import { CAMBIO_POR_REVISAR, clasificacion, POR_CLASIFICAR, prepararDescargaGastos, reporteGastos } from "@/lib/reporte-gastos";
+import { CAMBIO_POR_REVISAR, clasificacion, NOTA_POR_CATEGORIA, POR_CLASIFICAR, prepararDescargaGastos, reporteGastos } from "@/lib/reporte-gastos";
 import { abrirTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
 import { crearBaseTemporal, URL_ADMIN } from "./bd-temporal";
@@ -228,6 +228,8 @@ describe.skipIf(!URL_ADMIN)("desglose de la compra completa", () => {
     expect(fo.pendientes).toContain(POR_CLASIFICAR);
     expect(r1.r.vistas.categoria.find((x) => x.etiqueta === POR_CLASIFICAR)).toMatchObject({ importe: "870.00" });
     expect(r1.excelTexto).toContain(POR_CLASIFICAR);
+    expect(r1.excelTexto).toContain(NOTA_POR_CATEGORIA);
+    expect(r1.pdf).toContain(NOTA_POR_CATEGORIA);
     expect(r1.pdf).toContain(POR_CLASIFICAR);
     // Quién clasifica: con acceso completo y Dirección en las dos sucursales; no modifica lo declarado.
     const d = (await detalleGasto(sql, e.dg, e.codigo, e.nomina))!;
@@ -274,6 +276,16 @@ describe.skipIf(!URL_ADMIN)("desglose de la compra completa", () => {
     expect(fo2.pendientes).not.toContain(CAMBIO_POR_REVISAR);
     // Mismo total antes y después de clasificar, y con el corte anterior sigue por clasificar.
     const r0 = await totales(antes.toISOString());
+    // Historial al corte anterior a la clasificación: el pago sin desglose (aún no existía); después, con su desglose.
+    const h0 = await prepararDescargaGastos(sql, e.dg, { codigo: e.codigo, desde: hoy(), hasta: hoy(), corte: antes.toISOString(), formato: "xlsx", contenido: "detalle" }, PRUEBAS);
+    const h2 = await prepararDescargaGastos(sql, e.dg, { codigo: e.codigo, desde: hoy(), hasta: hoy(), formato: "xlsx", contenido: "detalle" }, PRUEBAS);
+    if (!h0.ok || !h2.ok) throw new Error("descarga");
+    const pagoEn = (h: typeof h0) => h.ok ? h.archivo.historial!.find((x) => x.clave === e.nomina && x.evento.startsWith("Pago registrado"))!.evento : "";
+    expect(pagoEn(h0)).not.toContain("desglose real");
+    expect(pagoEn(h2)).toMatch(/· desglose real: \S+ Sueldos ficticios \$600\.00; \S+ Bonos ficticios \$200\.00$/);
+    // Quien no tiene acceso no recibe ese egreso ni su historial.
+    const ha = await prepararDescargaGastos(sql, e.enc, { codigo: e.codigo, desde: hoy(), hasta: hoy(), formato: "xlsx", contenido: "detalle" }, PRUEBAS);
+    expect(ha.ok ? ha.archivo.historial!.some((x) => x.clave === e.nomina) : false).toBe(false);
     expect(r0.r.filas.find((x) => x.clave === e.nomina)!.porClasificar).toBe(true);
     for (const t of [r0, r1, r2]) expect(t.excel).toBe(t.pantalla);
     expect(new Set([r0.pantalla, r1.pantalla, r2.pantalla]).size).toBe(1);

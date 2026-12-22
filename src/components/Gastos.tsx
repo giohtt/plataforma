@@ -388,7 +388,7 @@ function CamposDesglose({ estado, partidas, subcuentas, importe, excedente = "0"
       })}
       {extra < MAS_SUBCUENTAS.length && subcuentas.length ? (
         <p>
-          <button type="button" className="boton" onClick={() => setExtra(extra + 1)} data-testid="agregar-subcuenta-desglose">Se compró algo que no estaba en lo solicitado</button>
+          <button type="button" className="boton" onClick={() => setExtra(extra + 1)} data-testid="agregar-subcuenta-desglose">Agregar una subcuenta que no estaba en lo solicitado</button>
           <br /><span className="sub">Queda «Cambio en lo comprado · por revisar»: lo revisa después alguien con acceso y facultad suficiente. No es autorización previa.</span>
         </p>
       ) : null}
@@ -482,7 +482,7 @@ export function FormularioPago({ codigo, clave, version, autorizado, origenes, p
       {!deAnticipo ? (
         <label className="opcion-revision" data-testid="cambio-declarado">
         <input type="checkbox" name="cambio_declarado" value="si" defaultChecked={estado?.valores?.cambio_declarado === "si"} />
-        <span>Se compró algo distinto o adicional a lo solicitado (queda «Cambio en lo comprado · por revisar», aunque el total no aumente). Si solo cambiaron los precios de lo mismo, no lo marques.</span>
+        <span>Cambió lo comprado dentro de las subcuentas solicitadas (queda «Cambio en lo comprado · por revisar», aunque el total no aumente). Una subcuenta agregada ya queda por revisar sin marcar esto. Si solo cambiaron los precios de lo mismo, no lo marques.</span>
         </label>
       ) : null}
       <CamposComprobante estado={estado} opcional />
@@ -683,7 +683,7 @@ export function FormularioComprobarAnticipo({ codigo, clave, entregado, proveedo
         excedente={diferencia !== null && diferencia > 0 ? diferencia.toFixed(2) : "0"} />
       <label className="opcion-revision" data-testid="cambio-declarado">
         <input type="checkbox" name="cambio_declarado" value="si" defaultChecked={estado?.valores?.cambio_declarado === "si"} />
-        <span>Se compró algo distinto o adicional a lo solicitado (queda «Cambio en lo comprado · por revisar», aunque el total no aumente). Si solo cambiaron los precios de lo mismo, no lo marques.</span>
+        <span>Cambió lo comprado dentro de las subcuentas solicitadas (queda «Cambio en lo comprado · por revisar», aunque el total no aumente). Una subcuenta agregada ya queda por revisar sin marcar esto. Si solo cambiaron los precios de lo mismo, no lo marques.</span>
       </label>
       <CamposComprobante estado={estado} opcional={false} />
       <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Registrando…" : "Comprobar anticipo"}</button>
