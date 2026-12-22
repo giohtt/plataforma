@@ -9,7 +9,8 @@ import {
 } from "@/lib/gastos";
 import { comprobarObligacion, confirmarRecepcionObligacion, misObligaciones, registrarExcedenteObligacion, responderPregunta } from "@/lib/obligaciones";
 import { CAMBIO_POR_REVISAR, clasificacion, NOTA_POR_CATEGORIA, POR_CLASIFICAR, prepararDescargaGastos, reporteGastos } from "@/lib/reporte-gastos";
-import { pendientesClasificacion } from "@/lib/reclasificacion";
+import { pendientesClasificacion, reclasificarPartidas } from "@/lib/reclasificacion";
+import { reporteCatalogo } from "@/lib/reporte-catalogo";
 import { abrirTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
 import { crearBaseTemporal, URL_ADMIN } from "./bd-temporal";
@@ -297,6 +298,15 @@ describe.skipIf(!URL_ADMIN)("desglose de la compra completa", () => {
     expect(new Set([r0.pantalla, r1.pantalla, r2.pantalla]).size).toBe(1);
     // Clasificar no autoriza el excedente ni su reembolso.
     expect((await detalleGasto(sql, e.dg, e.codigo, exc))!.gasto.estado).toBe("por_autorizar");
+    // Lo ya declarado y clasificado se reclasifica aunque su excedente siga por autorizar (22 dic 2026, 11:02).
+    const v = await reclasificarPartidas(sql, e.dg, e.codigo, { clave: e.nomina, lineas: [{ orden: 2, categoria: e.sueldos }], motivo: "El bono era parte del sueldo", confirmar: false }, PRUEBAS);
+    if (!v.ok) throw new Error(v.error);
+    expect(await reclasificarPartidas(sql, e.dg, e.codigo, { clave: e.nomina, lineas: [{ orden: 2, categoria: e.sueldos }], motivo: "El bono era parte del sueldo", confirmar: true, huella: v.previa.huella, confirmoAcceso: true }, PRUEBAS))
+      .toMatchObject({ ok: true, guardado: true });
+    expect((await detalleGasto(sql, e.dg, e.codigo, exc))!.gasto.estado).toBe("por_autorizar");
+    expect((await totales()).pantalla).toBe(r2.pantalla);
+    const cat = (vista: string) => reporteCatalogo(sql, e.dg, { sucursales: [e.codigo], desde: hoy(), hasta: hoy(), vista }).then((x) => x!);
+    expect((await cat("hoy")).total).toEqual((await cat("historica")).total);
     expect(await registrarExcedenteObligacion(sql, e.rec, ref, PRUEBAS)).toEqual({ ok: false, error: "obligacion" });
     expect(await decidirGasto(sql, e.dg, e.codigo, { clave: exc, version: 1, decision: "autorizado", motivo: "" }, PRUEBAS)).toEqual({ ok: true });
     expect(await registrarExcedenteObligacion(sql, e.rec, ref, PRUEBAS)).toEqual({ ok: true });

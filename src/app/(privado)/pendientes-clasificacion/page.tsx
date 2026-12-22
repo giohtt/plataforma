@@ -19,7 +19,7 @@ function Lista({ items, testid, vacio }: { items: PendienteClasificacion[]; test
             <td data-etiqueta="Clave"><Link href={`/sucursales/${x.sucursal}/gastos/${x.clave}`}>{x.clave}</Link></td>
             <td data-etiqueta="Sucursal">{x.sucursalNombre}</td>
             <td data-etiqueta="Concepto">{x.concepto}</td>
-            <td data-etiqueta="Qué falta">{x.que}{x.puedeRevisar === false ? <span className="sub"> · lo revisa otra persona (tú pagaste, registraste o recibiste el anticipo, o falta facultad)</span> : null}</td>
+            <td data-etiqueta="Qué falta">{x.que}</td>
             <td data-etiqueta="Desde">{fechaHora.format(x.desde)}</td>
             <td className="importe-celda" data-etiqueta="Importe">{pesos.format(Number(x.importe))}</td>
           </tr>
@@ -51,6 +51,13 @@ export default async function PendientesClasificacionPagina() {
         <p className="sub">Cambios en lo comprado sin revisión. Reclasificar no resuelve esta revisión ni autoriza un excedente o reembolso.</p>
         <Lista items={p.porRevisar} testid="por-revisar" vacio="Nada por revisar." />
       </section>
+      {p.revisaOtra.length ? (
+        <section className="tarjeta" aria-labelledby="t-revisa-otra">
+          <h2 id="t-revisa-otra" className="titulo-seccion">Lo revisa otra persona ({p.revisaOtra.length})</h2>
+          <p className="sub">Tienes acceso a estos gastos, pero no te toca revisarlos (por ejemplo, porque pagaste, registraste o recibiste el anticipo, o falta facultad). No son tareas tuyas.</p>
+          <Lista items={p.revisaOtra} testid="revisa-otra" vacio="" />
+        </section>
+      ) : null}
     </main>
   );
 }

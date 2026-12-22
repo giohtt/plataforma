@@ -26,7 +26,7 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
     esDireccionGeneral(sql, sesion.usuarioId),
   ]);
   const [nuevos, atajos, vencidos, obligaciones, porClasificar] = await Promise.all([gastos.n ? nuevosParaTi(sql, sesion.usuarioId) : 0, atajosGasto(sql, sesion.usuarioId),
-    anticiposVencidosParaAviso(sql, sesion.usuarioId), cuantasObligaciones(sql, sesion.usuarioId), gastos.n ? cuantosPendientesClasificacion(sql, sesion.usuarioId) : 0]);
+    anticiposVencidosParaAviso(sql, sesion.usuarioId), cuantasObligaciones(sql, sesion.usuarioId), gastos.n ? cuantosPendientesClasificacion(sql, sesion.usuarioId) : { tareas: 0, otra: 0 }]);
   const { aviso } = await searchParams;
 
   return (
@@ -53,9 +53,10 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
         </p>
       ) : null}
 
-      {porClasificar ? (
+      {porClasificar.tareas || porClasificar.otra ? (
         <p className="aviso aviso-info" data-testid="pendientes-clasificacion">
-          <Link href="/pendientes-clasificacion"><strong>Pendientes de clasificación y revisión ({porClasificar})</strong></Link> · lo que está por clasificar o por revisar en lo comprado.
+          <Link href="/pendientes-clasificacion"><strong>Pendientes de clasificación y revisión ({porClasificar.tareas})</strong></Link> · lo que te toca clasificar o revisar
+          {porClasificar.otra ? ` · además, ${porClasificar.otra} que revisa otra persona` : ""}.
         </p>
       ) : null}
 

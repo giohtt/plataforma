@@ -76,6 +76,8 @@ test("reclasificar desde el gasto, con vista previa, y la bandeja de Dirección"
   const g2 = await gasto(await clave(sueldos), "700");
 
   await entrar(page, dg.correo);
+  const corte = new Date();
+  await new Promise((r) => setTimeout(r, 50));
   // Reclasificar: vista previa (no guarda), luego confirmar.
   await page.goto(`/sucursales/${x.codigo}/gastos/${g1}`);
   const f = page.getByTestId("formulario-reclasificar");
@@ -94,6 +96,18 @@ test("reclasificar desde el gasto, con vista previa, y la bandeja de Dirección"
   await expect(page.getByTestId("reclasificaciones")).toContainText("$250.00, mismo importe · «Eran bolsas de jabón»");
   await expect(page.getByTestId("desglose-pagado")).toContainText(`${jabon} · Operación RCL ${s} › Limpieza RCL › Jabón RCL`);
   await expect(page.getByTestId("reclasificada")).toBeVisible();
+
+  // Reporte por catálogo con el corte anterior: la histórica como estaba; la actual, agrupada con la clasificación más reciente; el mismo total.
+  const consulta = (vista: string) => `/reportes/gastos/catalogo?${new URLSearchParams([["s", x.codigo], ["desde", hoy()], ["hasta", hoy()], ["corte", corte.toISOString()], ["vista", vista]])}`;
+  await page.goto(consulta("historica"));
+  await expect(page.locator(`[data-testid="nodo-subcuenta"][data-codigo="${utensilios}"]`)).toContainText("$250.00");
+  await expect(page.locator(`[data-testid="nodo-subcuenta"][data-codigo="${jabon}"]`)).toHaveCount(0);
+  const total = await page.getByTestId("total-catalogo").textContent();
+  await page.goto(consulta("hoy"));
+  await expect(page.getByTestId("aviso-vista-hoy")).toContainText("Movimientos al corte, presentados con la clasificación actual");
+  await expect(page.locator(`[data-testid="nodo-subcuenta"][data-codigo="${jabon}"]`)).toContainText("$250.00");
+  await expect(page.locator(`[data-testid="nodo-subcuenta"][data-codigo="${utensilios}"]`)).toHaveCount(0);
+  await expect(page.getByTestId("total-catalogo")).toHaveText(total!);
 
   // Otra cuenta restringida: muestra quién pierde acceso y pide confirmación expresa.
   await page.goto(`/sucursales/${x.codigo}/gastos/${g2}`);

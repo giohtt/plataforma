@@ -56,6 +56,7 @@ export type LineaReporte = {
   solicitado?: string | null;
   /** Reclasificada por Dirección hasta el corte (22 dic 2026): la subcuenta es la vigente entonces; el importe no cambia. */
   reclasificada?: boolean;
+  orden?: number;
 };
 
 const textoLinea = (l: Pick<LineaReporte, "codigo" | "ruta" | "periodo" | "reclasificada">) =>
@@ -141,6 +142,12 @@ export type FilaGasto = {
    * entra en el total; al clasificarse no se suma de nuevo.
    */
   porClasificar: boolean;
+  /**
+   * La misma fila (mismo pago e importe, que determina el corte) con su clasificación más reciente, aunque sea posterior
+   * al corte (22 dic 2026, 11:02). Solo para «Movimientos al corte, presentados con la clasificación actual».
+   */
+  desgloseActual: LineaReporte[];
+  porClasificarActual: boolean;
 };
 export type Renglon = { etiqueta: string; n: number; importe: string };
 export type Aparte = { n: number; importe: string };
@@ -313,7 +320,7 @@ export async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio:
            (select x.codigo from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as "subcuentaCodigo",
            (select x.ruta from gasto_partida x where x.gasto_id = g.id and x.version = v.version and x.orden = 1) as ruta,
            -- Cada línea con la clasificación vigente al corte (reclasificación de Dirección, 22 dic 2026): mismo importe.
-           (select json_agg(json_build_object('codigo', e.codigo, 'nombre', e.nombre, 'ruta', e.ruta, 'importe', x.importe::text,
+           (select json_agg(json_build_object('orden', x.orden, 'codigo', e.codigo, 'nombre', e.nombre, 'ruta', e.ruta, 'importe', x.importe::text,
                                               'nueva', x.partida_orden is null and not exists (select 1 from anticipo_comprobado kk where kk.excedente_gasto_id = g.id),
                                               'solicitado', (select gp.importe::text from gasto_partida gp where gp.gasto_id = g.id and gp.version = p.version and gp.orden = x.partida_orden),
                                               'reclasificada', e.reclasificada,
@@ -322,6 +329,13 @@ export async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio:
             from pago_partida x cross join lateral partida_al(x.pago_id, x.orden, ${c}::text::timestamptz) e
             where x.pago_id = p.id and x.en <= ${c}::text::timestamptz) as desglose,
            p.desglose = 'por_clasificar' and not exists (select 1 from pago_partida x where x.pago_id = p.id and x.en <= ${c}::text::timestamptz) as "porClasificar",
+           -- Mismo pago e importe, con su clasificación más reciente (aunque sea posterior al corte; 22 dic 2026, 11:02).
+           (select json_agg(json_build_object('orden', x.orden, 'codigo', e.codigo, 'nombre', e.nombre, 'ruta', e.ruta, 'importe', x.importe::text, 'nueva', false,
+                                              'reclasificada', e.reclasificada,
+                                              'periodo', case when e.periodo_desde is not null then json_build_object('desde', to_char(e.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(e.periodo_hasta, 'YYYY-MM-DD')) end)
+                            order by x.orden)
+            from pago_partida x cross join lateral partida_al(x.pago_id, x.orden, 'infinity') e where x.pago_id = p.id) as "desgloseActual",
+           p.desglose = 'por_clasificar' and not exists (select 1 from pago_partida x where x.pago_id = p.id) as "porClasificarActual",
            case when cambio_al(p.id, ${c}::text::timestamptz) then
              case when exists (select 1 from revision_cambio_compra rc where rc.pago_id = p.id and rc.en <= ${c}::text::timestamptz) then 'revisado' else 'por_revisar' end
            end as "cambioComprado"
@@ -370,6 +384,21 @@ export async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio:
            end as desglose,
            exists (select 1 from linea_comprobada l left join clasificacion_linea cl on cl.anticipo_id = l.anticipo_id and cl.orden = l.orden and cl.en <= ${c}::text::timestamptz
                    where l.anticipo_id = k.anticipo_id and l.categoria is null and cl.categoria is null) as "porClasificar",
+           case when exists (select 1 from linea_comprobada l where l.anticipo_id = k.anticipo_id) then
+             (select json_agg(json_build_object('orden', l.orden, 'codigo', coalesce(l.codigo, cl.codigo), 'nombre', coalesce(l.nombre, cl.nombre), 'ruta', coalesce(l.ruta, cl.ruta),
+                                                'importe', l.excedente::text, 'nueva', false,
+                                                'periodo', case when coalesce(l.periodo_desde, cl.periodo_desde) is not null then json_build_object('desde', to_char(coalesce(l.periodo_desde, cl.periodo_desde), 'YYYY-MM-DD'), 'hasta', to_char(coalesce(l.periodo_hasta, cl.periodo_hasta), 'YYYY-MM-DD')) end)
+                              order by l.orden)
+              from linea_comprobada l left join clasificacion_linea cl on cl.anticipo_id = l.anticipo_id and cl.orden = l.orden
+              where l.anticipo_id = k.anticipo_id and l.excedente > 0)
+           else
+             (select json_agg(json_build_object('orden', x.orden, 'codigo', x.codigo, 'nombre', x.nombre, 'ruta', x.ruta, 'importe', x.importe::text, 'nueva', false,
+                                                'periodo', case when x.periodo_desde is not null then json_build_object('desde', to_char(x.periodo_desde, 'YYYY-MM-DD'), 'hasta', to_char(x.periodo_hasta, 'YYYY-MM-DD')) end)
+                              order by x.orden)
+              from gasto_partida x where x.gasto_id = g.id and x.version = v.version)
+           end as "desgloseActual",
+           exists (select 1 from linea_comprobada l left join clasificacion_linea cl on cl.anticipo_id = l.anticipo_id and cl.orden = l.orden
+                   where l.anticipo_id = k.anticipo_id and l.categoria is null and cl.categoria is null) as "porClasificarActual",
            null as "cambioComprado"
     from anticipo_comprobado k join pago_gasto pk on pk.id = k.pago_id join gasto g on g.id = k.excedente_gasto_id
     join sucursal b on b.id = g.sucursal_id join sucursal pa on pa.id = g.sucursal_paga_id
@@ -389,7 +418,7 @@ export async function calcular(tx: Tx, usuarioId: string, ids: string[], inicio:
     if (f.cambioComprado === "por_revisar") pendientes.push(CAMBIO_POR_REVISAR);
     const revisado = revisadoDe(base);
     if (f.cambioComprado === "revisado") revisado.push(CAMBIO_REVISADO);
-    return { ...base, desglose: f.desglose ?? [], grupo: grupoDe(base), pendientes, revisado };
+    return { ...base, desglose: f.desglose ?? [], desgloseActual: f.desgloseActual ?? [], grupo: grupoDe(base), pendientes, revisado };
   });
   const total = { n: filas.length, importe: pesos(filas.reduce((n, f) => n + cent(f.importe), 0)) };
   const vistas: Record<Vista, Renglon[]> = {

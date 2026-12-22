@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type postgres from "postgres";
 import type { Entorno } from "./entorno";
-import { categoriasPara, errorDeDesglose, reclasificacionesDe, sucursalDe, type Categoria, type ErrorGasto, type Periodo } from "./gastos";
+import { errorDeDesglose, reclasificacionesDe, sucursalDe, type Categoria, type ErrorGasto, type Periodo } from "./gastos";
 
 /**
  * Reclasificación por Dirección y «Pendientes de clasificación y revisión» (catálogo de egresos, PR 8; acordado el
@@ -15,7 +15,9 @@ import { categoriasPara, errorDeDesglose, reclasificacionesDe, sucursalDe, type 
  *   «Clasificó lo declarado»). Cada consulta usa la clasificación vigente a su corte; la descarga no cierra el periodo.
  * - La nueva subcuenta: activa; con su periodo si lo requiere; sin mezclar cuentas restringidas con otras ni cuentas de
  *   «solicitud aparte» (remuneraciones); con acceso de quien reclasifica en ambas sucursales.
- * - Si cambia quién puede consultar el egreso, la vista previa lo muestra y pide confirmación expresa.
+ * - El acceso lo determinan las restricciones vigentes de la clasificación vigente (22 dic 2026, 11:02): si reclasificar
+ *   cambia quién puede consultar el egreso, la vista previa lo muestra (quién gana y quién pierde) y pide confirmación
+ *   expresa. El historial se conserva completo.
  * - No resuelve la revisión de un «Cambio en lo comprado» ni autoriza un excedente o reembolso.
  */
 type Sql = postgres.Sql;
@@ -63,7 +65,14 @@ export async function opcionesReclasificacion(db: Sql | Tx, usuarioId: string, g
   if (!lineas.length) return null; // Por clasificar: primero se clasifica lo declarado.
   return {
     lineas: lineas.map(({ desde, hasta, ...l }) => ({ ...l, periodo: periodo(desde, hasta) })),
-    subcuentas: await categoriasPara(db, usuarioId, gastoId, g.sucursal, g.paga),
+    // Cualquier subcuenta disponible: restringida solo con acceso en ambas sucursales. La separación (todas las líneas
+    // restringidas o ninguna) y quién gana o pierde acceso se revisan en la vista previa.
+    subcuentas: await db<Categoria[]>`
+      select c.clave, c.codigo || ' · ' || cu.nombre || ' › ' || c.nombre as nombre, c.de_prueba as "dePrueba", c.requiere_periodo as "requierePeriodo"
+      from categoria_gasto c join catalogo_cuenta cu on cu.id = c.cuenta_id
+      where subcuenta_seleccionable(c.clave)
+        and (not cu.restringida or (acceso_restringido_en(${usuarioId}, cu.id, ${g.sucursal}) and acceso_restringido_en(${usuarioId}, cu.id, ${g.paga})))
+      order by c.codigo`,
   };
 }
 
@@ -162,7 +171,6 @@ export async function reclasificarPartidas(
     if (e instanceof SinGuardar) return e.r;
     if (e instanceof Error && e.message.includes("ya tiene esa subcuenta")) return { ok: false, error: "ya_tiene" };
     if (e instanceof Error && e.message.includes("Reclasificar requiere")) return { ok: false, error: "sin_permiso" };
-    if (e instanceof Error && e.message.includes("se registra como gasto ya pagado restringido")) return { ok: false, error: "desglose_restringida" };
     const x = errorDeDesglose(e);
     if (x) return { ok: false, error: x };
     throw e;
@@ -176,12 +184,13 @@ export async function reclasificarPartidas(
  *     99), con su clasificación de hoy.
  *   - Por revisar: «Cambio en lo comprado» sin revisión. Reclasificar no lo resuelve.
  */
-export type PendienteClasificacion = {
-  clave: string; sucursal: string; sucursalNombre: string; concepto: string; importe: string; que: string; desde: Date;
-  /** Por revisar: si esta persona puede revisarlo (no quien pagó o recibió el anticipo, entre otras reglas). */
-  puedeRevisar?: boolean;
-};
-export type Pendientes = { porClasificar: PendienteClasificacion[]; porRevisar: PendienteClasificacion[] };
+export type PendienteClasificacion = { clave: string; sucursal: string; sucursalNombre: string; concepto: string; importe: string; que: string; desde: Date };
+/**
+ * - porClasificar y porRevisar: tareas que esta persona puede atender.
+ * - revisaOtra: cambios en lo comprado de gastos a los que tiene acceso pero que no puede revisar (pagó, registró o
+ *   recibió el anticipo, o le falta facultad): se muestran aparte, con «Lo revisa otra persona», sin poder resolverlos.
+ */
+export type Pendientes = { porClasificar: PendienteClasificacion[]; porRevisar: PendienteClasificacion[]; revisaOtra: PendienteClasificacion[] };
 
 export async function pendientesClasificacion(db: Sql | Tx, usuarioId: string): Promise<Pendientes> {
   const porClasificar = await db<PendienteClasificacion[]>`
@@ -204,21 +213,28 @@ export async function pendientesClasificacion(db: Sql | Tx, usuarioId: string): 
       join categoria_gasto c on c.clave = e.categoria join catalogo_cuenta cu on cu.id = c.cuenta_id join catalogo_grupo gr on gr.id = cu.grupo_id
       where gr.tipo = 'por_clasificar' and puede_reclasificar(${usuarioId}, g.id)
     ) t order by desde, clave`;
-  const porRevisar = await db<PendienteClasificacion[]>`
+  const revisar = await db<(PendienteClasificacion & { puede: boolean })[]>`
     select g.clave, s.codigo as sucursal, s.nombre as "sucursalNombre", v.concepto, p.importe::text as importe,
-           'Cambio en lo comprado · por revisar' as que, p.en as desde,
-           impedimento_revision_cambio(${usuarioId}, p.id) is null as "puedeRevisar"
+           'Cambio en lo comprado · por revisar' as que, p.en as desde, impedimento_revision_cambio(${usuarioId}, p.id) is null as puede
     from pago_gasto p join gasto g on g.id = p.gasto_id join sucursal s on s.id = g.sucursal_id
     join lateral (select concepto from gasto_version y where y.gasto_id = g.id and y.version = p.version) v on true
     where cambio_en_lo_comprado(p.id) and not exists (select 1 from revision_cambio_compra r where r.pago_id = p.id)
-      and puede_reclasificar(${usuarioId}, g.id)
+      and egreso_visible(${usuarioId}, g.id)
+      and (exists (select 1 from perfiles_en_sucursal(${usuarioId}, g.sucursal_id) r where r = 'direccion')
+           or exists (select 1 from perfiles_en_sucursal(${usuarioId}, g.sucursal_paga_id) r where r = 'direccion'))
     order by p.en, g.clave`;
-  return { porClasificar, porRevisar };
+  const sin = ({ puede: _, ...x }: PendienteClasificacion & { puede: boolean }) => x;
+  return {
+    porClasificar,
+    porRevisar: revisar.filter((x) => x.puede).map(sin),
+    revisaOtra: revisar.filter((x) => !x.puede).map((x) => ({ ...sin(x), que: "Cambio en lo comprado · Lo revisa otra persona" })),
+  };
 }
 
-export async function cuantosPendientesClasificacion(db: Sql | Tx, usuarioId: string): Promise<number> {
+/** Tareas que esta persona puede atender (sin las que revisa otra persona). */
+export async function cuantosPendientesClasificacion(db: Sql | Tx, usuarioId: string): Promise<{ tareas: number; otra: number }> {
   const p = await pendientesClasificacion(db, usuarioId);
-  return p.porClasificar.length + p.porRevisar.length;
+  return { tareas: p.porClasificar.length + p.porRevisar.length, otra: p.revisaOtra.length };
 }
 
 export { reclasificacionesDe };

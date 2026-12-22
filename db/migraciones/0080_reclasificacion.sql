@@ -10,8 +10,11 @@
 --   - La nueva subcuenta: activa; con su periodo si lo requiere; sin mezclar cuentas restringidas con otras ni cuentas
 --     de «solicitud aparte» (remuneraciones) con otras; con acceso de quien reclasifica a todas las partidas en ambas
 --     sucursales.
---   - Restricción: la clasificación anterior sigue protegiendo el egreso (también en cortes anteriores). Pasar a otra
---     cuenta restringida exige, para consultarlo, acceso también a la nueva: quien no lo tenga pierde acceso.
+--   - Acceso (22 dic 2026, 11:02): lo determinan las restricciones vigentes de la clasificación vigente. En un gasto con
+--     desglose real, son las subcuentas vigentes de sus líneas (la última reclasificación); las anteriores quedan en el
+--     historial pero no restringen por sí solas. Sin desglose real todavía (sin pagar, o pagado por clasificar), como
+--     hasta ahora. Si reclasificar cambia quién puede verlo, la vista previa lo muestra y exige confirmación expresa.
+--     Se mantiene la separación: todas las líneas del pago quedan restringidas o ninguna.
 --   - No resuelve por sí sola la revisión de un «Cambio en lo comprado» ni autoriza un excedente o reembolso.
 
 create table reclasificacion_partida (
@@ -118,28 +121,17 @@ create trigger reclasificacion_sin_vaciar before truncate on reclasificacion_par
 create function reclasificacion_separada() returns trigger
 language plpgsql as $$
 declare
-  p     pago_gasto;
-  restr boolean;
+  p pago_gasto;
 begin
   select * into p from pago_gasto where id = new.pago_id;
-  select bool_or(cu.restringida) into restr from gasto_partida gp join categoria_gasto s on s.clave = gp.categoria
-    join catalogo_cuenta cu on cu.id = s.cuenta_id where gp.gasto_id = p.gasto_id and gp.version = p.version;
-  if exists (select 1 from pago_partida pp cross join lateral partida_al(pp.pago_id, pp.orden, 'infinity') e
-             join categoria_gasto s on s.clave = e.categoria join catalogo_cuenta cu on cu.id = s.cuenta_id
-             where pp.pago_id = p.id and cu.restringida and not restr) then
-    raise exception 'No se pasa a una cuenta restringida lo de un gasto que no lo era: se registra como gasto ya pagado restringido'
-      using errcode = 'check_violation';
-  end if;
-  if exists (select 1 from pago_partida pp cross join lateral partida_al(pp.pago_id, pp.orden, 'infinity') e
-             join categoria_gasto s on s.clave = e.categoria join catalogo_cuenta cu on cu.id = s.cuenta_id
-             where pp.pago_id = p.id and not cu.restringida and restr) then
+  if (select count(distinct cu.restringida) from pago_partida pp cross join lateral partida_al(pp.pago_id, pp.orden, 'infinity') e
+      join categoria_gasto s on s.clave = e.categoria join catalogo_cuenta cu on cu.id = s.cuenta_id where pp.pago_id = p.id) > 1 then
     raise exception 'No se mezclan partidas de cuentas restringidas con otras: van en una solicitud aparte' using errcode = 'check_violation';
   end if;
-  if exists (select 1 from (select gp.categoria from gasto_partida gp where gp.gasto_id = p.gasto_id and gp.version = p.version
-                            union select e.categoria from pago_partida pp cross join lateral partida_al(pp.pago_id, pp.orden, 'infinity') e where pp.pago_id = p.id) c
-             join categoria_gasto s on s.clave = c.categoria join catalogo_cuenta cu on cu.id = s.cuenta_id where cu.solicitud_aparte)
-     and (select count(distinct s.cuenta_id) from (select e.categoria from pago_partida pp cross join lateral partida_al(pp.pago_id, pp.orden, 'infinity') e where pp.pago_id = p.id) c
-          join categoria_gasto s on s.clave = c.categoria) > 1 then
+  if exists (select 1 from pago_partida pp cross join lateral partida_al(pp.pago_id, pp.orden, 'infinity') e
+             join categoria_gasto s on s.clave = e.categoria join catalogo_cuenta cu on cu.id = s.cuenta_id where pp.pago_id = p.id and cu.solicitud_aparte)
+     and (select count(distinct s.cuenta_id) from pago_partida pp cross join lateral partida_al(pp.pago_id, pp.orden, 'infinity') e
+          join categoria_gasto s on s.clave = e.categoria where pp.pago_id = p.id) > 1 then
     raise exception 'Esa cuenta va en una solicitud aparte: sus partidas no se mezclan con las de otra cuenta' using errcode = 'check_violation';
   end if;
   return null;
@@ -147,31 +139,32 @@ end $$;
 create constraint trigger reclasificacion_separada after insert on reclasificacion_partida
   deferrable initially deferred for each row execute function reclasificacion_separada();
 
--- Visibilidad y restricción: también las subcuentas a las que se reclasificó (la anterior sigue protegiendo).
+-- Subcuentas vigentes de un gasto (22 dic 2026, 11:02). Con desglose real: la clasificación vigente de cada línea.
+-- Sin desglose real todavía: las de sus versiones, partidas y lo declarado (como hasta ahora).
+create function categorias_vigentes(p_gasto uuid) returns setof text
+language sql stable as $$
+  select e.categoria from pago_gasto pg join pago_partida pp on pp.pago_id = pg.id
+  cross join lateral partida_al(pp.pago_id, pp.orden, 'infinity') e where pg.gasto_id = p_gasto
+  union
+  select x.categoria from (select v.categoria from gasto_version v where v.gasto_id = p_gasto
+                           union select p.categoria from gasto_partida p where p.gasto_id = p_gasto
+                           union select coalesce(l.categoria, c.categoria) from anticipo_gasto a join linea_comprobada l on l.anticipo_id = a.id
+                                 left join clasificacion_linea c on c.anticipo_id = l.anticipo_id and c.orden = l.orden where a.gasto_id = p_gasto) x
+  where x.categoria is not null
+    and not exists (select 1 from pago_gasto pg join pago_partida pp on pp.pago_id = pg.id where pg.gasto_id = p_gasto)
+$$;
+
 create or replace function gasto_restringido(p_gasto uuid) returns boolean
 language sql stable as $$
   select exists (select 1 from catalogo_cuenta where restringida)
-     and exists (select 1 from (select v.categoria from gasto_version v where v.gasto_id = p_gasto
-                                union select p.categoria from gasto_partida p where p.gasto_id = p_gasto
-                                union select pp.categoria from pago_partida pp join pago_gasto pg on pg.id = pp.pago_id where pg.gasto_id = p_gasto
-                                union select r.categoria from reclasificacion_partida r join pago_gasto pg on pg.id = r.pago_id where pg.gasto_id = p_gasto
-                                union select coalesce(l.categoria, c.categoria) from anticipo_gasto a join linea_comprobada l on l.anticipo_id = a.id
-                                      left join clasificacion_linea c on c.anticipo_id = l.anticipo_id and c.orden = l.orden where a.gasto_id = p_gasto) x
-                 join categoria_gasto c on c.clave = x.categoria join catalogo_cuenta cu on cu.id = c.cuenta_id
-                 where cu.restringida)
+     and exists (select 1 from categorias_vigentes(p_gasto) x(categoria)
+                 join categoria_gasto c on c.clave = x.categoria join catalogo_cuenta cu on cu.id = c.cuenta_id where cu.restringida)
 $$;
 create or replace function egreso_visible(p_usuario uuid, p_gasto uuid) returns boolean
 language sql stable as $$
   select not exists (select 1 from catalogo_cuenta where restringida)
       or not exists (
-           select 1 from gasto g
-           join (select v.gasto_id, v.categoria from gasto_version v where v.gasto_id = p_gasto
-                 union select p.gasto_id, p.categoria from gasto_partida p where p.gasto_id = p_gasto
-                 union select pg.gasto_id, pp.categoria from pago_partida pp join pago_gasto pg on pg.id = pp.pago_id where pg.gasto_id = p_gasto
-                 union select pg.gasto_id, r.categoria from reclasificacion_partida r join pago_gasto pg on pg.id = r.pago_id where pg.gasto_id = p_gasto
-                 union select a.gasto_id, coalesce(l.categoria, c.categoria) from anticipo_gasto a join linea_comprobada l on l.anticipo_id = a.id
-                       left join clasificacion_linea c on c.anticipo_id = l.anticipo_id and c.orden = l.orden where a.gasto_id = p_gasto) x
-             on x.gasto_id = g.id
+           select 1 from gasto g cross join categorias_vigentes(p_gasto) x(categoria)
            join categoria_gasto c on c.clave = x.categoria
            join catalogo_cuenta cu on cu.id = c.cuenta_id
            where g.id = p_gasto and cu.restringida

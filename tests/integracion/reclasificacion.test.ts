@@ -3,7 +3,8 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { excelCatalogo, pdfCatalogo } from "@/lib/archivo-catalogo";
 import { cambiarCatalogo } from "@/lib/catalogo-egresos";
-import { decidirGasto, detalleGasto, registrarPago, solicitarGasto, type LineaDesglose } from "@/lib/gastos";
+import { decidirGasto, detalleGasto, registrarPago, revisarCambioComprado, solicitarGasto, type LineaDesglose } from "@/lib/gastos";
+import { inflateSync } from "node:zlib";
 import { pendientesClasificacion, reclasificarPartidas, reclasificacionesDe } from "@/lib/reclasificacion";
 import { prepararDescargaCatalogo, reporteCatalogo, type Nodo, type ReporteCatalogo } from "@/lib/reporte-catalogo";
 import { prepararDescargaGastos, reporteGastos } from "@/lib/reporte-gastos";
@@ -20,6 +21,17 @@ const D = "@prueba.fitnessland.invalid";
 const MOTIVO = "Prueba ficticia de reclasificación";
 const hoy = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date());
 const espera = () => new Promise((r) => setTimeout(r, 25));
+function textoPdf(b: Buffer) {
+  const crudo = b.toString("latin1");
+  const partes: string[] = [];
+  for (const m of crudo.matchAll(/\/Length (\d+)[^>]*>>\s*stream\r?\n/g)) {
+    const datos = crudo.slice(m.index! + m[0].length, m.index! + m[0].length + Number(m[1]));
+    let flujo: string;
+    try { flujo = inflateSync(Buffer.from(datos, "latin1")).toString("latin1"); } catch { flujo = datos; }
+    for (const t of flujo.matchAll(/<([0-9A-Fa-f]+)> Tj/g)) partes.push(new TextDecoder("windows-1252").decode(Buffer.from(t[1], "hex")));
+  }
+  return partes.join(" ").replace(/\s+/g, " ");
+}
 const buscar = (r: ReporteCatalogo, codigo: string): Nodo | undefined => {
   const v = (n: Nodo): Nodo | undefined => n.codigo === codigo ? n : n.hijos.map(v).find(Boolean);
   return r.tipos.map(v).find(Boolean);
@@ -111,6 +123,7 @@ describe.skipIf(!URL_ADMIN)("reclasificación por Dirección", () => {
     e.rem = await catalogo({ accion: "crear_cuenta", destino: g, nombre: "Remuneraciones RX" });
     e.sueldos = await catalogo({ accion: "crear_subcuenta", destino: e.rem, nombre: "Sueldos RX" });
     await catalogo({ accion: "restringir", destino: e.rem });
+    await catalogo({ accion: "marcar_aparte", destino: e.rem });
     e.hon = await catalogo({ accion: "crear_cuenta", destino: g, nombre: "Honorarios RX" });
     e.honorarios = await catalogo({ accion: "crear_subcuenta", destino: e.hon, nombre: "Honorarios profesionales RX" });
     await catalogo({ accion: "restringir", destino: e.hon });
@@ -161,11 +174,36 @@ describe.skipIf(!URL_ADMIN)("reclasificación por Dirección", () => {
     expect(h2.find((x) => x.startsWith("Pago registrado"))).toContain(`${e.hojas} Hojas RX $300.00`);
     expect(h2.filter((x) => x.startsWith("Reclasificó"))).toEqual([
       `Reclasificó lo comprado: ${e.hojas} · Operación RX › Papelería RX › Hojas RX → ${e.jabon} · Operación RX › Limpieza RX › Jabón RX · mismo importe · «Eran bolsas de jabón, no hojas»`]);
+    // «Movimientos al corte, presentados con la clasificación actual»: las filas del corte, agrupadas con la clasificación
+    // más reciente (aunque sea posterior al corte) y los nombres actuales; el mismo total.
+    const actual = await reporteCatalogo(sql, e.dg, { sucursales: [suc[0].codigo], desde: hoy(), hasta: hoy(), corte: corte.toISOString(), vista: "hoy" }).then((x) => x!);
+    expect([buscar(actual, e.hojas), buscar(actual, e.jabon)?.total, actual.total]).toEqual([undefined, "300.00", r1.total]);
+    expect(actual.detalle.find((l) => l.clave === c && l.codigo === e.jabon)!.nota).toBe(`Al corte: «${e.hojas} · Operación RX › Papelería RX › Hojas RX»`);
+    for (const formato of ["xlsx", "pdf"]) {
+      const a = await prepararDescargaCatalogo(sql, e.dg, { sucursales: [suc[0].codigo], desde: hoy(), hasta: hoy(), corte: corte.toISOString(), vista: "hoy", formato }, PRUEBAS);
+      if (!a.ok) throw new Error(a.error);
+      expect(a.archivo.reporte.total).toEqual(r1.total);
+      if (formato === "xlsx") {
+        const libro = new (await import("exceljs")).default.Workbook();
+        await libro.xlsx.load((await excelCatalogo(a.archivo)) as unknown as ArrayBuffer);
+        const celdas: string[] = [];
+        libro.eachSheet((h) => h.eachRow((f) => (f.values as unknown[]).slice(1).forEach((x) => celdas.push(String(x ?? "")))));
+        expect(celdas.join(" | ")).toContain("Movimientos al corte, presentados con la clasificación actual");
+      } else {
+        expect(textoPdf(await pdfCatalogo(a.archivo))).toContain("Movimientos al corte, presentados con la clasificación actual");
+      }
+    }
+    // Jabón no estaba en lo solicitado: reclasificar un error de categoría no abre «Cambio en lo comprado».
+    expect((await sql<{ c: boolean }[]>`select cambio_en_lo_comprado(p.id) as c from pago_gasto p join gasto g on g.id = p.gasto_id where g.clave = ${c}`)[0].c).toBe(false);
+    expect(g2.filas.find((f) => f.clave === c)!.cambioComprado).toBeNull();
     // Una segunda reclasificación conserva la primera.
     expect(await reclasificar(e.dg, suc[0], c, [{ orden: 2, categoria: e.c_hojas }], { motivo: "Sí eran hojas: se revisó el ticket" })).toMatchObject({ ok: true, guardado: true });
     expect((await historialDe(e.dg, suc[0], c)).filter((x) => x.startsWith("Reclasificó"))).toHaveLength(2);
     expect(buscar(await catalogoRep(e.dg, [suc[0].codigo], despues), e.jabon)?.total).toBe("300.00");
     expect(buscar(await catalogoRep(e.dg, [suc[0].codigo]), e.hojas)?.total).toBe("300.00");
+    // La vista actual con el corte intermedio ya refleja la segunda; la histórica, la que había a ese corte.
+    const v2 = await reporteCatalogo(sql, e.dg, { sucursales: [suc[0].codigo], desde: hoy(), hasta: hoy(), corte: despues.toISOString(), vista: "hoy" }).then((x) => x!);
+    expect([buscar(v2, e.hojas)?.total, buscar(v2, e.jabon), v2.total]).toEqual(["300.00", undefined, r2.total]);
     // Importes, fecha de pago, proveedor, autorizaciones, dinero y el registro original: igual.
     expect(await intactos(c)).toEqual(datos);
     // El detalle muestra la clasificación de hoy y las reclasificaciones con su motivo.
@@ -193,7 +231,6 @@ describe.skipIf(!URL_ADMIN)("reclasificación por Dirección", () => {
     expect(await una(e.c_inactiva)).toEqual({ ok: false, error: "categoria" });
     expect(await una(e.c_renta)).toEqual({ ok: false, error: "periodo_requerido" });
     expect(await una(e.c_renta, { desde: "2026-12-10", hasta: "2026-12-01" })).toEqual({ ok: false, error: "periodo" });
-    expect(await una(e.c_sueldos)).toEqual({ ok: false, error: "desglose_restringida" });
     // Sin Dirección: no; Dirección en una sola de las dos sucursales del gasto: tampoco.
     expect(await una(e.c_jabon, { u: e.adm })).toEqual({ ok: false, error: "sin_permiso" });
     const ab = await gasto(suc[0], [[e.c_utensilios, "90"]], { paga: suc[1].id });
@@ -203,9 +240,13 @@ describe.skipIf(!URL_ADMIN)("reclasificación por Dirección", () => {
     expect(await una(e.c_renta, { desde: "2026-12-01", hasta: "2026-12-31" })).toMatchObject({ ok: true, guardado: true });
     expect((await reporteGastos(sql, e.dg, { codigo: suc[0].codigo, desde: hoy(), hasta: hoy() }))!.filas.find((f) => f.clave === c)!.desglose[0])
       .toMatchObject({ codigo: e.renta, periodo: { desde: "2026-12-01", hasta: "2026-12-31" }, reclasificada: true, importe: "120.00" });
-    // Lo restringido no pasa a otra cuenta que no lo es.
-    const r = await gasto(suc[0], [[e.c_sueldos, "700"]]);
-    expect(await reclasificar(e.dg, suc[0], r, [{ orden: 1, categoria: e.c_jabon }])).toEqual({ ok: false, error: "desglose_mezcla" });
+    // Separación: todas las líneas restringidas o ninguna; remuneraciones («solicitud aparte») no se mezclan con otra cuenta.
+    const m = await gasto(suc[0], [[e.c_utensilios, "60"], [e.c_hojas, "40"]]);
+    expect(await reclasificar(e.dg, suc[0], m, [{ orden: 1, categoria: e.c_sueldos }])).toEqual({ ok: false, error: "desglose_mezcla" });
+    expect(await reclasificar(e.dg, suc[0], m, [{ orden: 1, categoria: e.c_sueldos }, { orden: 2, categoria: e.c_honorarios }], { confirmoAcceso: true }))
+      .toEqual({ ok: false, error: "desglose_aparte" });
+    expect(await reclasificar(e.dg, suc[0], m, [{ orden: 1, categoria: e.c_sueldos }, { orden: 2, categoria: e.c_sueldos }], { confirmoAcceso: true }))
+      .toMatchObject({ ok: true, guardado: true });
     // Las filas no se modifican ni se borran.
     await expect(sql`update reclasificacion_partida set motivo = 'Cambio indebido del motivo'`).rejects.toThrow(/no se modifica/);
     await expect(sql`delete from reclasificacion_partida`).rejects.toThrow(/no se modifica/);
@@ -233,6 +274,28 @@ describe.skipIf(!URL_ADMIN)("reclasificación por Dirección", () => {
     expect(await detalleGasto(sql, e.dirRem, suc[0].codigo, c)).toBeNull();
     expect((await catalogoRep(e.dg, [suc[0].codigo], corte)).detalle.find((l) => l.clave === c)!.codigo).toBe(e.sueldos);
     expect((await catalogoRep(e.dg, [suc[0].codigo])).detalle.find((l) => l.clave === c)!.codigo).toBe(e.honorarios);
+
+    // Retirar la restricción: no se hace en silencio; la vista previa muestra quién gana acceso y exige confirmación.
+    const n = await gasto(suc[0], [[e.c_sueldos, "300"]]);
+    const antesN = new Date();
+    await espera();
+    expect((await catalogoRep(e.adm, [suc[0].codigo])).detalle.some((l) => l.clave === n)).toBe(false);
+    const w = await reclasificarPartidas(sql, e.dg, suc[0].codigo, { clave: n, lineas: [{ orden: 1, categoria: e.c_jabon }], motivo: "No era sueldo: era jabón", confirmar: false }, PRUEBAS);
+    if (!w.ok) throw new Error(w.error);
+    expect(w.previa.ganan).toContain("Administración RX");
+    expect(w.previa.pierden).toEqual([]);
+    expect(await reclasificarPartidas(sql, e.dg, suc[0].codigo, { clave: n, lineas: [{ orden: 1, categoria: e.c_jabon }], motivo: "No era sueldo: era jabón", confirmar: true, huella: w.previa.huella }, PRUEBAS))
+      .toMatchObject({ ok: false, error: "confirmar_acceso" });
+    expect((await catalogoRep(e.adm, [suc[0].codigo])).detalle.some((l) => l.clave === n)).toBe(false);
+    expect(await reclasificarPartidas(sql, e.dg, suc[0].codigo, { clave: n, lineas: [{ orden: 1, categoria: e.c_jabon }], motivo: "No era sueldo: era jabón", confirmar: true, huella: w.previa.huella, confirmoAcceso: true }, PRUEBAS))
+      .toMatchObject({ ok: true, guardado: true });
+    // El acceso lo dan las restricciones vigentes; el historial se conserva (con el corte anterior, como estaba entonces).
+    expect((await catalogoRep(e.adm, [suc[0].codigo])).detalle.find((l) => l.clave === n)!.codigo).toBe(e.jabon);
+    expect((await catalogoRep(e.adm, [suc[0].codigo], antesN)).detalle.find((l) => l.clave === n)!.codigo).toBe(e.sueldos);
+    expect((await detalleGasto(sql, e.adm, suc[0].codigo, n))!.reclasificaciones.map((x) => x.motivo)).toEqual(["No era sueldo: era jabón"]);
+    // Y se puede volver a restringir, también con vista previa y confirmación.
+    const z = await reclasificarPartidas(sql, e.dg, suc[0].codigo, { clave: n, lineas: [{ orden: 1, categoria: e.c_sueldos }], motivo: "Sí era sueldo: se revisó", confirmar: false }, PRUEBAS);
+    expect(z.ok && z.previa.pierden).toContain("Administración RX");
   });
 
   it("«Pendientes de clasificación y revisión»: «Otros · por clasificar» y «Cambio en lo comprado»; reclasificar no resuelve la revisión", async () => {
@@ -242,8 +305,14 @@ describe.skipIf(!URL_ADMIN)("reclasificación por Dirección", () => {
     const p = await pendientesClasificacion(sql, e.dg);
     expect(p.porClasificar.find((x) => x.clave === o)).toMatchObject({ que: `Registrado en ${e.otros} · Otros RX › Otros › Por clasificar RX`, importe: "45.00" });
     expect(p.porRevisar.find((x) => x.clave === cambio)).toMatchObject({ que: "Cambio en lo comprado · por revisar", importe: "300.00" });
-    // Solo para quien puede clasificar y revisar.
-    expect(await pendientesClasificacion(sql, e.adm)).toEqual({ porClasificar: [], porRevisar: [] });
+    expect(p.revisaOtra.some((x) => x.clave === cambio)).toBe(false);
+    // Dirección con acceso al gasto que no puede revisarlo: aparte, «Lo revisa otra persona», sin poder resolverlo.
+    const a = await pendientesClasificacion(sql, e.dirA);
+    expect(a.porRevisar.some((x) => x.clave === cambio)).toBe(false);
+    expect(a.revisaOtra.find((x) => x.clave === cambio)).toMatchObject({ que: "Cambio en lo comprado · Lo revisa otra persona" });
+    expect(await revisarCambioComprado(sql, e.dirA, suc[0].codigo, { clave: cambio, motivo: "Intento de revisión ficticio" }, PRUEBAS)).toMatchObject({ ok: false });
+    // Sin Dirección: nada.
+    expect(await pendientesClasificacion(sql, e.adm)).toEqual({ porClasificar: [], porRevisar: [], revisaOtra: [] });
     // Reclasificar lo de «Otros» lo saca de la lista; reclasificar lo comprado no resuelve la revisión.
     expect(await reclasificar(e.dg, suc[0], o, [{ orden: 1, categoria: e.c_jabon }])).toMatchObject({ ok: true, guardado: true });
     expect(await reclasificar(e.dg, suc[0], cambio, [{ orden: 2, categoria: e.c_utensilios }])).toMatchObject({ ok: true, guardado: true });
