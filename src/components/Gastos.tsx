@@ -222,11 +222,14 @@ export function FormularioCorreccion({ codigo, clave, version, categorias, actua
         <textarea id="motivo" name="motivo" maxLength={300} defaultValue={estado?.valores?.motivo ?? ""} aria-invalid={estado?.errores?.motivo ? true : undefined} />
         <ErrorCampo estado={estado} campo="motivo" />
       </div>
-      {estado?.valores?.ganan ? (
+      {estado?.valores?.cambiaAcceso ? (
         <div className="aviso aviso-error" data-testid="correccion-acceso">
-          <p><b>Cambia quién puede consultar esta solicitud.</b> Ganan acceso: {estado.valores.ganan}.</p>
-          <p><b>Estas personas podrán consultar también el historial y las clasificaciones anteriormente restringidas.</b></p>
-          <label className="casilla"><input type="checkbox" name="confirmo_acceso" value="si" data-testid="confirmo-acceso-correccion" /> Lo revisé y confirmo que podrán consultarlo, con su historial</label>
+          <p><b>Cambia quién puede consultar esta solicitud.</b></p>
+          {estado.valores.ganan ? <p>Ganan acceso: {estado.valores.ganan}.</p> : null}
+          {estado.valores.pierden ? <p>Pierden acceso: {estado.valores.pierden}.</p> : null}
+          {estado.valores.ganan ? <p data-testid="correccion-advertencia"><b>Estas personas podrán consultar también el historial y las clasificaciones anteriormente restringidas.</b></p> : null}
+          <label className="casilla"><input type="checkbox" name="confirmo_acceso" value="si" data-testid="confirmo-acceso-correccion" />
+            {estado.valores.ganan ? " Revisé quién gana o pierde acceso y confirmo que podrán consultar también el historial" : " Revisé quién pierde acceso y lo confirmo"}</label>
         </div>
       ) : null}
       <button className="boton boton-principal" type="submit" disabled={enviando}>{enviando ? "Guardando…" : "Guardar corrección"}</button>

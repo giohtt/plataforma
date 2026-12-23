@@ -10,6 +10,7 @@ import {
 import { comprobarObligacion, confirmarRecepcionObligacion, misObligaciones, registrarExcedenteObligacion, responderPregunta } from "@/lib/obligaciones";
 import { CAMBIO_POR_REVISAR, clasificacion, NOTA_POR_CATEGORIA, POR_CLASIFICAR, prepararDescargaGastos, reporteGastos } from "@/lib/reporte-gastos";
 import { opcionesReclasificacion, pendientesClasificacion, reclasificarPartidas } from "@/lib/reclasificacion";
+import { consultan } from "@/lib/gastos";
 import { reporteCatalogo } from "@/lib/reporte-catalogo";
 import { abrirTurno } from "@/lib/turnos";
 import { cargarDatosPrueba } from "../../scripts/datos-prueba.mjs";
@@ -334,7 +335,14 @@ describe.skipIf(!URL_ADMIN)("desglose de la compra completa", () => {
     expect((await detalleGasto(sql, e.dg, e.codigo, exc))!.reclasificaciones).toMatchObject([{ parte: "excedente", importe: "70.00", motivo: "También el excedente era sueldo" }]);
     expect(await registrarExcedenteObligacion(sql, e.rec, ref, PRUEBAS)).toEqual({ ok: false, error: "obligacion" });
     expect(await decidirGasto(sql, e.dg, e.codigo, { clave: exc, version: 1, decision: "autorizado", motivo: "" }, PRUEBAS)).toEqual({ ok: true });
+    // Registrar el pago del excedente no altera su acceso (lo daba ya la clasificación vigente de esa parte).
+    const idExc = (await sql<{ id: string }[]>`select id from gasto where clave = ${exc}`)[0].id;
+    const accesoAntes = await consultan(sql, idExc);
+    const sinAcceso = await sql<{ id: string }[]>`select u.id from usuario u where not egreso_visible(u.id, ${idExc}) order by u.id`;
     expect(await registrarExcedenteObligacion(sql, e.rec, ref, PRUEBAS)).toEqual({ ok: true });
+    expect(await consultan(sql, idExc)).toEqual(accesoAntes);
+    expect(await sql<{ id: string }[]>`select u.id from usuario u where not egreso_visible(u.id, ${idExc}) order by u.id`).toEqual(sinAcceso);
+    expect(sinAcceso.length).toBeGreaterThan(0);
     expect(await pagos(exc)).toMatchObject([{ desglose: "clasificado", importe: "70.00", lineas: [{ importe: "70.00", partida: null }] }]);
     // Su pago conserva la clasificación vigente de ese importe (no la original) y no lo duplica; los cortes anteriores, como entonces.
     expect((await pagos(exc))[0].lineas!.map((l) => [l.codigo, l.importe])).toEqual([[cSueldos, "70.00"]]);

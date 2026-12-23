@@ -311,7 +311,7 @@ describe.skipIf(!URL_ADMIN)("reclasificación por Dirección", () => {
     expect(await detalleGasto(sql, e.adm, suc[0].codigo, c)).toBeNull();
   });
 
-  it("antes del pago cuenta la versión vigente de la solicitud: ampliar el acceso al corregir advierte y exige confirmación", async () => {
+  it("antes del pago cuenta la versión vigente de la solicitud: si una corrección cambia el acceso, lo muestra y exige confirmación", async () => {
     const pedir = async (categoria: string) => {
       const r = await solicitarGasto(sql, e.dg, suc[0].codigo, { concepto: "Solicitud ficticia para corregir", categoria, importe: "80", proveedor: `Proveedor ${randomUUID().slice(0, 6)}`,
         nota: "", pagaId: "", compraDe: "", envio: randomUUID() }, PRUEBAS);
@@ -324,16 +324,21 @@ describe.skipIf(!URL_ADMIN)("reclasificación por Dirección", () => {
     // De restringida a no restringida: Administración gana acceso, con la advertencia del historial.
     const a = await pedir(e.c_sueldos);
     expect(await detalleGasto(sql, e.adm, suc[0].codigo, a)).toBeNull();
-    expect(await corregir(a, 1, e.c_jabon)).toEqual({ ok: false, error: "confirmar_acceso", ganan: expect.arrayContaining(["Administración RX"]) });
+    expect(await corregir(a, 1, e.c_jabon)).toEqual({ ok: false, error: "confirmar_acceso", ganan: expect.arrayContaining(["Administración RX"]), pierden: [] });
     expect(await detalleGasto(sql, e.adm, suc[0].codigo, a)).toBeNull();
     expect(await corregir(a, 1, e.c_jabon, true)).toEqual({ ok: true });
     // Ya no se acumula la versión anterior; quien ganó acceso ve también el historial (la versión 1).
     const d = (await detalleGasto(sql, e.adm, suc[0].codigo, a))!;
     expect(d.versiones.map((v) => v.version)).toEqual([1, 2]);
-    // De no restringida a restringida: pierde acceso; no hace falta confirmar (no amplía).
+    // Solo reduce el acceso (de no restringida a restringida): se muestra quién lo pierde y también exige confirmación.
     const b = await pedir(e.c_jabon);
-    expect(await corregir(b, 1, e.c_sueldos)).toEqual({ ok: true });
+    expect(await corregir(b, 1, e.c_sueldos)).toEqual({ ok: false, error: "confirmar_acceso", ganan: [], pierden: expect.arrayContaining(["Administración RX"]) });
+    expect(await detalleGasto(sql, e.adm, suc[0].codigo, b)).not.toBeNull();
+    expect(await corregir(b, 1, e.c_sueldos, true)).toEqual({ ok: true });
     expect(await detalleGasto(sql, e.adm, suc[0].codigo, b)).toBeNull();
+    // Si nadie cambia de acceso, no hace falta confirmar.
+    const c = await pedir(e.c_jabon);
+    expect(await corregir(c, 1, e.c_utensilios)).toEqual({ ok: true });
   });
 
   it("«Pendientes de clasificación y revisión»: «Otros · por clasificar» y «Cambio en lo comprado»; reclasificar no resuelve la revisión", async () => {

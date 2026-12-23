@@ -86,8 +86,8 @@ export async function accionCorregirGasto(previo: EstadoGasto, datos: FormData):
   const r = await corregirGasto(sql, sesion.usuarioId, codigo, { ...valores, partidas: partidasDe(valores), clave, version: Number(leer("version", 8)),
                                                                confirmoAcceso: leer("confirmo_acceso", 2) === "si" }, { entorno: leerEntorno() });
   if (r.ok) redirect(`/sucursales/${codigo}/gastos/${clave}?aviso=corregido`);
-  // Amplía el acceso: se muestra quién lo gana y se pide confirmación expresa (con los mismos datos capturados).
-  if (r.error === "confirmar_acceso") return { error: MENSAJES.confirmar_acceso, valores: { ...valores, ganan: (r.ganan ?? []).join(", ") }, intento };
+  // Cambia el acceso: se muestra quién lo gana o pierde y se pide confirmación expresa (con los mismos datos capturados).
+  if (r.error === "confirmar_acceso") return { error: MENSAJES.confirmar_acceso, valores: { ...valores, cambiaAcceso: "si", ganan: (r.ganan ?? []).join(", "), pierden: (r.pierden ?? []).join(", ") }, intento };
   return conError(r.error, valores, intento);
 }
 

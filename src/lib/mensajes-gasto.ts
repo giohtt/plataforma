@@ -14,7 +14,7 @@ export const MENSAJES: Record<ErrorGasto, string> = {
   motivo: "Escribe el motivo de la corrección (de 5 a 300 caracteres).",
   version: "Alguien más corrigió la solicitud mientras la editabas. Recarga la página para ver la versión actual.",
   sin_cambio: "No hay cambios: la solicitud ya tiene esos datos.",
-  confirmar_acceso: "Con esta corrección más personas podrán consultar la solicitud. Estas personas podrán consultar también el historial y las clasificaciones anteriormente restringidas. Confírmalo expresamente para guardar.",
+  confirmar_acceso: "Esta corrección cambia quién puede consultar la solicitud. Revisa quién gana o pierde acceso y confírmalo expresamente para guardar.",
   repetida: "Esta solicitud ya se envió. Recarga la página.",
   bloqueado_produccion: "Los gastos están desactivados fuera del entorno de pruebas.",
   decision: "Elige autorizar o rechazar.",

@@ -1409,24 +1409,24 @@ function solicitarEnTransaccion(sql: Sql, usuarioId: string, codigo: string, d: 
 
 /** Corrección de quien solicitó: una versión nueva con motivo; las anteriores se conservan. */
 /**
- * Corrección que amplía quién puede consultar la solicitud (22 dic 2026, 11:42): el acceso lo da la versión vigente, sin
- * acumular las anteriores, así que se advierte quién gana acceso —que también verá el historial y lo antes restringido— y
- * se exige confirmación expresa. Sin ella no se guarda.
+ * Corrección que cambia quién puede consultar la solicitud (22 dic 2026, 11:42 y 23 dic, 15:36): el acceso lo da la
+ * versión vigente, sin acumular las anteriores. Si alguien gana o pierde acceso, se muestra y se exige confirmación
+ * expresa; si alguien lo gana, se advierte además que verá el historial y lo antes restringido. Sin confirmar no se guarda.
  */
 class CorreccionSinConfirmar extends Error {
-  constructor(readonly ganan: string[]) { super("confirmar acceso"); }
+  constructor(readonly ganan: string[], readonly pierden: string[]) { super("confirmar acceso"); }
 }
 export async function corregirGasto(
   sql: Sql, usuarioId: string, codigo: string,
   d: CamposGasto & { clave: string; version: number; motivo: string; confirmoAcceso?: boolean },
   { entorno }: { entorno: Entorno },
-): Promise<{ ok: true } | { ok: false; error: ErrorGasto; ganan?: string[] }> {
+): Promise<{ ok: true } | { ok: false; error: ErrorGasto; ganan?: string[]; pierden?: string[] }> {
   if (entorno === "produccion") return { ok: false, error: "bloqueado_produccion" };
   if (!CODIGO.test(codigo) || !CLAVE.test(d.clave)) return { ok: false, error: "no_encontrada" };
   try {
     return await corregirEnTransaccion(sql, usuarioId, codigo, d);
   } catch (e) {
-    if (e instanceof CorreccionSinConfirmar) return { ok: false, error: "confirmar_acceso", ganan: e.ganan };
+    if (e instanceof CorreccionSinConfirmar) return { ok: false, error: "confirmar_acceso", ganan: e.ganan, pierden: e.pierden };
     const x = errorDeDesglose(e);
     if (x) return { ok: false, error: x === "desglose_mezcla" || x === "desglose_aparte" || x === "varias_bloqueadas" || x === "periodo_requerido" ? x : "categoria" };
     throw e;
@@ -1466,8 +1466,10 @@ function corregirEnTransaccion(sql: Sql, usuarioId: string, codigo: string, d: C
     await tx`insert into gasto_version (gasto_id, version, concepto, categoria, importe, proveedor, nota, motivo, registrada_por)
              values (${g.id}, ${u.version + 1}, ${v.v.concepto}, ${v.v.categoria}, ${v.v.importe}, ${v.v.proveedor}, ${v.v.nota}, ${motivo}, ${usuarioId})`;
     await guardarPartidas(tx, g.id, u.version + 1, v.v);
-    const ganan = (await consultan(tx, g.id)).filter((x) => !antesAcceso.some((y) => y.id === x.id)).map((x) => x.nombre);
-    if (ganan.length && !d.confirmoAcceso) throw new CorreccionSinConfirmar(ganan);
+    const despuesAcceso = await consultan(tx, g.id);
+    const ganan = despuesAcceso.filter((x) => !antesAcceso.some((y) => y.id === x.id)).map((x) => x.nombre);
+    const pierden = antesAcceso.filter((x) => !despuesAcceso.some((y) => y.id === x.id)).map((x) => x.nombre);
+    if ((ganan.length || pierden.length) && !d.confirmoAcceso) throw new CorreccionSinConfirmar(ganan, pierden);
     return { ok: true as const };
   });
 }
