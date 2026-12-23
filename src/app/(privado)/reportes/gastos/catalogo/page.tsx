@@ -100,7 +100,8 @@ export default async function ReporteCatalogoPagina({ searchParams }: { searchPa
       </nav>
       {vista === "hoy" ? (
         <p className="aviso aviso-info" data-testid="aviso-vista-hoy">
-          Vista distinta: agrupa con los nombres actuales del catálogo. Para ver cómo se registró cada importe, usa la vista histórica.
+          Vista distinta: <b>Movimientos al corte, presentados con la clasificación actual</b>. El corte decide qué pagos e importes entran; aquí se agrupan con la
+          clasificación más reciente (aunque sea posterior al corte) y los nombres actuales. El total no cambia. Para ver la clasificación y los nombres de su corte, usa la vista histórica.
         </p>
       ) : null}
 

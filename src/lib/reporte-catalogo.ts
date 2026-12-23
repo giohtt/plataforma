@@ -11,7 +11,9 @@ type Tx = TransactionSql<Record<string, unknown>>;
  *     de cada nivel son agrupaciones: no se suman entre sí para el total.
  *   - Vista histórica (por omisión): agrupa por código, con los nombres con que se registró cada importe; si un mismo
  *     código tuvo varios nombres en los movimientos incluidos, los muestra y avisa del cambio de nombre. Un renombre
- *     posterior al corte no la cambia. «Con la clasificación de hoy» es otra vista, con los nombres actuales.
+ *     posterior al corte no la cambia. «Movimientos al corte, presentados con la clasificación actual» es otra vista
+ *     (22 dic 2026, 11:02): el corte decide qué operaciones e importes entran; solo cambia cómo se agrupan (la
+ *     clasificación más reciente, aunque sea posterior al corte, y los nombres actuales). El total no cambia.
  *   - Por omisión, solo lo que tuvo movimiento; «Mostrar también cuentas sin movimiento» agrega lo demás del catálogo
  *     que existía al corte, respetando el acceso restringido de quien consulta.
  *   - Una columna por sucursal elegida (una, varias o todas las que consulta) y un total.
@@ -19,7 +21,7 @@ type Tx = TransactionSql<Record<string, unknown>>;
 export type VistaCatalogo = "historica" | "hoy";
 export const NOMBRE_VISTA_CATALOGO: Record<VistaCatalogo, string> = {
   historica: "Clasificación con que se registró (histórica)",
-  hoy: "Con la clasificación de hoy",
+  hoy: "Movimientos al corte, presentados con la clasificación actual",
 };
 export type Nivel = "tipo" | "grupo" | "cuenta" | "subcuenta";
 export type Importes = { porSucursal: Record<string, string>; total: string; gastos: number };
@@ -40,6 +42,8 @@ export type ReporteCatalogo = {
   detalle: LineaDetalle[];
 };
 
+/** Vista actual (22 dic 2026, 11:02): pantalla, Excel y PDF. */
+export const NOTA_VISTA_ACTUAL = "Movimientos al corte, presentados con la clasificación actual: el corte decide qué pagos e importes entran; se agrupan con la clasificación más reciente (aunque sea posterior al corte) y los nombres actuales. El total no cambia.";
 export const NOTA_SUBTOTALES = "Los subtotales de cada nivel agrupan lo de abajo y no se suman entre sí: el total sale una sola vez de las partidas.";
 export const NOTA_CONTEO_CATALOGO = "Un gasto con varias partidas aparece en cada subcuenta; el total lo cuenta una vez.";
 export const NOTA_CAMBIO_NOMBRE = "Cambió de nombre: se muestran los nombres con que se registraron los importes incluidos.";
@@ -61,17 +65,18 @@ const cent = (v: string) => Math.round(Number(v) * 100);
 const pesos = (c: number) => (c / 100).toFixed(2);
 
 /** Línea con su clasificación: la histórica (de la partida) o la de hoy (del catálogo actual, por código). */
-type Linea = { fila: FilaGasto; importe: string; subcuenta: string; nombres: { grupo: string; cuenta: string; subcuenta: string }; ruta: string };
+type Linea = { fila: FilaGasto; importe: string; subcuenta: string; nombres: { grupo: string; cuenta: string; subcuenta: string }; ruta: string; reclasificada: boolean };
 
-function lineasDe(f: FilaGasto): { porClasificar: boolean; lineas: Omit<Linea, "fila">[] } {
-  if (f.porClasificar) return { porClasificar: true, lineas: [] };
-  const d = f.desglose.length ? f.desglose
+function lineasDe(f: FilaGasto, actual = false): { porClasificar: boolean; lineas: Omit<Linea, "fila">[] } {
+  if (actual ? f.porClasificarActual : f.porClasificar) return { porClasificar: true, lineas: [] };
+  const desglose = actual ? f.desgloseActual : f.desglose;
+  const d = desglose.length ? desglose
     : f.subcuentaCodigo && f.ruta ? [{ codigo: f.subcuentaCodigo, nombre: f.categoria, ruta: f.ruta, importe: f.importe, periodo: f.periodo, nueva: false }] : [];
   return {
     porClasificar: false,
     lineas: d.map((l) => {
       const [grupo = "", cuenta = "", sub = l.nombre] = l.ruta.split(" › ");
-      return { importe: l.importe, subcuenta: l.codigo, nombres: { grupo, cuenta, subcuenta: sub || l.nombre }, ruta: l.ruta };
+      return { importe: l.importe, subcuenta: l.codigo, nombres: { grupo, cuenta, subcuenta: sub || l.nombre }, ruta: l.ruta, reclasificada: Boolean(l.reclasificada) };
     }),
   };
 }
@@ -131,7 +136,9 @@ export async function calcularCatalogo(
     // El total, una sola vez por gasto, de lo pagado.
     total.c.set(f.codigo, (total.c.get(f.codigo) ?? 0) + cent(f.importe));
     total.gastos.add(f.id);
-    const { porClasificar: pc, lineas } = lineasDe(f);
+    const { porClasificar: pc, lineas } = lineasDe(f, vista === "hoy");
+    // Para la nota de la vista actual: cómo estaba cada línea al corte.
+    const alCorte = vista === "hoy" ? lineasDe(f) : null;
     if (pc) {
       porClasificar.c.set(f.codigo, (porClasificar.c.get(f.codigo) ?? 0) + cent(f.importe));
       porClasificar.gastos.add(f.id);
@@ -147,9 +154,14 @@ export async function calcularCatalogo(
       sumar(cu, f.codigo, c, f.id, n.cuenta);
       sumar(s, f.codigo, c, f.id, n.subcuenta);
       const rutaHoy = actuales.get(l.subcuenta);
-      detalle.push({ clave: f.clave, sucursal: f.codigo, codigo: l.subcuenta, importe: l.importe,
-                     ruta: vista === "hoy" && rutaHoy ? `${rutaHoy.grupo} › ${rutaHoy.cuenta} › ${rutaHoy.subcuenta}` : l.ruta,
-                     nota: vista === "hoy" && rutaHoy && `${rutaHoy.grupo} › ${rutaHoy.cuenta} › ${rutaHoy.subcuenta}` !== l.ruta ? `Se registró como «${l.ruta}»` : null });
+      const ruta = vista === "hoy" && rutaHoy ? `${rutaHoy.grupo} › ${rutaHoy.cuenta} › ${rutaHoy.subcuenta}` : l.ruta;
+      // Al corte: la misma línea (mismo orden) en la vista histórica.
+      const antes = alCorte ? (alCorte.porClasificar ? null : alCorte.lineas[lineas.indexOf(l)] ?? null) : null;
+      detalle.push({ clave: f.clave, sucursal: f.codigo, codigo: l.subcuenta, importe: l.importe, ruta,
+                     nota: vista === "hoy"
+                       ? (alCorte?.porClasificar ? "Al corte estaba por clasificar"
+                          : antes && (antes.subcuenta !== l.subcuenta || antes.ruta !== ruta) ? `Al corte: «${antes.subcuenta} · ${antes.ruta}»` : null)
+                       : l.reclasificada ? "Reclasificada por Dirección hasta el corte (mismo importe)" : null });
     }
   }
 

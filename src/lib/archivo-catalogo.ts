@@ -1,6 +1,6 @@
 import { excelDeHojas, pdfDeHojas, type Celda, type Columna, type Fila, type Hoja, type Tabla } from "@/lib/archivo-gastos";
 import {
-  NOMBRE_VISTA_CATALOGO, NOTA_CAMBIO_NOMBRE, NOTA_CONTEO_CATALOGO, NOTA_SUBTOTALES, nombreNodo, type ArchivoCatalogo, type Importes, type Nodo, type ReporteCatalogo,
+  NOMBRE_VISTA_CATALOGO, NOTA_CAMBIO_NOMBRE, NOTA_VISTA_ACTUAL, NOTA_CONTEO_CATALOGO, NOTA_SUBTOTALES, nombreNodo, type ArchivoCatalogo, type Importes, type Nodo, type ReporteCatalogo,
 } from "@/lib/reporte-catalogo";
 import { LEYENDA_RESTRINGIDOS, POR_CLASIFICAR } from "@/lib/reporte-gastos";
 
@@ -43,7 +43,7 @@ function columnas(r: ReporteCatalogo, codigos: string[], conTotal: boolean): Col
   ];
 }
 
-const notaTabla = (r: ReporteCatalogo) => [NOTA_SUBTOTALES, NOTA_CONTEO_CATALOGO, ...(hayCambio(r) ? [NOTA_CAMBIO_NOMBRE] : [])].join(" ");
+const notaTabla = (r: ReporteCatalogo) => [...(r.vista === "hoy" ? [NOTA_VISTA_ACTUAL] : []), NOTA_SUBTOTALES, NOTA_CONTEO_CATALOGO, ...(hayCambio(r) ? [NOTA_CAMBIO_NOMBRE] : [])].join(" ");
 const hayCambio = (r: ReporteCatalogo) => { const v = (n: Nodo): boolean => n.cambioNombre || n.hijos.some(v); return r.tipos.some(v); };
 
 function detalle(r: ReporteCatalogo): Tabla {

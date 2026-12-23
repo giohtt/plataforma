@@ -180,7 +180,7 @@ describe.skipIf(!URL_ADMIN)("reporte por catálogo", () => {
     const hoyV = (await reporte(e.dg, [suc[0].codigo], { corte: corte.toISOString(), vista: "hoy", sinMovimiento: true }))!;
     expect(buscar(hoyV, e.utensilios)).toMatchObject({ nombres: ["Utensilios nuevos"], cambioNombre: false, total: "550.00" });
     expect(buscar(hoyV, e.sinUso)!.nombres).toEqual(["Escobas renombradas"]);
-    expect(hoyV.detalle.find((l) => l.codigo === e.utensilios)!.nota).toMatch(/^Se registró como «Operación ficticia › Limpieza ficticia › Utensilios/);
+    expect(hoyV.detalle.find((l) => l.codigo === e.utensilios)!.nota).toMatch(new RegExp(`^Al corte: «${e.utensilios.replaceAll(".", "\\.")} · Operación ficticia › Limpieza ficticia › Utensilios`));
     expect(hoyV.total).toEqual(h2.total);
     for (const vista of ["historica", "hoy"]) {
       const d = await prepararDescargaCatalogo(sql, e.dg, { sucursales: [suc[0].codigo], desde: hoy(), hasta: hoy(), corte: corte.toISOString(), vista, formato: "pdf" }, PRUEBAS);
@@ -199,7 +199,7 @@ describe.skipIf(!URL_ADMIN)("reporte por catálogo", () => {
         expect(pdf).toContain("Clasificación con que se registró (histórica)");
       } else {
         for (const t of [pdf, texto]) expect(t).toContain("Utensilios nuevos");
-        expect(pdf).toContain("Con la clasificación de hoy");
+        expect(pdf).toContain("Movimientos al corte, presentados con la clasificación actual");
       }
     }
   });

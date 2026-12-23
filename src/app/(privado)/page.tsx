@@ -7,6 +7,7 @@ import { requerirSesion } from "@/lib/sesion-servidor";
 import { esDireccionGeneral } from "@/lib/catalogo-egresos";
 import { facultadesAdministrar } from "@/lib/usuarios";
 import { cuantasObligaciones } from "@/lib/obligaciones";
+import { cuantosPendientesClasificacion } from "@/lib/reclasificacion";
 
 const ESTADO: Record<string, string> = { activa: "Activa", proxima: "Próxima apertura", inactiva: "Inactiva" };
 const fecha = new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_City", dateStyle: "medium" });
@@ -24,8 +25,8 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
     sql<{ n: number }[]>`select count(*)::int as n from sucursal where tiene_permiso(${sesion.usuarioId}, 'gasto.consultar', id)`,
     esDireccionGeneral(sql, sesion.usuarioId),
   ]);
-  const [nuevos, atajos, vencidos, obligaciones] = await Promise.all([gastos.n ? nuevosParaTi(sql, sesion.usuarioId) : 0, atajosGasto(sql, sesion.usuarioId),
-    anticiposVencidosParaAviso(sql, sesion.usuarioId), cuantasObligaciones(sql, sesion.usuarioId)]);
+  const [nuevos, atajos, vencidos, obligaciones, porClasificar] = await Promise.all([gastos.n ? nuevosParaTi(sql, sesion.usuarioId) : 0, atajosGasto(sql, sesion.usuarioId),
+    anticiposVencidosParaAviso(sql, sesion.usuarioId), cuantasObligaciones(sql, sesion.usuarioId), gastos.n ? cuantosPendientesClasificacion(sql, sesion.usuarioId) : { tareas: 0, otra: 0 }]);
   const { aviso } = await searchParams;
 
   return (
@@ -49,6 +50,13 @@ export default async function Inicio({ searchParams }: PageProps<"/">) {
       {obligaciones ? (
         <p className="aviso aviso-info" data-testid="mis-obligaciones">
           <Link href="/obligaciones"><strong>Mis obligaciones ({obligaciones})</strong></Link> · anticipos, cambio o reembolsos de egresos restringidos que te toca atender.
+        </p>
+      ) : null}
+
+      {porClasificar.tareas || porClasificar.otra ? (
+        <p className="aviso aviso-info" data-testid="pendientes-clasificacion">
+          <Link href="/pendientes-clasificacion"><strong>Pendientes de clasificación y revisión ({porClasificar.tareas})</strong></Link> · lo que te toca clasificar o revisar
+          {porClasificar.otra ? ` · además, ${porClasificar.otra} que revisa otra persona` : ""}.
         </p>
       ) : null}
 
