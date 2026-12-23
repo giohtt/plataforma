@@ -76,7 +76,7 @@ export default async function ReporteCatalogoPagina({ searchParams }: { searchPa
           <p className="sub" data-testid="leyenda-restringidos">{LEYENDA_RESTRINGIDOS}.</p>
         </div>
         {descargables.length ? (
-          <form method="post" action="/reportes/gastos/catalogo/descargar" className="panel-descarga" data-testid="descargar-catalogo">
+          <form method="post" action="/reportes/gastos/catalogo/descargar" className="descarga-catalogo" data-testid="descargar-catalogo">
             <input type="hidden" name="sucursales" value={seleccion} />
             <input type="hidden" name="desde" value={r.desde} />
             <input type="hidden" name="hasta" value={r.hasta} />
