@@ -358,6 +358,15 @@ Pantalla «Gastos por tipo, grupo, cuenta y subcuenta» (`/reportes/gastos/catal
 - **Descargas:** quedan registradas (contenido `catalogo_historica` o `catalogo_hoy`, migración 0079). Bloqueadas en producción.
 - **Pruebas:** `tests/integracion/reporte-catalogo.test.ts` (niveles y total, acceso restringido, sin movimiento con corte, renombre antes y después del corte en pantalla, Excel y PDF, sucursales con y sin permiso de descarga, bloques del PDF) y `tests/e2e/reporte-catalogo.spec.ts`. Solo datos ficticios.
 
+### Revisión del reporte en el sitio de pruebas (22 dic 2026, 9:35–9:44) — comprobada
+
+Desde «Dirección (prueba)», con TEN-G6 (periodo 21 dic 2026, corte 22 dic 2026, 9:34 a.m.):
+- Solo Tenango: Limpieza (de prueba) 00.01.01 $450.00 + Papelería (de prueba) 00.01.04 $300.00; tipo, grupo y cuenta $750.00 con 1 gasto; total $750.00 una vez, igual que el reporte de gastos con el mismo corte.
+- Todas las que consulta (7): Atlacomulco, Rayón, San Andrés, San Cristóbal, Santa Ana y Santiago sin movimiento en el periodo ($0.00); Tenango $750.00; total $750.00. No se crearon operaciones.
+- Excel: las 7 columnas, total y gastos; detalle con las dos partidas, su código y su ruta; hoja de notas con vista, corte y «Solo lo que tuvo movimiento».
+- PDF: bloque «sucursales 1 a 5 de 7: ATL, RAY, SAD, SCR, SAA · el total va en el último bloque» y bloque «sucursales 6 a 7 de 7: STG, TEN · con el total»; total $750.00 una sola vez; detalle por partida. (En el PDF el separador de ruta «›» sale como «>» por las fuentes estándar.)
+- Ajuste: los botones de descarga flotaban sobre la tabla (estilo de un menú desplegable de otro reporte); ahora van en su lugar, con prueba de navegador.
+
 ## 10. Falta decidir antes de cargar el catálogo real
 
 Resueltos el 7 dic a las 12:20: remuneraciones en efectivo, otras cuentas restringidas, subcuentas con periodo, desglose al pagar el mismo importe, cambios al pagar, y conservar por ahora los nombres de mercancía (60.01) e impuestos (70.01), sin cálculos contables ni fiscales.

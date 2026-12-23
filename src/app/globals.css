@@ -1139,6 +1139,15 @@ td.mono {
   flex-direction: column;
   gap: 10px;
 }
+/* Reporte por catálogo: botones de descarga en su lugar, sin flotar sobre la tabla. */
+.descarga-catalogo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  max-width: 360px;
+}
+.descarga-catalogo .sub { flex-basis: 100%; margin: 0; }
 .panel-descarga-cabeza {
   display: flex;
   justify-content: space-between;

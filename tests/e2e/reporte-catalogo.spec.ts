@@ -91,6 +91,10 @@ test("reporte por catálogo: dos sucursales, renombre después del corte y desca
   await expect(page.getByTestId("total-catalogo")).toContainText("$820.00");
   await expect(page.getByTestId("nota-subtotales")).toBeVisible();
   await expect(page.getByTestId("nota-conteo")).toBeVisible();
+  // Los botones de descarga van en su lugar, sin quedar encima de la tabla (revisión del 22 dic 2026).
+  const caja = (await page.getByTestId("descargar-catalogo").boundingBox())!;
+  const siguiente = (await page.getByTestId("vistas-catalogo").boundingBox())!;
+  expect(caja.y + caja.height).toBeLessThanOrEqual(siguiente.y);
 
   // Descargas: la histórica lleva el nombre con que se registró y el mismo total.
   const [d] = await Promise.all([page.waitForEvent("download"), page.getByTestId("descargar-catalogo").getByRole("button", { name: "Descargar Excel" }).click()]);
